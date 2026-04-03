@@ -1,0 +1,78 @@
+"""Provider factory and registry for Atticus."""
+from __future__ import annotations
+
+from core.errors import ProviderError
+from core.logging_config import get_logger
+from core.types import ProviderCapabilities, ProviderName, SecretStr
+from providers.anthropic_provider import AnthropicGuardedProvider, AnthropicLegacyProvider
+from providers.base import BaseProvider
+from providers.gemini_provider import GeminiExperimentalProvider, GeminiStandardProvider
+from providers.model_catalog import ModelCatalogService, ModelOption
+from providers.openai_provider import OpenAIGPTProvider, OpenAIO1Provider
+
+log = get_logger("provider_registry")
+
+PROVIDER_CAPABILITIES: dict[ProviderName, ProviderCapabilities] = {
+    ProviderName.OPENAI: ProviderCapabilities(
+        supports_streaming=True,
+        supports_system_messages=True,
+        supports_json_mode=True,
+    ),
+    ProviderName.ANTHROPIC: ProviderCapabilities(
+        supports_streaming=True,
+        supports_system_messages=True,
+    ),
+    ProviderName.GEMINI: ProviderCapabilities(
+        supports_streaming=True,
+        supports_system_messages=True,
+        supports_json_mode=True,
+    ),
+}
+
+_CATALOG = ModelCatalogService()
+
+
+def create_provider(api_key: SecretStr, model_option: ModelOption) -> BaseProvider:
+    raw_key = api_key.get_secret()
+    if not raw_key:
+        raise ProviderError(f"API key missing for provider: {model_option.provider.value}")
+
+    if model_option.provider == ProviderName.OPENAI:
+        if model_option.requires_developer_role and not model_option.supports_sampling:
+            return OpenAIO1Provider(raw_key)
+        return OpenAIGPTProvider(raw_key)
+
+    if model_option.provider == ProviderName.ANTHROPIC:
+        if model_option.requires_mutually_exclusive_samplers:
+            return AnthropicGuardedProvider(raw_key)
+        return AnthropicLegacyProvider(raw_key)
+
+    if model_option.provider == ProviderName.GEMINI:
+        if model_option.thinking_support:
+            return GeminiExperimentalProvider(raw_key)
+        return GeminiStandardProvider(raw_key)
+
+    raise ProviderError(f"Unknown provider routing requested: {model_option.provider.value}")
+
+
+def get_provider(
+    name: ProviderName,
+    api_key: str,
+    model_id: str | None = None,
+) -> BaseProvider:
+    """Backward-compatible factory wrapper.
+
+    New call sites should pass a resolved ModelOption to create_provider(). This
+    helper remains for older code/tests and resolves capabilities centrally.
+    """
+
+    resolved_model_id = model_id or ""
+    model_option = _CATALOG.get_model_option(name, resolved_model_id)
+    return create_provider(SecretStr(api_key), model_option)
+
+
+def get_capabilities(name: ProviderName) -> ProviderCapabilities:
+    return PROVIDER_CAPABILITIES.get(
+        name,
+        ProviderCapabilities(supports_streaming=False, supports_system_messages=False),
+    )

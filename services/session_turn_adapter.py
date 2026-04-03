@@ -1,0 +1,339 @@
+"""
+services/session_turn_adapter.py
+────────────────────────────────
+Concrete SessionTurnExecutor implementation for WorkerSession.
+
+Phase 3 (D125): Thin adapter that wraps the existing provider creation
+and generation path into the SessionTurnExecutor protocol.  Reuses
+create_provider(), ModelCatalogService, compile_system_prompt(), and
+BaseProvider.generate/generate_stream without reimplementing them.
+
+beta.1.3: resolve_sampling() is now the exclusive source of truth for
+sampling values in the production dispatch path.  The resolved numeric
+values are injected into a dispatch-time ProviderConfig.  Provider
+_sampling_kwargs() methods read temperature/top_p directly from the
+dispatch config (BUG-007: deprecated effective_temperature()/
+effective_top_p() helpers removed in TDC-1 Phase 2).
+
+Rules:
+- no Tkinter imports
+- thread-safe — called from WorkerSession background thread
+- snapshot-based — all config values captured at construction time
+- does not own threads — called synchronously by the session
+"""
+from __future__ import annotations
+
+import threading
+from collections.abc import Callable
+from dataclasses import replace
+
+from core.logging_config import get_logger
+from core.memory_cells import compile_system_prompt
+from core.session_executor import SessionTurnResult
+from core.trace_context import trace_fields
+from core.types import (
+    ProviderConfig,
+    ProviderName,
+    Role,
+    SecretStr,
+    Speaker,
+    Turn,
+)
+from providers.model_catalog import ModelCatalogService, ModelOption
+from providers.registry import create_provider
+from services.sampling_resolver import resolve_sampling
+
+log = get_logger("session_turn_adapter")
+
+_CATALOG = ModelCatalogService()
+
+
+class ProviderTurnAdapter:
+    """Executes a single synchronous provider turn.
+
+    Implements the SessionTurnExecutor protocol.  The parent constructs
+    this adapter with a frozen config snapshot before handing it to
+    WorkerSession.
+
+    The adapter creates a fresh provider client on each call to avoid
+    thread-safety hazards from reusing stateful SDK clients across
+    invocations.
+    """
+
+    def __init__(
+        self,
+        *,
+        provider_name: ProviderName,
+        api_key: SecretStr,
+        model_id: str,
+        provider_config: ProviderConfig,
+        max_output_tokens: int,
+        context_turns: int,
+        stream: bool,
+        cell_ids: tuple[str, ...] = (),
+    ) -> None:
+        self._provider_name = provider_name
+        self._api_key = api_key
+        self._model_id = model_id
+        self._provider_config = provider_config
+        self._max_output_tokens = max_output_tokens
+        self._context_turns = context_turns
+        self._stream = stream
+        self._cell_ids = cell_ids
+        self._model_option: ModelOption = _CATALOG.get_model_option(
+            provider_name, model_id,
+        )
+
+    def _resolve_dispatch_config(self) -> ProviderConfig:
+        """Resolve symbolic sampling to numeric and build dispatch config.
+
+        This is the exclusive production path for sampling values.
+        Provider _sampling_kwargs() methods read temperature/top_p
+        directly from the dispatch config built here.  The deprecated
+        effective_temperature()/effective_top_p() helpers have been
+        removed (BUG-007, TDC-1 Phase 2).
+        """
+        resolved = resolve_sampling(
+            provider_id=self._provider_name.value,
+            model_id=self._model_id,
+            heat_level=self._provider_config.heat_level,
+            top_p_level=self._provider_config.top_p_level,
+        )
+
+        # Part 3 — Telemetry: log full resolved state at dispatch seam
+        log.info(
+            "Sampling dispatch: provider=%s model=%s "
+            "heat=%s top_p_level=%s → temp=%.2f top_p=%s "
+            "clamped=%s clamp_reason=%s  %s",
+            self._provider_name.value, self._model_id,
+            resolved.heat_level.value, resolved.top_p_level.value,
+            resolved.temperature if resolved.temperature is not None else 0.0,
+            resolved.top_p,
+            resolved.clamped, resolved.clamp_reason,
+            trace_fields(),
+        )
+
+        # Build a dispatch-time ProviderConfig with resolved numerics.
+        # temperature_enabled / top_p_enabled control whether providers
+        # include the sampling parameter in their API requests.
+        # Providers read these fields directly (BUG-007 removed the
+        # deprecated effective_temperature()/effective_top_p() helpers).
+        return replace(
+            self._provider_config,
+            temperature=resolved.temperature if resolved.temperature is not None else 0.5,
+            top_p=resolved.top_p if resolved.top_p is not None else 1.0,
+            temperature_enabled=resolved.temperature is not None,
+            top_p_enabled=resolved.top_p is not None,
+        )
+
+    def __call__(
+        self,
+        *,
+        system_prompt: str,
+        transcript_context: tuple[str, ...],
+        objective: str,
+        on_chunk: Callable[[str], None] | None = None,
+        stop_event: threading.Event | None = None,
+    ) -> SessionTurnResult:
+        """Execute one provider turn synchronously."""
+        log.info(
+            "ProviderTurnAdapter executing: provider=%s model=%s stream=%s  %s",
+            self._provider_name.value, self._model_id, self._stream, trace_fields(),
+        )
+        try:
+            client = create_provider(self._api_key, self._model_option)
+
+            # beta.1.3: Resolve sampling through the mandatory envelope
+            dispatch_config = self._resolve_dispatch_config()
+
+            # Compile system prompt with memory cells if configured
+            compiled = compile_system_prompt(
+                provider=self._provider_name,
+                base_system_prompt=system_prompt,
+                objective=objective,
+                selected_cell_ids=list(self._cell_ids),
+            )
+            final_system_prompt = compiled.system_prompt
+
+            # Reconstruct transcript as Turn objects for the provider
+            transcript = _context_to_turns(transcript_context)
+
+            if self._stream:
+                return self._execute_stream(
+                    client, final_system_prompt, transcript,
+                    objective, on_chunk, stop_event,
+                    dispatch_config=dispatch_config,
+                )
+            return self._execute_sync(
+                client, final_system_prompt, transcript, objective,
+                dispatch_config=dispatch_config,
+            )
+
+        except Exception as exc:  # DEBT-02: provider turn execution boundary
+            log.error(
+                "ProviderTurnAdapter failed (%s/%s): %s  %s",
+                self._provider_name.value, self._model_id, exc, trace_fields(),
+            )
+            return SessionTurnResult(
+                success=False,
+                error=f"{type(exc).__name__}: {exc}",
+                provider=self._provider_name.value,
+                model_id=self._model_id,
+            )
+
+    def _execute_stream(
+        self,
+        client: object,
+        system_prompt: str,
+        transcript: list[Turn],
+        objective: str,
+        on_chunk: Callable[[str], None] | None,
+        stop_event: threading.Event | None,
+        *,
+        dispatch_config: ProviderConfig,
+    ) -> SessionTurnResult:
+        """Streaming execution path with deep stop propagation."""
+        from providers.base import BaseProvider
+
+        assert isinstance(client, BaseProvider)
+
+        full_text = ""
+        token_count = 0
+        done_event = threading.Event()
+
+        # Use the session's cancel event if provided, else a local no-op
+        effective_stop = stop_event or threading.Event()
+
+        def _on_token(chunk: str) -> None:
+            if on_chunk is not None:
+                on_chunk(chunk)
+
+        def _on_done(text: str, tokens: int) -> None:
+            nonlocal full_text, token_count
+            full_text = text
+            token_count = tokens
+            done_event.set()
+
+        try:
+            client.generate_stream(
+                model=self._model_id,
+                system_prompt=system_prompt,
+                transcript=transcript,
+                objective=objective,
+                max_output_tokens=self._max_output_tokens,
+                context_turns=self._context_turns,
+                provider_config=dispatch_config,
+                on_token=_on_token,
+                on_done=_on_done,
+                stop_event=effective_stop,
+            )
+        except Exception as exc:  # DEBT-02: provider turn execution boundary
+            # Cancellation fallback: if stop was set mid-stream and the
+            # provider raised, treat as a clean cancellation not an error.
+            if effective_stop.is_set():
+                return SessionTurnResult(
+                    success=False,
+                    text=full_text,
+                    output_tokens=token_count,
+                    error="Cancelled mid-stream",
+                    provider=self._provider_name.value,
+                    model_id=self._model_id,
+                    cancelled=True,
+                )
+            return SessionTurnResult(
+                success=False,
+                error=f"Stream failed: {type(exc).__name__}: {exc}",
+                provider=self._provider_name.value,
+                model_id=self._model_id,
+            )
+
+        done_event.wait(timeout=300.0)
+
+        # Check if stop was set during the stream (cooperative break)
+        if effective_stop.is_set():
+            return SessionTurnResult(
+                success=False,
+                text=full_text,
+                output_tokens=token_count,
+                error="Cancelled mid-stream",
+                provider=self._provider_name.value,
+                model_id=self._model_id,
+                cancelled=True,
+            )
+
+        input_tok = getattr(client, "_last_input_tokens", None)
+        finish_reason = getattr(client, "_last_finish_reason", None)
+        # BUG-002 fix: Only "length" indicates true truncation.  None means
+        # the provider did not report a stop reason (Anthropic/Gemini omit it
+        # from _last_finish_reason when the native value is a non-"length"
+        # stop).  Aligned with sync path logic (line below).
+        is_complete = finish_reason not in ("length",) or not full_text
+
+        return SessionTurnResult(
+            success=True,
+            text=full_text,
+            output_tokens=token_count,
+            input_tokens=input_tok,
+            provider=self._provider_name.value,
+            model_id=self._model_id,
+            finish_reason=finish_reason,
+            complete=is_complete,
+        )
+
+    def _execute_sync(
+        self,
+        client: object,
+        system_prompt: str,
+        transcript: list[Turn],
+        objective: str,
+        *,
+        dispatch_config: ProviderConfig,
+    ) -> SessionTurnResult:
+        """Non-streaming execution path."""
+        from providers.base import BaseProvider
+
+        assert isinstance(client, BaseProvider)
+
+        text, tokens = client.generate(
+            model=self._model_id,
+            system_prompt=system_prompt,
+            transcript=transcript,
+            objective=objective,
+            max_output_tokens=self._max_output_tokens,
+            context_turns=self._context_turns,
+            provider_config=dispatch_config,
+        )
+
+        input_tok = getattr(client, "_last_input_tokens", None)
+        finish_reason = getattr(client, "_last_finish_reason", None)
+        is_complete = finish_reason not in ("length",) or not text
+
+        return SessionTurnResult(
+            success=True,
+            text=text,
+            output_tokens=tokens,
+            input_tokens=input_tok,
+            provider=self._provider_name.value,
+            model_id=self._model_id,
+            finish_reason=finish_reason,
+            complete=is_complete,
+        )
+
+
+def _context_to_turns(context: tuple[str, ...]) -> list[Turn]:
+    """Reconstruct Turn objects from transcript context strings.
+
+    Each string becomes an ASSISTANT turn for provider context.
+    Empty context returns an empty list — the provider will work
+    from system_prompt + objective alone.
+    """
+    turns: list[Turn] = []
+    for text in context:
+        if not text.strip():
+            continue
+        # Alternate between user and assistant for natural context
+        if len(turns) % 2 == 0:
+            turns.append(Turn(speaker=Speaker.USER, role=Role.USER, text=text))
+        else:
+            turns.append(Turn(speaker=Speaker.OPENAI, role=Role.ASSISTANT, text=text))
+    return turns
