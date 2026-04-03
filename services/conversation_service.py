@@ -1,0 +1,462 @@
+"""
+services/conversation_service.py
+──────────────────────────────────
+Core conversation orchestration — fully decoupled from Tkinter.
+
+v4.0.0a1 additions:
+  - request_turn() accepts an optional OrchestratorConfig
+  - TurnPolicy.CRITIQUE routes cell packs per provider role
+  - _compile_for_turn() centralises system-prompt assembly with policy awareness
+"""
+from __future__ import annotations
+
+import queue
+import threading
+from collections.abc import Sequence
+from typing import Final
+
+from core.errors import PersistenceError, WorkbenchError
+from core.logging_config import get_logger
+from core.memory_cells import compile_system_prompt, get_cell_pack
+from core.trace_context import trace_fields
+from core.types import (
+    AppConfig,
+    ErrorMessage,
+    PluginResult,
+    ProviderName,
+    ResultMessage,
+    Role,
+    Speaker,
+    StoredMemoryCell,
+    StreamChunkMessage,
+    StreamDoneMessage,
+    Turn,
+    WorkerMessage,
+    now_iso,
+    speaker_for_provider,
+)
+from persistence.sqlite_store import SqliteStore
+from plugins.registry import get_plugin
+from providers.model_catalog import ModelCatalogService
+from providers.registry import create_provider
+from services.orchestrator import OrchestratorConfig, TurnPolicy
+
+log = get_logger("conversation_service")
+
+_MODEL_CATALOG = ModelCatalogService()
+
+MAX_TRANSCRIPT_MEMORY: Final[int] = 2000
+RESULT_QUEUE_MAXSIZE: Final[int] = 4096
+
+# Packs automatically assigned per role in CRITIQUE policy
+_CRITIQUE_PACK_CRITIC    = "bridge_critic"
+_CRITIQUE_PACK_ARCHITECT = "bridge_architect"
+
+
+def _resolve_cells_for_turn(
+    cfg: AppConfig,
+    provider: ProviderName,
+    orch: OrchestratorConfig | None,
+) -> list[str]:
+    """
+    Return the active cell_ids list to use for this provider turn.
+
+    Policy logic:
+      BRIDGE / SINGLE / None → use cfg.active_memory_cells as-is
+      CRITIQUE → inject role pack based on provider position in starter/participants
+    """
+    if orch is None or orch.turn_policy != TurnPolicy.CRITIQUE:
+        return list(cfg.active_memory_cells)
+
+    # In CRITIQUE policy, the starter is the architect; the other is the critic.
+    is_architect = provider == orch.starter_provider
+    pack_id = _CRITIQUE_PACK_ARCHITECT if is_architect else _CRITIQUE_PACK_CRITIC
+    pack = get_cell_pack(pack_id)
+    if pack is None:
+        log.warning("CRITIQUE pack %r not found — falling back to default cells", pack_id)
+        return list(cfg.active_memory_cells)
+
+    log.info(
+        "CRITIQUE policy: provider=%s role=%s pack=%s",
+        provider.value,
+        "architect" if is_architect else "critic",
+        pack_id,
+    )
+    return list(pack.cell_ids)
+
+
+class ConversationService:
+    def __init__(self, store: SqliteStore) -> None:
+        self._store = store
+        self._transcript: list[Turn] = []
+        self._lock = threading.Lock()
+        self._session_id: str | None = None
+        self._stop_event = threading.Event()
+        self._worker: threading.Thread | None = None
+        self._busy = False
+
+    # ─────────────────────────── session ──────────────────────────────────
+
+    def load_session(self, session_id: str) -> list[Turn]:
+        turns = self._store.load_turns(session_id)
+        with self._lock:
+            self._transcript = turns[-MAX_TRANSCRIPT_MEMORY:]
+            self._session_id = session_id
+        log.info("Loaded session %s: %d turns  %s", session_id, len(turns), trace_fields())
+        return list(self._transcript)
+
+    def new_session(self, name: str, objective: str = "", parent_session_id: str | None = None) -> str:
+        sid = self._store.new_session(name, objective, parent_session_id=parent_session_id)
+        with self._lock:
+            self._transcript = []
+            self._session_id = sid
+        log.info("New session created: %s parent=%s  %s", sid, parent_session_id, trace_fields())
+        return sid
+
+    def clear_transcript(self) -> None:
+        with self._lock:
+            self._transcript = []
+            sid = self._session_id
+        if sid:
+            self._store.clear_session_turns(sid)
+        log.info("Transcript cleared for session %s  %s", sid, trace_fields())
+
+    def get_transcript(self) -> list[Turn]:
+        with self._lock:
+            return list(self._transcript)
+
+    @property
+    def session_id(self) -> str | None:
+        return self._session_id
+
+    @property
+    def busy(self) -> bool:
+        with self._lock:
+            return self._busy
+
+    # ─────────────────────────── stored memory cells ──────────────────────
+
+    def save_memory_cell(self, cell: StoredMemoryCell) -> None:
+        """Persist a StoredMemoryCell via the store."""
+        self._store.save_memory_cell(cell)
+
+    def get_memory_cells(self, session_id: str) -> list[StoredMemoryCell]:
+        """Retrieve all StoredMemoryCells for a session."""
+        return self._store.get_memory_cells(session_id)
+
+    # ─────────────────────────── transcript ───────────────────────────────
+
+    def add_user_turn(self, text: str) -> Turn:
+        turn = Turn(speaker=Speaker.USER, role=Role.USER, text=text)
+        self._commit_turn(turn)
+        return turn
+
+    def add_system_turn(self, text: str, *, visibility: str = "user") -> Turn:
+        """Add a system/command result turn to the transcript."""
+        turn = Turn(speaker=Speaker.SYSTEM, role=Role.SYSTEM, text=text, visibility=visibility)
+        self._commit_turn(turn)
+        return turn
+
+    def apply_transcript_mutation(
+        self,
+        summary_text: str,
+        preserve_prefix_turns: int = 0,
+        preserve_suffix_turns: int = 0,
+        reason: str = "compression",
+    ) -> bool:
+        """Replace compressible turns with a single synthetic summary turn.
+
+        Operates under ``self._lock``.  Returns True if a mutation was
+        applied, False if the compressible range was empty or too small.
+
+        The caller is responsible for marshalling any UI rerender to the
+        main thread *after* this method returns — this method does NOT
+        touch Tkinter.
+        """
+        with self._lock:
+            total = len(self._transcript)
+            prefix = min(preserve_prefix_turns, total)
+            suffix = min(preserve_suffix_turns, total - prefix)
+            compressible_end = total - suffix
+            if compressible_end <= prefix:
+                log.info(
+                    "Transcript mutation skipped: no compressible range "
+                    "(total=%d, prefix=%d, suffix=%d, reason=%s)",
+                    total, prefix, suffix, reason,
+                )
+                return False
+
+            summary_turn = Turn(
+                speaker=Speaker.SYSTEM,
+                role=Role.SYSTEM,
+                text=f"[{reason}] {summary_text}",
+            )
+            new_transcript = [
+                *self._transcript[:prefix],
+                summary_turn,
+                *self._transcript[compressible_end:],
+            ]
+            replaced_count = compressible_end - prefix
+            self._transcript = new_transcript
+            log.info(
+                "Transcript mutation applied: replaced %d turns with summary "
+                "(reason=%s, new length=%d)",
+                replaced_count,
+                reason,
+                len(new_transcript),
+            )
+        return True
+
+    def _commit_turn(self, turn: Turn) -> None:
+        with self._lock:
+            self._transcript.append(turn)
+            if len(self._transcript) > MAX_TRANSCRIPT_MEMORY:
+                self._transcript = self._transcript[-MAX_TRANSCRIPT_MEMORY:]
+            sid = self._session_id
+        if sid:
+            try:
+                self._store.append_turn(sid, turn)
+            except PersistenceError as exc:  # narrowed from broad Exception
+                log.warning("Failed to persist turn: %s  %s", exc, trace_fields())
+
+    # ─────────────────────────── routing ──────────────────────────────────
+
+    def next_bridge_provider(
+        self,
+        starter: ProviderName,
+        participants: list[ProviderName] | None = None,
+    ) -> ProviderName:
+        active = participants or [ProviderName.OPENAI, ProviderName.ANTHROPIC]
+        if not active:
+            return starter
+        with self._lock:
+            for turn in reversed(self._transcript):
+                if turn.speaker in (Speaker.OPENAI, Speaker.ANTHROPIC, Speaker.GEMINI):
+                    current = ProviderName(turn.speaker.value)
+                    if current in active:
+                        idx = active.index(current)
+                        return active[(idx + 1) % len(active)]
+        return starter if starter in active else active[0]
+
+    # ─────────────────────────── turn dispatch ─────────────────────────────
+
+    def request_turn(
+        self,
+        provider: ProviderName,
+        cfg: AppConfig,
+        result_queue: queue.Queue[WorkerMessage],
+        orch: OrchestratorConfig | None = None,
+        *,
+        background_turn: bool = False,
+        purpose: str = "normal",
+    ) -> None:
+        """
+        Fire a provider turn in a daemon thread.
+
+        orch (OrchestratorConfig) governs:
+          - turn policy (BRIDGE / SINGLE / CRITIQUE)
+          - stop phrase override
+          - provider role assignment for CRITIQUE
+        When orch is None, behaves identically to the previous default (bridge).
+
+        background_turn: when True, stream chunks are suppressed so the
+        Tkinter UI sees no intermediate output.  The final result/done
+        message is still placed on the queue so the caller (engine bridge)
+        receives the payload, but the bridge is responsible for skipping
+        transcript commit.
+        """
+        with self._lock:
+            if self._busy:
+                log.warning("request_turn called while busy — ignored")
+                return
+            self._busy = True
+            transcript_snapshot = list(self._transcript)
+
+        self._stop_event.clear()
+
+        self._worker = threading.Thread(
+            target=self._run_turn,
+            args=(provider, cfg, transcript_snapshot, result_queue, orch, background_turn, purpose),
+            daemon=True,
+            name=f"provider-worker-{provider.value}",
+        )
+        self._worker.start()
+        log.info("Started provider worker for %s (policy=%s, background=%s, purpose=%s)  %s",
+                 provider.value, orch.turn_policy.value if orch else "default",
+                 background_turn, purpose, trace_fields())
+
+    def stop(self) -> None:
+        self._stop_event.set()
+        log.info("Stop event set")
+
+    def close(self) -> None:
+        self.stop()
+        if self._worker and self._worker.is_alive():
+            self._worker.join(timeout=3.0)
+            if self._worker.is_alive():
+                log.warning("Worker thread did not exit within timeout")
+        with self._lock:
+            self._busy = False
+
+    def _run_turn(
+        self,
+        provider: ProviderName,
+        cfg: AppConfig,
+        transcript: list[Turn],
+        result_queue: queue.Queue[WorkerMessage],
+        orch: OrchestratorConfig | None,
+        background_turn: bool = False,
+        purpose: str = "normal",
+    ) -> None:
+        def _put(msg: WorkerMessage) -> None:
+            try:
+                result_queue.put_nowait(msg)
+            except queue.Full:
+                log.error("result_queue full — dropping message type=%s", msg["type"])
+
+        def _put_stream_chunk(msg: WorkerMessage) -> None:
+            """Stream chunk emitter — suppressed for background turns."""
+            if not background_turn:
+                _put(msg)
+
+        try:
+            model = cfg.model_for(provider)
+            model_option = _MODEL_CATALOG.get_model_option(provider, model)
+            client = create_provider(cfg.key_for(provider), model_option)
+            p_cfg = cfg.pcfg_for(provider)
+
+            # Resolve cell list (policy-aware)
+            cell_ids = _resolve_cells_for_turn(cfg, provider, orch)
+
+            compiled_prompt = compile_system_prompt(
+                provider=provider,
+                base_system_prompt=cfg.system_prompt_for(provider),
+                objective=cfg.objective,
+                selected_cell_ids=cell_ids,
+            )
+            system_prompt = compiled_prompt.system_prompt
+            log.debug("Compiled %d layers for %s (purpose=%s)", len(compiled_prompt.layers), provider.value, purpose)
+
+            if cfg.stream:
+                def on_token(chunk: str) -> None:
+                    _put_stream_chunk(StreamChunkMessage(type="stream_chunk", chunk=chunk))
+
+                def on_done(full_text: str, token_count: int) -> None:
+                    msg: StreamDoneMessage = StreamDoneMessage(
+                        type="stream_done",
+                        provider=provider,
+                        text=full_text,
+                        token_count=token_count,
+                    )
+                    in_tok = getattr(client, "_last_input_tokens", None)
+                    if in_tok is not None:
+                        msg["input_token_count"] = in_tok
+                    _put(msg)
+
+                client.generate_stream(
+                    model=model,
+                    system_prompt=system_prompt,
+                    transcript=transcript,
+                    objective=cfg.objective,
+                    max_output_tokens=cfg.max_output_tokens,
+                    context_turns=cfg.context_turns,
+                    provider_config=p_cfg,
+                    on_token=on_token,
+                    on_done=on_done,
+                    stop_event=self._stop_event,
+                )
+            else:
+                text, tokens = client.generate(
+                    model=model,
+                    system_prompt=system_prompt,
+                    transcript=transcript,
+                    objective=cfg.objective,
+                    max_output_tokens=cfg.max_output_tokens,
+                    context_turns=cfg.context_turns,
+                    provider_config=p_cfg,
+                )
+                msg: ResultMessage = ResultMessage(type="result", provider=provider, text=text, token_count=tokens)
+                in_tok = getattr(client, "_last_input_tokens", None)
+                if in_tok is not None:
+                    msg["input_token_count"] = in_tok
+                _put(msg)
+
+        except WorkbenchError as exc:
+            log.error("Provider error (%s): %s | detail: %s", provider.value, exc.message, exc.detail)
+            _put(ErrorMessage(type="error", provider=provider, error=exc.message))
+        except Exception as exc:  # pragma: no cover
+            log.exception("Unexpected error in provider worker")
+            _put(ErrorMessage(type="error", provider=provider, error=f"Unexpected error: {type(exc).__name__}"))
+        finally:
+            with self._lock:
+                self._busy = False
+
+    # ─────────────────────────── plugins ──────────────────────────────────
+
+    def run_plugins(
+        self,
+        plugin_names: Sequence[str],
+        code_runner_enabled: bool,
+    ) -> list[Turn]:
+        last_text = ""
+        with self._lock:
+            snapshot = list(self._transcript)
+        for turn in reversed(snapshot):
+            if turn.speaker in (Speaker.OPENAI, Speaker.ANTHROPIC, Speaker.GEMINI):
+                last_text = turn.text
+                break
+
+        result_turns: list[Turn] = []
+        for name in plugin_names:
+            try:
+                plugin = get_plugin(name)
+                result: PluginResult = plugin.run(
+                    snapshot, last_text, code_runner_enabled=code_runner_enabled
+                )
+            except Exception as exc:  # pragma: no cover
+                log.exception("Plugin %r raised unexpectedly", name)
+                result = PluginResult(
+                    plugin_name=name,
+                    output=f"[{name}] Plugin raised: {type(exc).__name__}",
+                    success=False,
+                    error=str(exc)[:300],
+                )
+
+            turn = Turn(
+                speaker=Speaker.PLUGIN,
+                role=Role.TOOL_RESULT,
+                text=result.output,
+                plugin_name=result.plugin_name,
+            )
+            self._commit_turn(turn)
+            result_turns.append(turn)
+            log.info("Plugin %r ran: success=%s", name, result.success)
+
+        return result_turns
+
+    # ─────────────────────────── stream/result finalization ───────────────
+
+    def finalize_stream_turn(
+        self, provider: ProviderName, full_text: str, token_count: int
+    ) -> Turn:
+        turn = Turn(
+            speaker=speaker_for_provider(provider),
+            role=Role.ASSISTANT,
+            text=full_text,
+            created_at=now_iso(),
+            token_count=token_count,
+        )
+        self._commit_turn(turn)
+        return turn
+
+    def commit_result_turn(
+        self, provider: ProviderName, text: str, token_count: int
+    ) -> Turn:
+        turn = Turn(
+            speaker=speaker_for_provider(provider),
+            role=Role.ASSISTANT,
+            text=text,
+            token_count=token_count,
+        )
+        self._commit_turn(turn)
+        return turn

@@ -1,0 +1,448 @@
+"""
+persistence/sqlite_store.py
+────────────────────────────
+SQLite session/turn repository for Atticus.
+
+Lifecycle:
+- SqliteStore is the single owner of its DB connection.
+- Use as a context manager (`with SqliteStore(path) as store`) or
+  call store.open() / store.close() explicitly.
+- All public methods require the store to be open.
+- Connection is configured with WAL mode and FK enforcement on open.
+
+Thread safety:
+- sqlite3.connect(check_same_thread=False) is used because the store is
+  opened on the main thread and may be called from worker threads.
+  All writes use explicit transactions; reads use autocommit.
+- For this app's access pattern (one writer at a time via the UI queue),
+  this is safe. A connection pool would be needed for concurrent writes.
+"""
+from __future__ import annotations
+
+import json
+import sqlite3
+import uuid
+from datetime import UTC, datetime
+from pathlib import Path
+from typing import Final
+
+from core.errors import PersistenceError
+from core.logging_config import get_logger
+from core.trace_context import trace_fields
+from core.types import Role, SessionInfo, Speaker, StoredMemoryCell, Turn
+from persistence.migrations import run_migrations
+from services.audit_service import AuditService
+
+log = get_logger("sqlite_store")
+
+def _now() -> str:
+    return datetime.now(tz=UTC).isoformat(timespec="seconds")
+
+# Maximum turns retained in-memory per session (guards against unbounded growth).
+# The DB holds the full history; this caps what is loaded into the UI list.
+MAX_TURNS_IN_MEMORY: Final[int] = 2000
+
+
+class SqliteStore:
+    """
+    Repository for sessions and turns.
+
+    Usage:
+        with SqliteStore(path) as store:
+            sid = store.new_session("my session")
+            store.append_turn(sid, turn)
+    """
+
+    def __init__(self, db_path: Path) -> None:
+        self._path = db_path
+        self._conn: sqlite3.Connection | None = None
+        self._audit: AuditService | None = None
+
+    # ─────────────────────────── lifecycle ───────────────────────────────────
+
+    @property
+    def audit(self) -> AuditService:
+        """Return the audit service backed by this store's connection."""
+        if self._audit is None:
+            raise PersistenceError("Store is not open. Call open() first.")
+        return self._audit
+
+    def open(self) -> None:
+        if self._conn is not None:
+            return
+        self._path.parent.mkdir(parents=True, exist_ok=True)
+        try:
+            conn = sqlite3.connect(
+                str(self._path),
+                check_same_thread=False,
+                timeout=10.0,
+            )
+            conn.row_factory = sqlite3.Row
+            conn.execute("PRAGMA journal_mode=WAL")
+            conn.execute("PRAGMA foreign_keys=ON")
+            conn.execute("PRAGMA synchronous=NORMAL")
+            run_migrations(conn)
+            self._conn = conn
+            self._audit = AuditService(conn)
+            log.info("SqliteStore opened: %s", self._path)
+        except (sqlite3.Error, OSError) as exc:
+            raise PersistenceError("Failed to open database", detail=str(exc)) from exc
+
+    def close(self) -> None:
+        if self._conn is not None:
+            try:
+                self._conn.close()
+                log.info("SqliteStore closed: %s", self._path)
+            except sqlite3.Error as exc:
+                log.warning("Error closing SqliteStore: %s", exc)
+            finally:
+                self._conn = None
+                self._audit = None
+
+    def __enter__(self) -> SqliteStore:
+        self.open()
+        return self
+
+    def __exit__(self, *_: object) -> None:
+        self.close()
+
+    @property
+    def _db(self) -> sqlite3.Connection:
+        if self._conn is None:
+            raise PersistenceError("Store is not open. Call open() first.")
+        return self._conn
+
+    # ─────────────────────────── sessions ────────────────────────────────────
+
+    def new_session(
+        self,
+        name: str,
+        objective: str = "",
+        active_pack_id: str | None = None,
+        parent_session_id: str | None = None,
+    ) -> str:
+        sid = str(uuid.uuid4())
+        now = _now()
+        try:
+            with self._db:
+                self._db.execute(
+                    "INSERT INTO sessions "
+                    "(id, name, objective, created_at, updated_at, active_pack_id, parent_session_id) "
+                    "VALUES (?,?,?,?,?,?,?)",
+                    (sid, name, objective, now, now, active_pack_id, parent_session_id),
+                )
+        except sqlite3.Error as exc:
+            raise PersistenceError("Failed to create session", detail=str(exc)) from exc
+        log.info("Created session %s: %r parent=%s  %s", sid, name, parent_session_id, trace_fields())
+        self.audit.record(
+            action="session.create",
+            target_type="session",
+            target_id=sid,
+            after_state={
+                "name": name, "objective": objective,
+                "active_pack_id": active_pack_id,
+                "parent_session_id": parent_session_id,
+            },
+        )
+        return sid
+
+    def get_session(self, session_id: str) -> SessionInfo | None:
+        row = self._db.execute(
+            "SELECT id, name, objective, created_at, updated_at, active_pack_id,"
+            " total_tokens, total_input_tokens, total_output_tokens, total_cost_usd,"
+            " total_tts_cost_usd, total_tts_input_tokens, parent_session_id"
+            " FROM sessions WHERE id=?",
+            (session_id,),
+        ).fetchone()
+        if row is None:
+            return None
+        return SessionInfo(**dict(row))
+
+    def list_sessions(self) -> list[SessionInfo]:
+        rows = self._db.execute(
+            "SELECT id, name, objective, created_at, updated_at, active_pack_id,"
+            " total_tokens, total_input_tokens, total_output_tokens, total_cost_usd,"
+            " total_tts_cost_usd, total_tts_input_tokens, parent_session_id"
+            " FROM sessions ORDER BY updated_at DESC"
+        ).fetchall()
+        return [SessionInfo(**dict(r)) for r in rows]
+
+    def rename_session(self, session_id: str, new_name: str) -> None:
+        with self._db:
+            self._db.execute(
+                "UPDATE sessions SET name=?, updated_at=? WHERE id=?",
+                (new_name, _now(), session_id),
+            )
+        log.info("Renamed session %s to %r  %s", session_id, new_name, trace_fields())
+        self.audit.record(
+            action="session.rename",
+            target_type="session",
+            target_id=session_id,
+            after_state={"name": new_name},
+        )
+
+    def update_session_objective(self, session_id: str, objective: str) -> None:
+        with self._db:
+            self._db.execute(
+                "UPDATE sessions SET objective=?, updated_at=? WHERE id=?",
+                (objective, _now(), session_id),
+            )
+        log.info("Updated objective for session %s  %s", session_id, trace_fields())
+        self.audit.record(
+            action="session.update_objective",
+            target_type="session",
+            target_id=session_id,
+            after_state={"objective": objective[:200]},
+        )
+
+    def update_session_pack_id(self, session_id: str, pack_id: str | None) -> None:
+        """Persist the active memory cell pack for a session."""
+        with self._db:
+            self._db.execute(
+                "UPDATE sessions SET active_pack_id=?, updated_at=? WHERE id=?",
+                (pack_id, _now(), session_id),
+            )
+        log.info("Updated pack_id for session %s: %r  %s", session_id, pack_id, trace_fields())
+        self.audit.record(
+            action="session.update_pack",
+            target_type="session",
+            target_id=session_id,
+            after_state={"active_pack_id": pack_id},
+        )
+
+    def update_session_usage(
+        self,
+        session_id: str,
+        *,
+        total_tokens: int,
+        total_input_tokens: int,
+        total_output_tokens: int,
+        total_cost_usd: float,
+        total_tts_cost_usd: float = 0.0,
+        total_tts_input_tokens: int = 0,
+    ) -> None:
+        with self._db:
+            self._db.execute(
+                "UPDATE sessions SET total_tokens=?, total_input_tokens=?, total_output_tokens=?,"
+                " total_cost_usd=?, total_tts_cost_usd=?, total_tts_input_tokens=?, updated_at=?"
+                " WHERE id=?",
+                (
+                    int(total_tokens),
+                    int(total_input_tokens),
+                    int(total_output_tokens),
+                    float(total_cost_usd),
+                    float(total_tts_cost_usd),
+                    int(total_tts_input_tokens),
+                    _now(),
+                    session_id,
+                ),
+            )
+        log.debug(
+            "Updated usage for session %s: cost=$%.6f tokens=%d  %s",
+            session_id, total_cost_usd, total_tokens, trace_fields(),
+        )
+        self.audit.record(
+            action="session.update_usage",
+            target_type="session",
+            target_id=session_id,
+            after_state={
+                "total_tokens": total_tokens,
+                "total_input_tokens": total_input_tokens,
+                "total_output_tokens": total_output_tokens,
+                "total_cost_usd": round(total_cost_usd, 6),
+                "total_tts_cost_usd": round(total_tts_cost_usd, 6),
+            },
+        )
+
+    def delete_session(self, session_id: str) -> None:
+        with self._db:
+            self._db.execute("DELETE FROM turns WHERE session_id=?", (session_id,))
+            self._db.execute("DELETE FROM sessions WHERE id=?", (session_id,))
+        log.info("Deleted session %s  %s", session_id, trace_fields())
+        self.audit.record(
+            action="session.delete",
+            target_type="session",
+            target_id=session_id,
+        )
+
+    def clear_session_turns(self, session_id: str) -> None:
+        with self._db:
+            self._db.execute("DELETE FROM turns WHERE session_id=?", (session_id,))
+            self._db.execute(
+                "UPDATE sessions SET total_tokens=0, total_input_tokens=0, total_output_tokens=0,"
+                " total_cost_usd=0.0, total_tts_cost_usd=0.0, total_tts_input_tokens=0,"
+                " updated_at=? WHERE id=?", (_now(), session_id)
+            )
+        log.info("Cleared turns for session %s  %s", session_id, trace_fields())
+        self.audit.record(
+            action="session.clear_turns",
+            target_type="session",
+            target_id=session_id,
+        )
+
+    # ─────────────────────────── turns ───────────────────────────────────────
+
+    def append_turn(self, session_id: str, turn: Turn) -> None:
+        try:
+            with self._db:
+                self._db.execute(
+                    "INSERT INTO turns "
+                    "(session_id, speaker, role, text, created_at, token_count, plugin_name, visibility, cost_usd) "
+                    "VALUES (?,?,?,?,?,?,?,?,?)",
+                    (
+                        session_id,
+                        turn.speaker.value,
+                        turn.role.value,
+                        turn.text,
+                        turn.created_at,
+                        turn.token_count,
+                        turn.plugin_name,
+                        turn.visibility,
+                        turn.cost_usd,
+                    ),
+                )
+                self._db.execute(
+                    "UPDATE sessions SET updated_at=? WHERE id=?",
+                    (_now(), session_id),
+                )
+        except sqlite3.Error as exc:
+            raise PersistenceError("Failed to append turn", detail=str(exc)) from exc
+        log.debug(
+            "Appended turn: session=%s speaker=%s tokens=%d cost=$%.6f  %s",
+            session_id, turn.speaker.value, turn.token_count, turn.cost_usd, trace_fields(),
+        )
+        self.audit.record(
+            action="turn.append",
+            target_type="turn",
+            target_id=session_id,
+            after_state={
+                "speaker": turn.speaker.value,
+                "token_count": turn.token_count,
+                "cost_usd": turn.cost_usd,
+                "visibility": turn.visibility,
+            },
+        )
+
+    def load_turns(self, session_id: str, limit: int = MAX_TURNS_IN_MEMORY) -> list[Turn]:
+        """
+        Load the most recent `limit` turns for a session.
+        Full history is always in the DB; this bounds memory use.
+        """
+        rows = self._db.execute(
+            "SELECT speaker, role, text, created_at, token_count, plugin_name, visibility, cost_usd "
+            "FROM turns WHERE session_id=? ORDER BY id ASC LIMIT ?",
+            (session_id, limit),
+        ).fetchall()
+        turns = []
+        for r in rows:
+            try:
+                turns.append(Turn(
+                    speaker=Speaker(r["speaker"]),
+                    role=Role(r["role"]),
+                    text=r["text"],
+                    created_at=r["created_at"],
+                    token_count=r["token_count"] or 0,
+                    session_id=session_id,
+                    plugin_name=r["plugin_name"],
+                    visibility=r["visibility"] or "user",
+                    cost_usd=float(r["cost_usd"] or 0.0),
+                ))
+            except (ValueError, KeyError) as exc:
+                log.warning("Skipping malformed turn row: %s", exc)
+        log.info("Loaded %d turns for session %s  %s", len(turns), session_id, trace_fields())
+        return turns
+
+    # ─────────────────────────── export ──────────────────────────────────────
+
+    def export_markdown(
+        self,
+        path: Path,
+        turns: list[Turn],
+        objective: str,
+        session_name: str = "",
+    ) -> None:
+        header = "# Dual LLM Workbench Transcript"
+        if session_name:
+            header += f" — {session_name}"
+        lines = [header, "", "## Objective", "", objective, "", "## Transcript", ""]
+        for turn in turns:
+            tag = f" `[plugin:{turn.plugin_name}]`" if turn.plugin_name else ""
+            lines.append(f"### {turn.speaker.value}{tag} — {turn.created_at}")
+            lines.append("")
+            lines.append(turn.text)
+            lines.append("")
+        path.write_text("\n".join(lines), encoding="utf-8")
+        log.info("Exported Markdown to %s (%d turns)  %s", path, len(turns), trace_fields())
+        self.audit.record(
+            action="transcript.export_markdown",
+            target_type="transcript",
+            detail=f"path={path}, turns={len(turns)}",
+        )
+
+    def export_jsonl(self, path: Path, turns: list[Turn]) -> None:
+        with path.open("w", encoding="utf-8") as fh:
+            for turn in turns:
+                fh.write(json.dumps(turn.to_dict(), ensure_ascii=False) + "\n")
+        log.info("Exported JSONL to %s (%d turns)  %s", path, len(turns), trace_fields())
+        self.audit.record(
+            action="transcript.export_jsonl",
+            target_type="transcript",
+            detail=f"path={path}, turns={len(turns)}",
+        )
+
+    # ─────────────────────────── stored memory cells ─────────────────────────
+
+    def save_memory_cell(self, cell: StoredMemoryCell) -> None:
+        """Persist a StoredMemoryCell to the stored_memory_cells table."""
+        try:
+            with self._db:
+                self._db.execute(
+                    "INSERT INTO stored_memory_cells "
+                    "(id, session_id, source_worker_id, content, created_at) "
+                    "VALUES (?,?,?,?,?)",
+                    (
+                        cell.id,
+                        cell.session_id,
+                        cell.source_worker_id,
+                        cell.content,
+                        cell.created_at,
+                    ),
+                )
+        except sqlite3.Error as exc:
+            raise PersistenceError("Failed to save memory cell", detail=str(exc)) from exc
+        log.info(
+            "Saved StoredMemoryCell %s for session %s  %s",
+            cell.id, cell.session_id, trace_fields(),
+        )
+        self.audit.record(
+            action="memory_cell.save",
+            target_type="stored_memory_cell",
+            target_id=cell.id,
+            after_state={
+                "session_id": cell.session_id,
+                "source_worker_id": cell.source_worker_id,
+                "content_length": len(cell.content),
+            },
+        )
+
+    def get_memory_cells(self, session_id: str) -> list[StoredMemoryCell]:
+        """Retrieve all StoredMemoryCells for a session, ordered by creation time."""
+        rows = self._db.execute(
+            "SELECT id, session_id, source_worker_id, content, created_at "
+            "FROM stored_memory_cells WHERE session_id=? ORDER BY created_at ASC",
+            (session_id,),
+        ).fetchall()
+        cells = []
+        for r in rows:
+            cells.append(StoredMemoryCell(
+                id=r["id"],
+                session_id=r["session_id"],
+                source_worker_id=r["source_worker_id"],
+                content=r["content"],
+                created_at=r["created_at"],
+            ))
+        log.debug(
+            "Loaded %d StoredMemoryCells for session %s  %s",
+            len(cells), session_id, trace_fields(),
+        )
+        return cells
