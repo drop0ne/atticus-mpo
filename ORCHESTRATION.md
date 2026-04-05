@@ -298,6 +298,7 @@ Required minimum:
 
 - `ORCHESTRATION.md` — this file
 - `DEV_LIFECYCLE.md` — patched with the four-layer role table
+- `core/packet_validator.py` — raw-text MPO v1.1 packet validator (`validate_packet(text: str) -> PacketValidationResult`)
 
 Optional additions:
 
