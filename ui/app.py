@@ -359,7 +359,7 @@ class DualLLMWorkbench(tk.Tk):
         self._base_prompt_gemini: str = ""
         self._engine_stream_turn: tuple[str, int] | None = None
         self._engine_stream_header_open = False
-        self._committed_end_index: str = "1.0"
+        self._committed_end_mark: str = "committed_end"
         self.openai_temp_var = tk.DoubleVar(value=0.2)
         self.anthropic_temp_var = tk.DoubleVar(value=0.2)
         self.gemini_temp_var = tk.DoubleVar(value=0.2)
@@ -638,6 +638,12 @@ class DualLLMWorkbench(tk.Tk):
             bg="#ffffff", fg="#1a1a1a",  # explicit colors for cross-platform consistency
         )
         self.transcript_text.grid(row=1, column=0, sticky="nsew")
+        # Stable mark for the committed-content boundary.  RIGHT gravity
+        # means it stays at the end of committed content even as preview
+        # text is inserted after it — Tk marks are immune to the index
+        # drift that plain string positions suffer during rapid redraws.
+        self.transcript_text.mark_set(self._committed_end_mark, "1.0")
+        self.transcript_text.mark_gravity(self._committed_end_mark, "left")
         for tag, color in (
             ("user", "#0b5cad"),
             ("openai", "#066b4f"),
@@ -877,7 +883,7 @@ class DualLLMWorkbench(tk.Tk):
         D130: Uses unified formatter, filters internal turns, adds
         (From Worker) prefix at render-time for worker-sourced turns.
 
-        After rendering, ``_committed_end_index`` is updated so that
+        After rendering, the ``committed_end`` Tk mark is moved so that
         ``_render_active_tail()`` knows where the stable region ends.
         """
         # Ensure pending stream state is clear — committed turns are canonical.
@@ -906,8 +912,8 @@ class DualLLMWorkbench(tk.Tk):
             for idx in range(already, len(visible_turns)):
                 turn = visible_turns[idx]
                 self._render_single_turn(turn, idx)
+            self.transcript_text.mark_set(self._committed_end_mark, tk.END)
             self.transcript_text.config(state=tk.DISABLED)
-            self._committed_end_index = self.transcript_text.index(tk.END)
             self.transcript_text.see(tk.END)
             return
 
@@ -917,8 +923,8 @@ class DualLLMWorkbench(tk.Tk):
         self.transcript_text.delete("1.0", tk.END)
         for idx, turn in enumerate(visible_turns):
             self._render_single_turn(turn, idx)
+        self.transcript_text.mark_set(self._committed_end_mark, tk.END)
         self.transcript_text.config(state=tk.DISABLED)
-        self._committed_end_index = self.transcript_text.index(tk.END)
         self.transcript_text.see(tk.END)
 
     def _render_single_turn(self, turn: Turn, idx: int) -> None:
@@ -954,10 +960,11 @@ class DualLLMWorkbench(tk.Tk):
     def _render_active_tail(self) -> None:
         """Re-render only the pending streaming turn from TranscriptManager.
 
-        Deletes everything after ``_committed_end_index`` and renders the
-        current pending turn using the same ``_render_single_turn()`` path
-        as committed turns.  This ensures identical formatting, colors, and
-        separator behavior between live preview and canonical display.
+        Deletes everything after the ``committed_end`` Tk mark and renders
+        the current pending turn using the same ``_render_single_turn()``
+        path as committed turns.  The mark is stable across insertions
+        (LEFT gravity), so rapid chunk arrivals cannot cause index drift
+        or duplicate headers.
         """
         if not self._transcript_mgr.is_streaming:
             return
@@ -965,9 +972,10 @@ class DualLLMWorkbench(tk.Tk):
         pending_idx = len(self._transcript_turn_ranges)
 
         self.transcript_text.config(state=tk.NORMAL)
-        self.transcript_text.delete(self._committed_end_index, tk.END)
-        # Temporarily append — will be replaced on next tail render or
-        # full rebuild on finalize.
+        # Delete from committed boundary to end of content (not tk.END,
+        # which can include the implicit trailing newline).
+        self.transcript_text.delete(self._committed_end_mark, "end-1c")
+        # Render through the canonical path — same formatting as DB turns.
         saved = list(self._transcript_turn_ranges)
         self._render_single_turn(pending_turn, pending_idx)
         # Restore turn ranges — the pending turn is not committed.
@@ -1281,8 +1289,13 @@ class DualLLMWorkbench(tk.Tk):
                     except ValueError:
                         provider_name = ProviderName.OPENAI
 
-                    # Commit the turn to the active conversation
-                    self._svc.finalize_stream_turn(provider_name, text, output_tokens)
+                    # Commit the turn — route through TranscriptManager
+                    # if a pending stream is active, otherwise fall through
+                    # to ConversationService directly (non-streamed turns).
+                    if self._transcript_mgr.is_streaming:
+                        self._transcript_mgr.finalize_stream(output_tokens)
+                    else:
+                        self._svc.finalize_stream_turn(provider_name, text, output_tokens)
 
                     # Cost tracking
                     turn_cost = self._apply_cost_metrics(
