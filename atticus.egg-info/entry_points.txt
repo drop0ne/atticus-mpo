@@ -1,0 +1,3 @@
+[console_scripts]
+atticus = main:main
+workbench = main:main

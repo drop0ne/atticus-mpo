@@ -1,0 +1,18 @@
+Metadata-Version: 2.4
+Name: atticus
+Version: 5.0.0b6
+Summary: Atticus multi-provider orchestration desktop console
+Requires-Python: >=3.11
+License-File: LICENSE
+Requires-Dist: anthropic>=0.40.0
+Requires-Dist: openai>=1.30.0
+Requires-Dist: google-genai>=1.0.0
+Provides-Extra: secure
+Requires-Dist: keyring>=25.0.0; extra == "secure"
+Provides-Extra: dev
+Requires-Dist: pytest>=8.0.0; extra == "dev"
+Requires-Dist: pytest-cov>=5.0.0; extra == "dev"
+Requires-Dist: mypy>=1.10.0; extra == "dev"
+Requires-Dist: ruff>=0.4.0; extra == "dev"
+Requires-Dist: pyright>=1.1.360; extra == "dev"
+Dynamic: license-file
