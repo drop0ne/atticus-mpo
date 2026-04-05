@@ -6,15 +6,25 @@ If you are an AI model (Claude, ChatGPT, Gemini, or any other) reading this pack
 
 ---
 
-## Three-Model Engineering Pipeline
+## Multi-Model Orchestration Roles
 
-ATTICUS is developed using a three-model pipeline with strict role separation:
+ATTICUS is developed using a four-layer, single-writer orchestration pipeline. Full governance details are in `ORCHESTRATION.md`.
 
 | Role | ID | Function | Constraint |
-|------|-----|----------|------------|
-| **Instruction Author** | ATTICUS-CTRL-NODE | Drafts sprint scope, sample code annex, strategic direction | No build claims, no audit claims |
-| **Refiner / Strategist** | ATTICUS-STRAT-NODE | Reviews and hardens builder prompts, enforces scope discipline | No build claims, no direct code changes |
-| **Builder** | ATTICUS-IMPL-NODE | Executes locked sprints, produces tested artifact packages | No scope expansion, no feature creep |
+|------|----|----------|------------|
+| **Packet Controller** | `ATTICUS-CTRL-NODE` | Drafts scope, normalizes packets, tracks backlog and handoff state | No repo writes |
+| **Strategist / Verifier** | `ATTICUS-STRAT-NODE` | Challenges assumptions, hardens scope, performs alternate-path review | No repo writes |
+| **Implementation Reviewer** | `ATTICUS-IMPL-NODE` | Performs deep technical review, architecture critique, and failure-mode analysis | No repo writes |
+| **Builder / Writer** | `ATTICUS-BUILD-NODE` | Executes approved packets, edits repo, runs tests, prepares commit/PR output | No scope expansion; sole writer |
+
+**Canonical Binding & Surfaces (Current Baseline):**
+
+Writer binding is packet-specific but defaults to the following strict boundaries:
+- `ATTICUS-CTRL-NODE` = ChatGPT
+- `ATTICUS-STRAT-NODE` = Gemini (Browser)
+- `ATTICUS-IMPL-NODE` = Claude Desktop App (primary) / Cowork (alternate)
+- `ATTICUS-BUILD-NODE` = Claude Code (sole writer)
+- **IDE Surface** = Visual Studio 2026
 
 **You must identify which role you are assigned before proceeding.** Your role is specified in the builder prompt you received. If no role is specified, ask the operator.
 
@@ -91,10 +101,11 @@ These must not be modified without explicit sprint scope:
 
 1. Consult `ROADMAP.md` for the current backlog and priorities.
 2. New work must be proposed as a sprint with locked scope.
-3. The sprint goes through the three-model pipeline:
-   - **Author** drafts the prompt
-   - **Strategist** refines and hardens it
-   - **Builder** executes it
+3. The sprint goes through the orchestration pipeline (see `ORCHESTRATION.md`):
+   - **Controller** drafts the packet
+   - **Strategist** challenges and hardens scope
+   - **Reviewer** validates architecture and failure modes
+   - **Builder** executes after operator approval
 4. Each sprint produces the standard deliverable triad (artifact + KNOWN_ISSUES + SESSION_OFFLOAD).
 5. After delivery, the artifact is audited before becoming the baseline for the next sprint.
 
@@ -114,8 +125,9 @@ These must not be modified without explicit sprint scope:
 When onboarding to this codebase, read in this order:
 
 1. `DEV_LIFECYCLE.md` (this file) — process and rules
-2. `ROADMAP.md` — what's planned and what's done
-3. `KNOWN_ISSUES.md` — current state of the codebase
-4. `ARCHITECTURE.md` — structural overview
-5. `README.md` — project description and setup
-6. `DECISIONS.md` — historical decision log
+2. `ORCHESTRATION.md` — multi-model governance, roles, packet schema
+3. `ROADMAP.md` — what's planned and what's done
+4. `KNOWN_ISSUES.md` — current state of the codebase
+5. `ARCHITECTURE.md` — structural overview
+6. `README.md` — project description and setup
+7. `DECISIONS.md` — historical decision log
