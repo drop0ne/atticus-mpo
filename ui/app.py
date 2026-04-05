@@ -357,6 +357,7 @@ class DualLLMWorkbench(tk.Tk):
         self._base_prompt_gemini: str = ""
         self._engine_stream_turn: tuple[str, int] | None = None
         self._engine_stream_header_open = False
+        self._live_stream_provider: str | None = None
         self.openai_temp_var = tk.DoubleVar(value=0.2)
         self.anthropic_temp_var = tk.DoubleVar(value=0.2)
         self.gemini_temp_var = tk.DoubleVar(value=0.2)
@@ -874,6 +875,8 @@ class DualLLMWorkbench(tk.Tk):
         D130: Uses unified formatter, filters internal turns, adds
         (From Worker) prefix at render-time for worker-sourced turns.
         """
+        # Clear live-stream state — the finalized turns now replace the preview.
+        self._live_stream_provider = None
         turns = self._svc.get_transcript()
 
         # Part 2: filter internal turns unless debug mode
@@ -941,9 +944,42 @@ class DualLLMWorkbench(tk.Tk):
             )
         )
 
-    def _append_stream_chunk(self, chunk: str) -> None:
+    def _ensure_transcript_separator(self) -> None:
+        """Ensure at least three trailing newlines before a new stream block.
+
+        Inspects the tail of the transcript widget and inserts enough
+        newlines to create a visible blank-line gap between the previous
+        content and the upcoming assistant header.  This prevents inline
+        collisions such as ``...textAssistant (Gemini):``.
+        """
+        tail = self.transcript_text.get("end-5c", "end-1c")
+        missing = 3 - len(tail) + len(tail.rstrip("\n"))
+        if missing > 0:
+            self.transcript_text.insert(tk.END, "\n" * missing)
+
+    def _begin_stream_preview(self, provider: str) -> None:
+        """Insert separator and header before a live stream block.
+
+        Called once at the start of each live stream path to ensure
+        proper visual separation and a provider-tagged header line.
+        Sets ``_live_stream_provider`` so subsequent chunks are tagged
+        with the correct provider color instead of generic 'streaming'.
+        """
+        self._live_stream_provider = provider
         self.transcript_text.config(state=tk.NORMAL)
-        self.transcript_text.insert(tk.END, chunk, "streaming")
+        self._ensure_transcript_separator()
+        self.transcript_text.insert(
+            tk.END,
+            f"[streaming…] {provider.upper()}\n",
+            ("header", provider),
+        )
+        self.transcript_text.config(state=tk.DISABLED)
+        self.transcript_text.see(tk.END)
+
+    def _append_stream_chunk(self, chunk: str) -> None:
+        tag = self._live_stream_provider or "streaming"
+        self.transcript_text.config(state=tk.NORMAL)
+        self.transcript_text.insert(tk.END, chunk, (tag, "streaming"))
         self.transcript_text.config(state=tk.DISABLED)
         self.transcript_text.see(tk.END)
 
@@ -1205,14 +1241,7 @@ class DualLLMWorkbench(tk.Tk):
         self._set_status(f"Sending to {provider.value}…")
 
         if cfg.stream:
-            self.transcript_text.config(state=tk.NORMAL)
-            self.transcript_text.insert(
-                tk.END,
-                f"[streaming…] {provider.value.upper()}\n",
-                ("header", provider.value),
-            )
-            self.transcript_text.config(state=tk.DISABLED)
-            self.transcript_text.see(tk.END)
+            self._begin_stream_preview(provider.value)
 
         session.start()
         self._poll_active_session()
@@ -2157,6 +2186,7 @@ class DualLLMWorkbench(tk.Tk):
             self._engine_stream_header_open = False
         self.transcript_text.config(state=tk.NORMAL)
         if not self._engine_stream_header_open:
+            self._ensure_transcript_separator()
             self.transcript_text.insert(
                 tk.END,
                 f"[streaming] {provider.upper()}\n",
@@ -2792,10 +2822,7 @@ class DualLLMWorkbench(tk.Tk):
         self._sync_stop_button()
         self._set_status(self._vm.status)
         if cfg.stream:
-            self.transcript_text.config(state=tk.NORMAL)
-            self.transcript_text.insert(tk.END, f"[streaming…] {provider.value.upper()}\n", ("header", provider.value))
-            self.transcript_text.config(state=tk.DISABLED)
-            self.transcript_text.see(tk.END)
+            self._begin_stream_preview(provider.value)
         self._refresh_clipboard_text_cache()
         orch = self._vm.orchestrator_config()
         resolved_cfg = resolve_prompt_config_for_request(
