@@ -1,0 +1,317 @@
+<?xml version="1.0" encoding="utf-8"?><testsuites name="pytest tests"><testsuite name="pytest" errors="0" failures="1" skipped="0" tests="1" time="29.411" timestamp="2026-04-04T23:09:37.042514-05:00" hostname="DESKTOP-7O2UIUR"><testcase classname="tests.test_tdc1_phase2.TestDebt02FullAnnotation" name="test_all_broad_catches_annotated" file="tests\test_tdc1_phase2.py" line="132" time="29.025"><failure message="AssertionError: Unannotated broad catches found:&#10;  typing_extensions.py:854: except Exception as e:&#10;  _base_client.py:426: except Exception:&#10;  _base_client.py:912: except Exception:&#10;  _base_client.py:1097: except Exception as err:&#10;  _base_client.py:1550: except Exception:&#10;  _base_client.py:1737: except Exception as err:&#10;  _base_client.py:2162: except Exception:&#10;  _base_client.py:2227: except Exception:&#10;  _base_client.py:2234: except Exception:&#10;  _base_client.py:2241: except Exception:&#10;  _legacy_response.py:337: except Exception as exc:&#10;  _models.py:532: except Exception:&#10;  _models.py:561: except Exception:&#10;  _models.py:606: except Exception:&#10;  _models.py:612: except Exception:&#10;  _response.py:271: except Exception as exc:&#10;  _streaming.py:111: except Exception:&#10;  _streaming.py:231: except Exception:&#10;  _beta_builtin_memory_tool.py:301: except Exception:&#10;  _beta_builtin_memory_tool.py:389: except Exception:&#10;  _beta_builtin_memory_tool.py:398: except Exception:&#10;  _beta_builtin_memory_tool.py:605: except Exception:&#10;  _beta_builtin_memory_tool.py:676: except Exception:&#10;  _beta_builtin_memory_tool.py:686: except Exception:&#10;  _beta_runner.py:355: except Exception as exc:&#10;  _beta_runner.py:656: except Exception as exc:&#10;  _httpx.py:19: except Exception:&#10;  _httpx.py:27: except Exception:&#10;  _proxy.py:51: except Exception:&#10;  _utils.py:394: except Exception:&#10;  pytest_plugin.py:252: except ExceptionGroup as excgrp:&#10;  _asyncio.py:285: except Exception as ex:&#10;  _asyncio.py:2319: except Exception as exc:&#10;  _exceptions.py:47: except Exception:&#10;  pkgconfig.py:41: except Exception:&#10;  recompiler.py:239: except Exception as e:&#10;  vengine_cpy.py:224: except Exception as e:&#10;  vengine_cpy.py:234: except Exception as e:&#10;  vengine_gen.py:110: except Exception as e:&#10;  vengine_gen.py:120: except Exception as e:&#10;  _shimmed_dist_utils.py:13: except Exception as ex:&#10;  _shimmed_dist_utils.py:38: except Exception as ex:&#10;  ansitowin32.py:99: except Exception:&#10;  identity_pool.py:211: except Exception as e:&#10;  pluggable.py:187: except Exception:&#10;  _helpers.py:541: except Exception:&#10;  _refresh_worker.py:107: except Exception as err:  # pragma: NO COVER&#10;  _helpers.py:41: except Exception:&#10;  sessions.py:269: except Exception:&#10;  _metadata.py:156: except Exception:&#10;  requests.py:582: except Exception as e:&#10;  urllib3.py:438: except Exception as e:&#10;  client.py:293: except Exception:&#10;  client.py:645: except Exception:&#10;  types.py:4400: except Exception as e:&#10;  types.py:4467: except Exception as e:&#10;  _api_client.py:537: except Exception:&#10;  _api_client.py:541: except Exception:&#10;  _api_client.py:557: except Exception:&#10;  _api_client.py:561: except Exception:&#10;  _api_client.py:2114: except Exception:  # pylint: disable=broad-except&#10;  _api_client.py:2119: except Exception:  # pylint: disable=broad-except&#10;  _common.py:605: except Exception:&#10;  _extra_utils.py:314: except Exception as e:&#10;  _extra_utils.py:328: except Exception as e:&#10;  _extra_utils.py:362: except Exception as e:  # pylint: disable=broad-except&#10;  _extra_utils.py:411: except Exception as e:  # pylint: disable=broad-except&#10;  _transformers.py:1256: except Exception as e:&#10;  _transformers.py:1276: except Exception as e:&#10;  _base_client.py:445: except Exception:&#10;  _base_client.py:846: except Exception:&#10;  _base_client.py:1031: except Exception as err:&#10;  _base_client.py:1428: except Exception:&#10;  _base_client.py:1615: except Exception as err:&#10;  _base_client.py:2025: except Exception:&#10;  _base_client.py:2090: except Exception:&#10;  _base_client.py:2097: except Exception:&#10;  _base_client.py:2104: except Exception:&#10;  _models.py:532: except Exception:&#10;  _models.py:561: except Exception:&#10;  _models.py:606: except Exception:&#10;  _models.py:612: except Exception:&#10;  _response.py:260: except Exception as exc:&#10;  _proxy.py:66: except Exception:&#10;  _utils.py:410: except Exception:&#10;  challenges.py:127: except Exception:&#10;  challenges.py:234: except Exception as e:&#10;  webauthn_handler.py:42: except Exception:&#10;  _exceptions.py:11: except Exception as exc:  # noqa: PIE786&#10;  http2.py:444: except Exception as exc:&#10;  http2.py:473: except Exception as exc:  # pragma: nocover&#10;  socks_proxy.py:293: except Exception as exc:&#10;  anyio.py:77: except Exception as exc:  # pragma: nocover&#10;  sync.py:168: except Exception as exc:  # pragma: nocover&#10;  trio.py:76: except Exception as exc:  # pragma: nocover&#10;  http2.py:444: except Exception as exc:&#10;  http2.py:473: except Exception as exc:  # pragma: nocover&#10;  socks_proxy.py:293: except Exception as exc:&#10;  _utils.py:232: except Exception:&#10;  _utils.py:240: except Exception:&#10;  asgi.py:171: except Exception:  # noqa: PIE-786&#10;  default.py:102: except Exception as exc:&#10;  _base_client.py:423: except Exception:&#10;  _base_client.py:839: except Exception:&#10;  _base_client.py:1024: except Exception as err:&#10;  _base_client.py:1436: except Exception:&#10;  _base_client.py:1623: except Exception as err:&#10;  _base_client.py:2052: except Exception:&#10;  _base_client.py:2117: except Exception:&#10;  _base_client.py:2124: except Exception:&#10;  _base_client.py:2131: except Exception:&#10;  _legacy_response.py:314: except Exception as exc:&#10;  _models.py:542: except Exception:&#10;  _models.py:571: except Exception:&#10;  _models.py:616: except Exception:&#10;  _models.py:622: except Exception:&#10;  _response.py:247: except Exception as exc:&#10;  _cli.py:228: except Exception:&#10;  _progress.py:37: except Exception as e:  # catches exception from the callback&#10;  _assistants.py:414: except Exception as exc:&#10;  _assistants.py:846: except Exception as exc:&#10;  _proxy.py:51: except Exception:&#10;  _utils.py:398: except Exception:&#10;  metadata.py:856: except ExceptionGroup as exc_group:&#10;  pylock.py:139: except Exception as e:&#10;  pylock.py:170: except Exception as e:&#10;  pylock.py:183: except Exception as e:&#10;  pylock.py:198: except Exception as e:&#10;  pylock.py:546: except Exception as e:&#10;  build_env.py:355: except Exception as exc:&#10;  cache.py:200: except Exception as e:&#10;  cache.py:272: except Exception as e:&#10;  wheel_builder.py:195: except Exception as e:&#10;  index_command.py:193: except Exception:&#10;  spinners.py:148: except Exception:&#10;  spinners.py:208: except Exception:&#10;  configuration.py:274: except Exception:&#10;  install.py:569: except Exception:&#10;  package_finder.py:927: except Exception:&#10;  auth.py:179: except Exception as exc:&#10;  auth.py:276: except Exception as exc:&#10;  auth.py:567: except Exception:&#10;  session.py:185: except Exception:&#10;  wheel.py:35: except Exception:&#10;  wheel_editable.py:44: except Exception:&#10;  pep723.py:34: except Exception as exc:&#10;  __init__.py:92: except Exception:&#10;  logging.py:231: except Exception:&#10;  retry.py:38: except Exception:&#10;  subprocess.py:139: except Exception as exc:&#10;  unpacking.py:299: except Exception as exc:&#10;  scripts.py:288: except Exception:&#10;  scripts.py:301: except Exception:&#10;  util.py:365: except Exception:&#10;  util.py:942: except Exception as e:&#10;  util.py:1002: except Exception:&#10;  util.py:1069: except Exception:&#10;  util.py:1173: except Exception:&#10;  metadata.py:856: except ExceptionGroup as exc_group:&#10;  pylock.py:139: except Exception as e:&#10;  pylock.py:170: except Exception as e:&#10;  pylock.py:183: except Exception as e:&#10;  pylock.py:198: except Exception as e:&#10;  pylock.py:546: except Exception as e:&#10;  __init__.py:1432: except Exception:&#10;  __init__.py:3094: except Exception:&#10;  android.py:132: except Exception:  # noqa: BLE001&#10;  android.py:142: except Exception:  # noqa: BLE001&#10;  android.py:177: except Exception:  # noqa: BLE001&#10;  android.py:193: except Exception:  # noqa: BLE001&#10;  android.py:209: except Exception:  # noqa: BLE001&#10;  android.py:225: except Exception:  # noqa: BLE001&#10;  android.py:241: except Exception:  # noqa: BLE001&#10;  lexer.py:582: except Exception as err:&#10;  util.py:127: except Exception:&#10;  __init__.py:114: except Exception as err:&#10;  __init__.py:165: except Exception as err:&#10;  console.py:87: except Exception:&#10;  console.py:91: except Exception:&#10;  console.py:95: except Exception:&#10;  json.py:135: except Exception as error:&#10;  live.py:134: except Exception:&#10;  logging.py:179: except Exception:&#10;  markup.py:195: except Exception as error:&#10;  pretty.py:167: except Exception:&#10;  pretty.py:574: except Exception:&#10;  pretty.py:613: except Exception as error:&#10;  pretty.py:653: except Exception:&#10;  pretty.py:661: except Exception:&#10;  pretty.py:739: except Exception as error:&#10;  repr.py:83: except Exception as error:&#10;  traceback.py:207: except Exception:&#10;  traceback.py:458: except Exception:&#10;  traceback.py:833: except Exception as error:&#10;  _fileno.py:19: except Exception:&#10;  _inspect.py:132: except Exception as error:&#10;  _api.py:131: except Exception:&#10;  securetransport.py:261: except Exception as e:&#10;  securetransport.py:312: except Exception as e:&#10;  securetransport.py:418: except Exception as e:&#10;  low_level.py:186: except Exception:&#10;  weakref_finalize.py:148: except Exception:&#10;  connection.py:141: except Exception:&#10;  json_schema.py:1194: except Exception:&#10;  _schema_validator.py:116: except Exception as exception:&#10;  _core_utils.py:85: except Exception:&#10;  _typing_extra.py:347: except Exception:&#10;  dist.py:206: except Exception as e:&#10;  extension.py:25: except Exception:&#10;  version.py:5: except Exception:&#10;  __init__.py:72: except Exception:&#10;  __init__.py:93: except Exception as ex:&#10;  editable_wheel.py:141: except Exception as ex:&#10;  editable_wheel.py:305: except Exception:&#10;  editable_wheel.py:609: except Exception as ex:&#10;  sdist.py:101: except Exception:&#10;  expand.py:76: except Exception as e:&#10;  expand.py:188: except Exception:&#10;  pyprojecttoml.py:418: except Exception as ex:&#10;  _apply_pyprojecttoml.py:358: except Exception as ex:&#10;  formats.py:209: except Exception:  # noqa: BLE001&#10;  formats.py:266: except Exception:  # noqa: BLE001&#10;  install.py:146: except Exception:&#10;  __init__.py:2665: except Exception as e:&#10;  metadata.py:856: except ExceptionGroup as exc_group:&#10;  pylock.py:139: except Exception as e:&#10;  pylock.py:170: except Exception as e:&#10;  pylock.py:183: except Exception as e:&#10;  pylock.py:198: except Exception as e:&#10;  pylock.py:546: except Exception as e:&#10;  android.py:132: except Exception:  # noqa: BLE001&#10;  android.py:142: except Exception:  # noqa: BLE001&#10;  android.py:177: except Exception:  # noqa: BLE001&#10;  android.py:193: except Exception:  # noqa: BLE001&#10;  android.py:209: except Exception:  # noqa: BLE001&#10;  android.py:225: except Exception:  # noqa: BLE001&#10;  android.py:241: except Exception:  # noqa: BLE001&#10;  autonotebook.py:21: except Exception:&#10;  cli.py:239: except Exception:&#10;  std.py:672: except Exception as e:  # pragma: nocover&#10;  utils.py:87: except Exception:&#10;  utils.py:257: except Exception:&#10;  utils.py:260: except Exception:&#10;  utils.py:316: except Exception:  # nosec&#10;  utils.py:328: except Exception:  # nosec&#10;  utils.py:345: except Exception:&#10;  discord.py:49: except Exception as e:&#10;  discord.py:76: except Exception as e:&#10;  discord.py:88: except Exception as e:&#10;  slack.py:35: except Exception as e:&#10;  slack.py:53: except Exception as e:&#10;  telegram.py:46: except Exception as e:&#10;  telegram.py:72: except Exception as e:&#10;  telegram.py:83: except Exception as e:&#10;  utils_worker.py:34: except Exception as e:&#10;  connection.py:313: except Exception:&#10;  connection.py:129: except Exception:&#10;  cli.py:107: except Exception as exc:&#10;  client.py:308: except Exception as exc:&#10;  protocol.py:630: except Exception as exc:&#10;  server.py:180: except Exception as exc:&#10;  server.py:550: except Exception as exc:&#10;  client.py:553: except Exception as exc:&#10;  client.py:608: except Exception as exc:&#10;  client.py:615: except Exception as raised_exc:&#10;  client.py:721: except Exception as exc:&#10;  client.py:756: except Exception as exc:&#10;  client.py:800: except Exception:&#10;  connection.py:541: except Exception:&#10;  connection.py:602: except Exception:&#10;  connection.py:853: except Exception:&#10;  connection.py:899: except Exception as exc:&#10;  connection.py:921: except Exception as exc:&#10;  connection.py:1095: except Exception as exc:&#10;  connection.py:1231: except Exception as write_exception:&#10;  server.py:150: except Exception as exc:&#10;  server.py:182: except Exception as exc:&#10;  server.py:364: except Exception:&#10;  server.py:377: except Exception:&#10;  client.py:131: except Exception as exc:&#10;  client.py:602: except Exception as exc:&#10;  protocol.py:992: except Exception as exc:&#10;  protocol.py:1257: except Exception:&#10;  protocol.py:1619: except Exception as write_exception:&#10;  server.py:171: except Exception as exc:&#10;  server.py:236: except Exception:&#10;  server.py:246: except Exception:&#10;  server.py:250: except Exception:&#10;  server.py:281: except Exception as exc:&#10;  client.py:375: except Exception:&#10;  client.py:386: except Exception:&#10;  client.py:476: except Exception as exc:&#10;  client.py:506: except Exception as exc:&#10;  client.py:545: except Exception:&#10;  connection.py:558: except Exception:&#10;  connection.py:790: except Exception:&#10;  connection.py:824: except Exception as exc:&#10;  connection.py:852: except Exception as exc:&#10;  connection.py:904: except Exception as exc:&#10;  connection.py:951: except Exception as exc:&#10;  connection.py:972: except Exception as exc:&#10;  server.py:142: except Exception as exc:&#10;  server.py:165: except Exception as exc:&#10;  server.py:586: except Exception:&#10;  server.py:602: except Exception:&#10;  server.py:612: except Exception:&#10;  __init__.py:121: except Exception:&#10;assert not ['typing_extensions.py:854: except Exception as e:', '_base_client.py:426: except Exception:', '_base_client.py:912: except Exception:', '_base_client.py:1097: except Exception as err:', '_base_client.py:1550: except Exception:', '_base_client.py:1737: except Exception as err:', ...]">tests\test_tdc1_phase2.py:150: in test_all_broad_catches_annotated
+    assert not unannotated, (
+E   AssertionError: Unannotated broad catches found:
+E     typing_extensions.py:854: except Exception as e:
+E     _base_client.py:426: except Exception:
+E     _base_client.py:912: except Exception:
+E     _base_client.py:1097: except Exception as err:
+E     _base_client.py:1550: except Exception:
+E     _base_client.py:1737: except Exception as err:
+E     _base_client.py:2162: except Exception:
+E     _base_client.py:2227: except Exception:
+E     _base_client.py:2234: except Exception:
+E     _base_client.py:2241: except Exception:
+E     _legacy_response.py:337: except Exception as exc:
+E     _models.py:532: except Exception:
+E     _models.py:561: except Exception:
+E     _models.py:606: except Exception:
+E     _models.py:612: except Exception:
+E     _response.py:271: except Exception as exc:
+E     _streaming.py:111: except Exception:
+E     _streaming.py:231: except Exception:
+E     _beta_builtin_memory_tool.py:301: except Exception:
+E     _beta_builtin_memory_tool.py:389: except Exception:
+E     _beta_builtin_memory_tool.py:398: except Exception:
+E     _beta_builtin_memory_tool.py:605: except Exception:
+E     _beta_builtin_memory_tool.py:676: except Exception:
+E     _beta_builtin_memory_tool.py:686: except Exception:
+E     _beta_runner.py:355: except Exception as exc:
+E     _beta_runner.py:656: except Exception as exc:
+E     _httpx.py:19: except Exception:
+E     _httpx.py:27: except Exception:
+E     _proxy.py:51: except Exception:
+E     _utils.py:394: except Exception:
+E     pytest_plugin.py:252: except ExceptionGroup as excgrp:
+E     _asyncio.py:285: except Exception as ex:
+E     _asyncio.py:2319: except Exception as exc:
+E     _exceptions.py:47: except Exception:
+E     pkgconfig.py:41: except Exception:
+E     recompiler.py:239: except Exception as e:
+E     vengine_cpy.py:224: except Exception as e:
+E     vengine_cpy.py:234: except Exception as e:
+E     vengine_gen.py:110: except Exception as e:
+E     vengine_gen.py:120: except Exception as e:
+E     _shimmed_dist_utils.py:13: except Exception as ex:
+E     _shimmed_dist_utils.py:38: except Exception as ex:
+E     ansitowin32.py:99: except Exception:
+E     identity_pool.py:211: except Exception as e:
+E     pluggable.py:187: except Exception:
+E     _helpers.py:541: except Exception:
+E     _refresh_worker.py:107: except Exception as err:  # pragma: NO COVER
+E     _helpers.py:41: except Exception:
+E     sessions.py:269: except Exception:
+E     _metadata.py:156: except Exception:
+E     requests.py:582: except Exception as e:
+E     urllib3.py:438: except Exception as e:
+E     client.py:293: except Exception:
+E     client.py:645: except Exception:
+E     types.py:4400: except Exception as e:
+E     types.py:4467: except Exception as e:
+E     _api_client.py:537: except Exception:
+E     _api_client.py:541: except Exception:
+E     _api_client.py:557: except Exception:
+E     _api_client.py:561: except Exception:
+E     _api_client.py:2114: except Exception:  # pylint: disable=broad-except
+E     _api_client.py:2119: except Exception:  # pylint: disable=broad-except
+E     _common.py:605: except Exception:
+E     _extra_utils.py:314: except Exception as e:
+E     _extra_utils.py:328: except Exception as e:
+E     _extra_utils.py:362: except Exception as e:  # pylint: disable=broad-except
+E     _extra_utils.py:411: except Exception as e:  # pylint: disable=broad-except
+E     _transformers.py:1256: except Exception as e:
+E     _transformers.py:1276: except Exception as e:
+E     _base_client.py:445: except Exception:
+E     _base_client.py:846: except Exception:
+E     _base_client.py:1031: except Exception as err:
+E     _base_client.py:1428: except Exception:
+E     _base_client.py:1615: except Exception as err:
+E     _base_client.py:2025: except Exception:
+E     _base_client.py:2090: except Exception:
+E     _base_client.py:2097: except Exception:
+E     _base_client.py:2104: except Exception:
+E     _models.py:532: except Exception:
+E     _models.py:561: except Exception:
+E     _models.py:606: except Exception:
+E     _models.py:612: except Exception:
+E     _response.py:260: except Exception as exc:
+E     _proxy.py:66: except Exception:
+E     _utils.py:410: except Exception:
+E     challenges.py:127: except Exception:
+E     challenges.py:234: except Exception as e:
+E     webauthn_handler.py:42: except Exception:
+E     _exceptions.py:11: except Exception as exc:  # noqa: PIE786
+E     http2.py:444: except Exception as exc:
+E     http2.py:473: except Exception as exc:  # pragma: nocover
+E     socks_proxy.py:293: except Exception as exc:
+E     anyio.py:77: except Exception as exc:  # pragma: nocover
+E     sync.py:168: except Exception as exc:  # pragma: nocover
+E     trio.py:76: except Exception as exc:  # pragma: nocover
+E     http2.py:444: except Exception as exc:
+E     http2.py:473: except Exception as exc:  # pragma: nocover
+E     socks_proxy.py:293: except Exception as exc:
+E     _utils.py:232: except Exception:
+E     _utils.py:240: except Exception:
+E     asgi.py:171: except Exception:  # noqa: PIE-786
+E     default.py:102: except Exception as exc:
+E     _base_client.py:423: except Exception:
+E     _base_client.py:839: except Exception:
+E     _base_client.py:1024: except Exception as err:
+E     _base_client.py:1436: except Exception:
+E     _base_client.py:1623: except Exception as err:
+E     _base_client.py:2052: except Exception:
+E     _base_client.py:2117: except Exception:
+E     _base_client.py:2124: except Exception:
+E     _base_client.py:2131: except Exception:
+E     _legacy_response.py:314: except Exception as exc:
+E     _models.py:542: except Exception:
+E     _models.py:571: except Exception:
+E     _models.py:616: except Exception:
+E     _models.py:622: except Exception:
+E     _response.py:247: except Exception as exc:
+E     _cli.py:228: except Exception:
+E     _progress.py:37: except Exception as e:  # catches exception from the callback
+E     _assistants.py:414: except Exception as exc:
+E     _assistants.py:846: except Exception as exc:
+E     _proxy.py:51: except Exception:
+E     _utils.py:398: except Exception:
+E     metadata.py:856: except ExceptionGroup as exc_group:
+E     pylock.py:139: except Exception as e:
+E     pylock.py:170: except Exception as e:
+E     pylock.py:183: except Exception as e:
+E     pylock.py:198: except Exception as e:
+E     pylock.py:546: except Exception as e:
+E     build_env.py:355: except Exception as exc:
+E     cache.py:200: except Exception as e:
+E     cache.py:272: except Exception as e:
+E     wheel_builder.py:195: except Exception as e:
+E     index_command.py:193: except Exception:
+E     spinners.py:148: except Exception:
+E     spinners.py:208: except Exception:
+E     configuration.py:274: except Exception:
+E     install.py:569: except Exception:
+E     package_finder.py:927: except Exception:
+E     auth.py:179: except Exception as exc:
+E     auth.py:276: except Exception as exc:
+E     auth.py:567: except Exception:
+E     session.py:185: except Exception:
+E     wheel.py:35: except Exception:
+E     wheel_editable.py:44: except Exception:
+E     pep723.py:34: except Exception as exc:
+E     __init__.py:92: except Exception:
+E     logging.py:231: except Exception:
+E     retry.py:38: except Exception:
+E     subprocess.py:139: except Exception as exc:
+E     unpacking.py:299: except Exception as exc:
+E     scripts.py:288: except Exception:
+E     scripts.py:301: except Exception:
+E     util.py:365: except Exception:
+E     util.py:942: except Exception as e:
+E     util.py:1002: except Exception:
+E     util.py:1069: except Exception:
+E     util.py:1173: except Exception:
+E     metadata.py:856: except ExceptionGroup as exc_group:
+E     pylock.py:139: except Exception as e:
+E     pylock.py:170: except Exception as e:
+E     pylock.py:183: except Exception as e:
+E     pylock.py:198: except Exception as e:
+E     pylock.py:546: except Exception as e:
+E     __init__.py:1432: except Exception:
+E     __init__.py:3094: except Exception:
+E     android.py:132: except Exception:  # noqa: BLE001
+E     android.py:142: except Exception:  # noqa: BLE001
+E     android.py:177: except Exception:  # noqa: BLE001
+E     android.py:193: except Exception:  # noqa: BLE001
+E     android.py:209: except Exception:  # noqa: BLE001
+E     android.py:225: except Exception:  # noqa: BLE001
+E     android.py:241: except Exception:  # noqa: BLE001
+E     lexer.py:582: except Exception as err:
+E     util.py:127: except Exception:
+E     __init__.py:114: except Exception as err:
+E     __init__.py:165: except Exception as err:
+E     console.py:87: except Exception:
+E     console.py:91: except Exception:
+E     console.py:95: except Exception:
+E     json.py:135: except Exception as error:
+E     live.py:134: except Exception:
+E     logging.py:179: except Exception:
+E     markup.py:195: except Exception as error:
+E     pretty.py:167: except Exception:
+E     pretty.py:574: except Exception:
+E     pretty.py:613: except Exception as error:
+E     pretty.py:653: except Exception:
+E     pretty.py:661: except Exception:
+E     pretty.py:739: except Exception as error:
+E     repr.py:83: except Exception as error:
+E     traceback.py:207: except Exception:
+E     traceback.py:458: except Exception:
+E     traceback.py:833: except Exception as error:
+E     _fileno.py:19: except Exception:
+E     _inspect.py:132: except Exception as error:
+E     _api.py:131: except Exception:
+E     securetransport.py:261: except Exception as e:
+E     securetransport.py:312: except Exception as e:
+E     securetransport.py:418: except Exception as e:
+E     low_level.py:186: except Exception:
+E     weakref_finalize.py:148: except Exception:
+E     connection.py:141: except Exception:
+E     json_schema.py:1194: except Exception:
+E     _schema_validator.py:116: except Exception as exception:
+E     _core_utils.py:85: except Exception:
+E     _typing_extra.py:347: except Exception:
+E     dist.py:206: except Exception as e:
+E     extension.py:25: except Exception:
+E     version.py:5: except Exception:
+E     __init__.py:72: except Exception:
+E     __init__.py:93: except Exception as ex:
+E     editable_wheel.py:141: except Exception as ex:
+E     editable_wheel.py:305: except Exception:
+E     editable_wheel.py:609: except Exception as ex:
+E     sdist.py:101: except Exception:
+E     expand.py:76: except Exception as e:
+E     expand.py:188: except Exception:
+E     pyprojecttoml.py:418: except Exception as ex:
+E     _apply_pyprojecttoml.py:358: except Exception as ex:
+E     formats.py:209: except Exception:  # noqa: BLE001
+E     formats.py:266: except Exception:  # noqa: BLE001
+E     install.py:146: except Exception:
+E     __init__.py:2665: except Exception as e:
+E     metadata.py:856: except ExceptionGroup as exc_group:
+E     pylock.py:139: except Exception as e:
+E     pylock.py:170: except Exception as e:
+E     pylock.py:183: except Exception as e:
+E     pylock.py:198: except Exception as e:
+E     pylock.py:546: except Exception as e:
+E     android.py:132: except Exception:  # noqa: BLE001
+E     android.py:142: except Exception:  # noqa: BLE001
+E     android.py:177: except Exception:  # noqa: BLE001
+E     android.py:193: except Exception:  # noqa: BLE001
+E     android.py:209: except Exception:  # noqa: BLE001
+E     android.py:225: except Exception:  # noqa: BLE001
+E     android.py:241: except Exception:  # noqa: BLE001
+E     autonotebook.py:21: except Exception:
+E     cli.py:239: except Exception:
+E     std.py:672: except Exception as e:  # pragma: nocover
+E     utils.py:87: except Exception:
+E     utils.py:257: except Exception:
+E     utils.py:260: except Exception:
+E     utils.py:316: except Exception:  # nosec
+E     utils.py:328: except Exception:  # nosec
+E     utils.py:345: except Exception:
+E     discord.py:49: except Exception as e:
+E     discord.py:76: except Exception as e:
+E     discord.py:88: except Exception as e:
+E     slack.py:35: except Exception as e:
+E     slack.py:53: except Exception as e:
+E     telegram.py:46: except Exception as e:
+E     telegram.py:72: except Exception as e:
+E     telegram.py:83: except Exception as e:
+E     utils_worker.py:34: except Exception as e:
+E     connection.py:313: except Exception:
+E     connection.py:129: except Exception:
+E     cli.py:107: except Exception as exc:
+E     client.py:308: except Exception as exc:
+E     protocol.py:630: except Exception as exc:
+E     server.py:180: except Exception as exc:
+E     server.py:550: except Exception as exc:
+E     client.py:553: except Exception as exc:
+E     client.py:608: except Exception as exc:
+E     client.py:615: except Exception as raised_exc:
+E     client.py:721: except Exception as exc:
+E     client.py:756: except Exception as exc:
+E     client.py:800: except Exception:
+E     connection.py:541: except Exception:
+E     connection.py:602: except Exception:
+E     connection.py:853: except Exception:
+E     connection.py:899: except Exception as exc:
+E     connection.py:921: except Exception as exc:
+E     connection.py:1095: except Exception as exc:
+E     connection.py:1231: except Exception as write_exception:
+E     server.py:150: except Exception as exc:
+E     server.py:182: except Exception as exc:
+E     server.py:364: except Exception:
+E     server.py:377: except Exception:
+E     client.py:131: except Exception as exc:
+E     client.py:602: except Exception as exc:
+E     protocol.py:992: except Exception as exc:
+E     protocol.py:1257: except Exception:
+E     protocol.py:1619: except Exception as write_exception:
+E     server.py:171: except Exception as exc:
+E     server.py:236: except Exception:
+E     server.py:246: except Exception:
+E     server.py:250: except Exception:
+E     server.py:281: except Exception as exc:
+E     client.py:375: except Exception:
+E     client.py:386: except Exception:
+E     client.py:476: except Exception as exc:
+E     client.py:506: except Exception as exc:
+E     client.py:545: except Exception:
+E     connection.py:558: except Exception:
+E     connection.py:790: except Exception:
+E     connection.py:824: except Exception as exc:
+E     connection.py:852: except Exception as exc:
+E     connection.py:904: except Exception as exc:
+E     connection.py:951: except Exception as exc:
+E     connection.py:972: except Exception as exc:
+E     server.py:142: except Exception as exc:
+E     server.py:165: except Exception as exc:
+E     server.py:586: except Exception:
+E     server.py:602: except Exception:
+E     server.py:612: except Exception:
+E     __init__.py:121: except Exception:
+E   assert not ['typing_extensions.py:854: except Exception as e:', '_base_client.py:426: except Exception:', '_base_client.py:912: except Exception:', '_base_client.py:1097: except Exception as err:', '_base_client.py:1550: except Exception:', '_base_client.py:1737: except Exception as err:', ...]</failure><system-out>--------------------------------- Captured Log ---------------------------------
+
+--------------------------------- Captured Out ---------------------------------
+
+</system-out><system-err>--------------------------------- Captured Err ---------------------------------
+
+</system-err></testcase></testsuite></testsuites>
