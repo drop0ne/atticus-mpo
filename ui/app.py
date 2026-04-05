@@ -93,6 +93,7 @@ from services.loop_engine import LoopEngine, TurnMetrics
 from services.orchestrator import TURN_POLICY_DESCRIPTIONS, TurnPolicy
 from services.session_turn_adapter import ProviderTurnAdapter
 from services.transcript_export import TranscriptExportService
+from services.transcript_manager import TranscriptManager
 from services.tts_service import (
     DummyTTSBackend,
     OpenAITTSBackend,
@@ -183,6 +184,7 @@ class DualLLMWorkbench(tk.Tk):
             self._boot_ctrl.step(BootState.DATABASE_OPEN_PASS, "Database opened")
 
         self._svc = ConversationService(self._store)
+        self._transcript_mgr = TranscriptManager(self._svc)
         self._result_queue: queue.Queue[WorkerMessage] = queue.Queue(maxsize=RESULT_QUEUE_MAXSIZE)
         self._loop_engine: LoopEngine | None = None
         self._transcript_export = TranscriptExportService()
@@ -357,6 +359,7 @@ class DualLLMWorkbench(tk.Tk):
         self._base_prompt_gemini: str = ""
         self._engine_stream_turn: tuple[str, int] | None = None
         self._engine_stream_header_open = False
+        self._committed_end_index: str = "1.0"
         self.openai_temp_var = tk.DoubleVar(value=0.2)
         self.anthropic_temp_var = tk.DoubleVar(value=0.2)
         self.gemini_temp_var = tk.DoubleVar(value=0.2)
@@ -869,11 +872,16 @@ class DualLLMWorkbench(tk.Tk):
             self._update_token_label()
 
     def _render_transcript(self, *, full_rebuild: bool = False) -> None:
-        """Render transcript into the ScrolledText widget.
+        """Render committed transcript into the ScrolledText widget.
 
         D130: Uses unified formatter, filters internal turns, adds
         (From Worker) prefix at render-time for worker-sourced turns.
+
+        After rendering, ``_committed_end_index`` is updated so that
+        ``_render_active_tail()`` knows where the stable region ends.
         """
+        # Ensure pending stream state is clear — committed turns are canonical.
+        self._transcript_mgr.cancel_stream()
         turns = self._svc.get_transcript()
 
         # Part 2: filter internal turns unless debug mode
@@ -899,6 +907,7 @@ class DualLLMWorkbench(tk.Tk):
                 turn = visible_turns[idx]
                 self._render_single_turn(turn, idx)
             self.transcript_text.config(state=tk.DISABLED)
+            self._committed_end_index = self.transcript_text.index(tk.END)
             self.transcript_text.see(tk.END)
             return
 
@@ -909,6 +918,7 @@ class DualLLMWorkbench(tk.Tk):
         for idx, turn in enumerate(visible_turns):
             self._render_single_turn(turn, idx)
         self.transcript_text.config(state=tk.DISABLED)
+        self._committed_end_index = self.transcript_text.index(tk.END)
         self.transcript_text.see(tk.END)
 
     def _render_single_turn(self, turn: Turn, idx: int) -> None:
@@ -941,9 +951,27 @@ class DualLLMWorkbench(tk.Tk):
             )
         )
 
-    def _append_stream_chunk(self, chunk: str) -> None:
+    def _render_active_tail(self) -> None:
+        """Re-render only the pending streaming turn from TranscriptManager.
+
+        Deletes everything after ``_committed_end_index`` and renders the
+        current pending turn using the same ``_render_single_turn()`` path
+        as committed turns.  This ensures identical formatting, colors, and
+        separator behavior between live preview and canonical display.
+        """
+        if not self._transcript_mgr.is_streaming:
+            return
+        pending_turn = self._transcript_mgr.get_renderable_turns()[-1]
+        pending_idx = len(self._transcript_turn_ranges)
+
         self.transcript_text.config(state=tk.NORMAL)
-        self.transcript_text.insert(tk.END, chunk, "streaming")
+        self.transcript_text.delete(self._committed_end_index, tk.END)
+        # Temporarily append — will be replaced on next tail render or
+        # full rebuild on finalize.
+        saved = list(self._transcript_turn_ranges)
+        self._render_single_turn(pending_turn, pending_idx)
+        # Restore turn ranges — the pending turn is not committed.
+        self._transcript_turn_ranges = saved
         self.transcript_text.config(state=tk.DISABLED)
         self.transcript_text.see(tk.END)
 
@@ -1205,14 +1233,8 @@ class DualLLMWorkbench(tk.Tk):
         self._set_status(f"Sending to {provider.value}…")
 
         if cfg.stream:
-            self.transcript_text.config(state=tk.NORMAL)
-            self.transcript_text.insert(
-                tk.END,
-                f"[streaming…] {provider.value.upper()}\n",
-                ("header", provider.value),
-            )
-            self.transcript_text.config(state=tk.DISABLED)
-            self.transcript_text.see(tk.END)
+            self._transcript_mgr.begin_stream(provider)
+            self._render_active_tail()
 
         session.start()
         self._poll_active_session()
@@ -1237,7 +1259,8 @@ class DualLLMWorkbench(tk.Tk):
                 text = str(event.payload.get("text", ""))
                 is_streaming = bool(event.payload.get("streaming", False))
                 if text and is_streaming:
-                    self._append_stream_chunk(text)
+                    self._transcript_mgr.append_chunk(text)
+                    self._render_active_tail()
 
             elif etype == TURN_COMPLETED:
                 # D132: Incremental persistence — commit this turn to
@@ -2153,19 +2176,16 @@ class DualLLMWorkbench(tk.Tk):
     def _on_engine_turn_stream(self, provider: str, turn_number: int, chunk: str) -> None:
         turn_key = (provider, turn_number)
         if self._engine_stream_turn != turn_key:
+            # New turn detected — open a fresh pending stream.
             self._engine_stream_turn = turn_key
-            self._engine_stream_header_open = False
-        self.transcript_text.config(state=tk.NORMAL)
-        if not self._engine_stream_header_open:
-            self.transcript_text.insert(
-                tk.END,
-                f"[streaming] {provider.upper()}\n",
-                ("header", provider),
-            )
             self._engine_stream_header_open = True
-        self.transcript_text.insert(tk.END, chunk, (provider, "streaming"))
-        self.transcript_text.config(state=tk.DISABLED)
-        self.transcript_text.see(tk.END)
+            try:
+                prov = ProviderName(provider)
+            except ValueError:
+                prov = ProviderName.OPENAI
+            self._transcript_mgr.begin_stream(prov)
+        self._transcript_mgr.append_chunk(chunk)
+        self._render_active_tail()
 
     def _engine_clear_streaming_preview(self) -> None:
         self._engine_stream_turn = None
@@ -2792,10 +2812,8 @@ class DualLLMWorkbench(tk.Tk):
         self._sync_stop_button()
         self._set_status(self._vm.status)
         if cfg.stream:
-            self.transcript_text.config(state=tk.NORMAL)
-            self.transcript_text.insert(tk.END, f"[streaming…] {provider.value.upper()}\n", ("header", provider.value))
-            self.transcript_text.config(state=tk.DISABLED)
-            self.transcript_text.see(tk.END)
+            self._transcript_mgr.begin_stream(provider)
+            self._render_active_tail()
         self._refresh_clipboard_text_cache()
         orch = self._vm.orchestrator_config()
         resolved_cfg = resolve_prompt_config_for_request(
@@ -2835,7 +2853,8 @@ class DualLLMWorkbench(tk.Tk):
 
         if msg_type == "stream_chunk":
             chunk_msg = cast(StreamChunkMessage, msg)
-            self._append_stream_chunk(chunk_msg["chunk"])
+            self._transcript_mgr.append_chunk(chunk_msg["chunk"])
+            self._render_active_tail()
             return
 
         if msg_type in ("result", "stream_done"):
