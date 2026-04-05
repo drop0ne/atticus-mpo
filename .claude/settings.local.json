@@ -1,0 +1,14 @@
+{
+  "permissions": {
+    "allow": [
+      "Read(///192.168.1.2/codebase/GitHub repo/**)",
+      "Bash(ls -la *.md)",
+      "Bash(gh pr:*)",
+      "Bash(for dir:*)",
+      "Bash(do echo:*)",
+      "Read(///192.168.1.2/codebase/GitHub repo/ATTICUS/**)",
+      "Bash(done)",
+      "Bash(grep -ri \"listen\\\\|bind\\\\|port\\\\|server.*api\\\\|api.*server\" *.md)"
+    ]
+  }
+}
