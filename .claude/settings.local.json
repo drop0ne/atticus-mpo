@@ -11,7 +11,10 @@
       "Bash(grep -ri \"listen\\\\|bind\\\\|port\\\\|server.*api\\\\|api.*server\" *.md)",
       "Bash(python -m pytest tests/test_packet_validator.py -v)",
       "Bash(python -m ruff check core/packet_validator.py tests/test_packet_validator.py)",
-      "Bash(python -m mypy core/packet_validator.py tests/test_packet_validator.py)"
+      "Bash(python -m mypy core/packet_validator.py tests/test_packet_validator.py)",
+      "Bash(python -m ruff check ui/app.py)",
+      "Bash(python -m mypy ui/app.py)",
+      "Bash(python -m pytest tests/test_worker_window.py tests/test_transcript_export.py -v)"
     ]
   }
 }
