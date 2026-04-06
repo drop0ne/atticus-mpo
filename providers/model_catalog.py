@@ -494,10 +494,35 @@ _FALLBACKS: Final[dict[ProviderName, tuple[str, ...]]] = {
     ProviderName.GEMINI: _FALLBACK_GEMINI,
 }
 
+
+
+# B2: Ollama local-provider catalog (placeholder tags)
+_OLLAMA_CATALOG: Final[tuple[ModelOption, ...]] = (
+    ModelOption(
+        provider=ProviderName.OLLAMA,
+        model_id="gemma3:2b",
+        display_name="Gemma 3 2B (local)",
+        source=ModelSource.FALLBACK,
+        status=ModelStatus.STABLE,
+        context_window=8192,
+        max_output_tokens=2048,
+    ),
+    ModelOption(
+        provider=ProviderName.OLLAMA,
+        model_id="gemma3:27b",
+        display_name="Gemma 3 27B (local)",
+        source=ModelSource.FALLBACK,
+        status=ModelStatus.STABLE,
+        context_window=8192,
+        max_output_tokens=8192,
+    ),
+)
+
 _PROVIDER_CATALOGS: Final[dict[ProviderName, tuple[ModelOption, ...]]] = {
     ProviderName.OPENAI: _OPENAI_CATALOG,
     ProviderName.ANTHROPIC: _ANTHROPIC_CATALOG,
     ProviderName.GEMINI: _GEMINI_CATALOG,
+    ProviderName.OLLAMA: _OLLAMA_CATALOG,
 }
 
 _PROVIDER_LOOKUPS: Final[dict[ProviderName, dict[str, ModelOption]]] = {

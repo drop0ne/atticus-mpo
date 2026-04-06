@@ -38,7 +38,7 @@ Status legend:
 | 4 | Memory Cell Engine | PLANNED | Backlog | Temporal, typed, lineage-aware cells |
 | 5 | Packet Compiler | PLANNED | Backlog | Selective context injection |
 | 6 | Telemetry + Bounded Self-Improvement | PLANNED | Backlog | Shadow-mode / gated deltas only |
-| G | Gemma 4 + Ollama Integration Track | PLANNED | Backlog | Local-first provider family and meta-cognition roles |
+| G | Gemma 4 + Ollama Integration Track | REVIEW | Sprint B2 | Native adapter, 4 profiles, transcoder landed |
 
 ---
 
