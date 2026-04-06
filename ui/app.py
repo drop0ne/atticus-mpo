@@ -382,6 +382,7 @@ class DualLLMWorkbench(tk.Tk):
         self.gemini_topp_level_var = tk.StringVar(value="default_off")
 
         # B2: Ollama local provider Tk variables
+        self.ollama_endpoint_var = tk.StringVar(value="http://localhost:11434")
         self.ollama_model_var = tk.StringVar()
         self.ollama_temp_var = tk.DoubleVar(value=0.7)
         self.ollama_topp_var = tk.DoubleVar(value=0.95)
@@ -415,6 +416,7 @@ class DualLLMWorkbench(tk.Tk):
         self.openai_model_var.set(cfg.openai_model)
         self.anthropic_model_var.set(cfg.anthropic_model)
         self.gemini_model_var.set(cfg.gemini_model)
+        self.ollama_endpoint_var.set(cfg.ollama_endpoint)
         self.ollama_model_var.set(cfg.ollama_model)
         self.objective_var.set(cfg.objective)
         self.starter_var.set(cfg.starter_provider.value)
@@ -496,7 +498,7 @@ class DualLLMWorkbench(tk.Tk):
             gemini_system_prompt=self._base_prompt_gemini,
             ollama_model=self.ollama_model_var.get(),
             ollama_system_prompt=self._base_prompt_ollama,
-            ollama_endpoint=getattr(self._vm.config, "ollama_endpoint", "http://localhost:11434"),
+            ollama_endpoint=self.ollama_endpoint_var.get(),
             starter_provider=self.starter_var.get(),
             max_output_tokens=int(self.max_tokens_var.get() or 1200),
             context_turns=int(self.context_turns_var.get() or 20),
@@ -734,6 +736,7 @@ class DualLLMWorkbench(tk.Tk):
             ("→ OpenAI", self.send_to_openai),
             ("→ Claude", self.send_to_anthropic),
             ("→ Gemini", self.send_to_gemini),
+            ("→ Ollama", self.send_to_ollama),
             ("Bridge step", self.bridge_step),
             ("Bridge auto", self.bridge_auto),
         ]
@@ -746,13 +749,15 @@ class DualLLMWorkbench(tk.Tk):
                 self.send_anthropic_btn = btn
             elif label == "→ Gemini":
                 self.send_gemini_btn = btn
+            elif label == "→ Ollama":
+                self.send_ollama_btn = btn
             elif label == "Bridge step":
                 self.bridge_step_btn = btn
             elif label == "Bridge auto":
                 self.bridge_auto_btn = btn
 
         self.stop_btn = ttk.Button(btnf, text="■ Stop", command=self.stop_auto, state=tk.DISABLED)
-        self.stop_btn.grid(row=0, column=5, sticky="ew", padx=3)
+        self.stop_btn.grid(row=0, column=len(btns), sticky="ew", padx=3)
         ttk.Button(btnf, text="Run plugin", command=self._run_active_plugins).grid(row=0, column=6, sticky="ew", padx=3)
         ttk.Button(btnf, text="Clear Input", command=self._clear_input).grid(row=0, column=7, sticky="ew", padx=3)
         ttk.Button(btnf, text="📎 Attach", command=self._attach_file).grid(row=0, column=8, sticky="ew", padx=3)
@@ -1485,6 +1490,8 @@ class DualLLMWorkbench(tk.Tk):
             self.send_anthropic_btn.config(state=tk.NORMAL if self.anthropic_enabled_var.get() else tk.DISABLED)
         if hasattr(self, "send_gemini_btn"):
             self.send_gemini_btn.config(state=tk.NORMAL if self.gemini_enabled_var.get() else tk.DISABLED)
+        if hasattr(self, "send_ollama_btn"):
+            self.send_ollama_btn.config(state=tk.NORMAL if self.ollama_enabled_var.get() else tk.DISABLED)
 
     def _populate_model_combo(
         self,
@@ -1987,6 +1994,17 @@ class DualLLMWorkbench(tk.Tk):
             return
         self._vm.bridge_stop_providers.clear()
         self._start_session_send(ProviderName.GEMINI, cfg)
+
+    def send_to_ollama(self) -> None:
+        if not self._require_idle():
+            return
+        cfg = self._gather_config()
+        if not self._validate_provider(ProviderName.OLLAMA, cfg):
+            return
+        if self._consume_input():
+            return
+        self._vm.bridge_stop_providers.clear()
+        self._start_session_send(ProviderName.OLLAMA, cfg)
 
     def _available_participants(self, cfg: AppConfig) -> list[ProviderName]:
         participants = [
