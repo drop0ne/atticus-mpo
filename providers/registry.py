@@ -8,6 +8,7 @@ from providers.anthropic_provider import AnthropicGuardedProvider, AnthropicLega
 from providers.base import BaseProvider
 from providers.gemini_provider import GeminiExperimentalProvider, GeminiStandardProvider
 from providers.model_catalog import ModelCatalogService, ModelOption
+from providers.ollama_provider import OllamaProvider
 from providers.openai_provider import OpenAIGPTProvider, OpenAIO1Provider
 
 log = get_logger("provider_registry")
@@ -26,6 +27,11 @@ PROVIDER_CAPABILITIES: dict[ProviderName, ProviderCapabilities] = {
         supports_streaming=True,
         supports_system_messages=True,
         supports_json_mode=True,
+    ),
+    ProviderName.OLLAMA: ProviderCapabilities(
+        supports_streaming=True,
+        supports_system_messages=True,
+        local_execution=True,
     ),
 }
 
@@ -51,6 +57,9 @@ def create_provider(api_key: SecretStr, model_option: ModelOption) -> BaseProvid
         if model_option.thinking_support:
             return GeminiExperimentalProvider(raw_key)
         return GeminiStandardProvider(raw_key)
+
+    if model_option.provider == ProviderName.OLLAMA:
+        return OllamaProvider(raw_key)
 
     raise ProviderError(f"Unknown provider routing requested: {model_option.provider.value}")
 

@@ -180,7 +180,7 @@ class TestProjectManagementFiles:
         content = lifecycle.read_text()
         assert "AI model" in content or "AI models" in content
         assert "ATTICUS-IMPL-NODE" in content
-        assert "Three-Model" in content or "three-model" in content
+        assert "Multi-Model" in content or "multi-model" in content
         assert "Sprint Execution Standard" in content
 
     def test_readme_references_lifecycle(self) -> None:
