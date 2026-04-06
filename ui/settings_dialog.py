@@ -371,7 +371,7 @@ class SettingsDialog(tk.Toplevel):
     # ── Prompts tab ──────────────────────────────────────────────────────
 
     def _build_prompts_tab(self, parent: ttk.Frame) -> None:
-        for col in range(3):
+        for col in range(4):
             parent.columnconfigure(col, weight=1)
         parent.rowconfigure(3, weight=1)
 
@@ -387,7 +387,7 @@ class SettingsDialog(tk.Toplevel):
             row=1, column=0, columnspan=3, sticky="ew", pady=(0, 10)
         )
 
-        headers = ["OpenAI Base Prompt", "Anthropic Base Prompt", "Gemini Base Prompt"]
+        headers = ["OpenAI Base Prompt", "Anthropic Base Prompt", "Gemini Base Prompt", "Ollama Base Prompt"]
         for col, text in enumerate(headers):
             ttk.Label(parent, text=text, font=("", 9, "bold")).grid(
                 row=2, column=col, sticky="w", pady=(0, 4)
@@ -400,7 +400,10 @@ class SettingsDialog(tk.Toplevel):
         self._txt_anthropic.grid(row=3, column=1, sticky="nsew", padx=4)
 
         self._txt_gemini = scrolledtext.ScrolledText(parent, wrap=tk.WORD)
-        self._txt_gemini.grid(row=3, column=2, sticky="nsew", padx=(4, 0))
+        self._txt_gemini.grid(row=3, column=2, sticky="nsew", padx=4)
+
+        self._txt_ollama = scrolledtext.ScrolledText(parent, wrap=tk.WORD)
+        self._txt_ollama.grid(row=3, column=3, sticky="nsew", padx=(4, 0))
 
         actions = ttk.Frame(parent)
         actions.grid(row=4, column=0, columnspan=3, sticky="ew", pady=(10, 0))
@@ -444,7 +447,8 @@ class SettingsDialog(tk.Toplevel):
         self._txt_openai.insert("1.0", self._parent._base_prompt_openai)
         self._txt_anthropic.insert("1.0", self._parent._base_prompt_anthropic)
         self._txt_gemini.insert("1.0", self._parent._base_prompt_gemini)
-        self._set_order_list(getattr(self._parent._vm.config, "participant_order", ["openai", "anthropic", "gemini"]))
+        self._txt_ollama.insert("1.0", self._parent._base_prompt_ollama)
+        self._set_order_list(getattr(self._parent._vm.config, "participant_order", ["openai", "anthropic", "gemini", "ollama"]))
 
     def _apply(self) -> None:
         """Write edited values back to parent state and trigger config save.
@@ -455,6 +459,7 @@ class SettingsDialog(tk.Toplevel):
         self._parent._base_prompt_openai = self._txt_openai.get("1.0", tk.END).strip()
         self._parent._base_prompt_anthropic = self._txt_anthropic.get("1.0", tk.END).strip()
         self._parent._base_prompt_gemini = self._txt_gemini.get("1.0", tk.END).strip()
+        self._parent._base_prompt_ollama = self._txt_ollama.get("1.0", tk.END).strip()
         self._parent._vm.config = replace(
             self._parent._vm.config,
             participant_order=tuple(self._get_order_list()),
@@ -553,8 +558,8 @@ class SettingsDialog(tk.Toplevel):
     def _set_order_list(self, items: list[str]) -> None:
         self._order_listbox.delete(0, tk.END)
         seen: set[str] = set()
-        for item in [*list(items), "openai", "anthropic", "gemini"]:
-            if item in {"openai", "anthropic", "gemini"} and item not in seen:
+        for item in [*list(items), "openai", "anthropic", "gemini", "ollama"]:
+            if item in {"openai", "anthropic", "gemini", "ollama"} and item not in seen:
                 self._order_listbox.insert(tk.END, item)
                 seen.add(item)
 
@@ -583,7 +588,7 @@ class SettingsDialog(tk.Toplevel):
         self._order_listbox.selection_set(idx + 1)
 
     def _clear_prompts(self) -> None:
-        for box in (self._txt_openai, self._txt_anthropic, self._txt_gemini):
+        for box in (self._txt_openai, self._txt_anthropic, self._txt_gemini, self._txt_ollama):
             box.delete("1.0", tk.END)
 
     def _restore_default_prompts(self) -> None:
@@ -649,18 +654,24 @@ class SettingsDialog(tk.Toplevel):
             ProviderName.OPENAI: self._parent.openai_key_var,
             ProviderName.ANTHROPIC: self._parent.anthropic_key_var,
             ProviderName.GEMINI: self._parent.gemini_key_var,
+            ProviderName.OLLAMA: self._parent.ollama_endpoint_var,
         }
         model_var_map = {
             ProviderName.OPENAI: self._parent.openai_model_var,
             ProviderName.ANTHROPIC: self._parent.anthropic_model_var,
             ProviderName.GEMINI: self._parent.gemini_model_var,
+            ProviderName.OLLAMA: self._parent.ollama_model_var,
         }
         key = key_var_map[provider].get().strip()
         previous_selection = model_var_map[provider].get().strip()
         status_label = self._refresh_status_labels[provider.value]
         status_label.config(text="Refreshing...")
 
-        if not key:
+        # Ollama uses an endpoint, not an API key
+        if provider is ProviderName.OLLAMA:
+            if not key:
+                key = "http://localhost:11434"
+        elif not key:
             result = self._parent._catalog.get_fallback_models(provider)
             self._apply_refresh_result(provider, result, previous_selection)
             status_label.config(text=f"{len(result.models)} models [{result.source.value}] - no key")
