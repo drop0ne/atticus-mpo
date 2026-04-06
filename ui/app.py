@@ -381,6 +381,17 @@ class DualLLMWorkbench(tk.Tk):
         self.anthropic_topp_level_var = tk.StringVar(value="default_off")
         self.gemini_topp_level_var = tk.StringVar(value="default_off")
 
+        # B2: Ollama local provider Tk variables
+        self.ollama_model_var = tk.StringVar()
+        self.ollama_temp_var = tk.DoubleVar(value=0.7)
+        self.ollama_topp_var = tk.DoubleVar(value=0.95)
+        self.ollama_temp_enabled_var = tk.BooleanVar(value=True)
+        self.ollama_topp_enabled_var = tk.BooleanVar(value=False)
+        self.ollama_heat_var = tk.StringVar(value="mid")
+        self.ollama_topp_level_var = tk.StringVar(value="default_off")
+        self.ollama_enabled_var = tk.BooleanVar(value=False)
+        self._base_prompt_ollama: str = ""
+
         # Widget refs for settings-dialog panels.  Populated when the
         # SettingsDialog opens; cleared when it closes.  Helpers that touch
         # these must guard against empty dicts.
@@ -404,6 +415,7 @@ class DualLLMWorkbench(tk.Tk):
         self.openai_model_var.set(cfg.openai_model)
         self.anthropic_model_var.set(cfg.anthropic_model)
         self.gemini_model_var.set(cfg.gemini_model)
+        self.ollama_model_var.set(cfg.ollama_model)
         self.objective_var.set(cfg.objective)
         self.starter_var.set(cfg.starter_provider.value)
         self.max_tokens_var.set(cfg.max_output_tokens)
@@ -419,6 +431,7 @@ class DualLLMWorkbench(tk.Tk):
         self.openai_enabled_var.set(ProviderName.OPENAI.value in cfg.enabled_providers)
         self.anthropic_enabled_var.set(ProviderName.ANTHROPIC.value in cfg.enabled_providers)
         self.gemini_enabled_var.set(ProviderName.GEMINI.value in cfg.enabled_providers)
+        self.ollama_enabled_var.set(ProviderName.OLLAMA.value in cfg.enabled_providers)
         with contextlib.suppress(ValueError):
             self._vm.set_turn_policy(TurnPolicy(cfg.turn_policy))
         self.stream_var.set(cfg.stream)
@@ -431,25 +444,32 @@ class DualLLMWorkbench(tk.Tk):
         self.openai_temp_var.set(cfg.openai_pcfg.temperature)
         self.anthropic_temp_var.set(cfg.anthropic_pcfg.temperature)
         self.gemini_temp_var.set(cfg.gemini_pcfg.temperature)
+        self.ollama_temp_var.set(cfg.ollama_pcfg.temperature)
         self.openai_topp_var.set(cfg.openai_pcfg.top_p)
         self.anthropic_topp_var.set(cfg.anthropic_pcfg.top_p)
         self.gemini_topp_var.set(cfg.gemini_pcfg.top_p)
+        self.ollama_topp_var.set(cfg.ollama_pcfg.top_p)
         self.openai_temp_enabled_var.set(cfg.openai_pcfg.temperature_enabled)
         self.anthropic_temp_enabled_var.set(cfg.anthropic_pcfg.temperature_enabled)
         # beta.1.2: Load symbolic sampling controls
         self.openai_heat_var.set(cfg.openai_pcfg.heat_level)
         self.anthropic_heat_var.set(cfg.anthropic_pcfg.heat_level)
         self.gemini_heat_var.set(cfg.gemini_pcfg.heat_level)
+        self.ollama_heat_var.set(cfg.ollama_pcfg.heat_level)
         self.openai_topp_level_var.set(cfg.openai_pcfg.top_p_level)
         self.anthropic_topp_level_var.set(cfg.anthropic_pcfg.top_p_level)
         self.gemini_topp_level_var.set(cfg.gemini_pcfg.top_p_level)
+        self.ollama_topp_level_var.set(cfg.ollama_pcfg.top_p_level)
         self.gemini_temp_enabled_var.set(cfg.gemini_pcfg.temperature_enabled)
+        self.ollama_temp_enabled_var.set(cfg.ollama_pcfg.temperature_enabled)
         self.openai_topp_enabled_var.set(cfg.openai_pcfg.top_p_enabled)
         self.anthropic_topp_enabled_var.set(cfg.anthropic_pcfg.top_p_enabled)
         self.gemini_topp_enabled_var.set(cfg.gemini_pcfg.top_p_enabled)
+        self.ollama_topp_enabled_var.set(cfg.ollama_pcfg.top_p_enabled)
         self._base_prompt_openai = cfg.openai_system_prompt
         self._base_prompt_anthropic = cfg.anthropic_system_prompt
         self._base_prompt_gemini = cfg.gemini_system_prompt
+        self._base_prompt_ollama = cfg.ollama_system_prompt
         self._sync_policy_description()
         self._sync_policy_controls()
         self._sync_provider_buttons()
@@ -474,6 +494,9 @@ class DualLLMWorkbench(tk.Tk):
             openai_system_prompt=self._base_prompt_openai,
             anthropic_system_prompt=self._base_prompt_anthropic,
             gemini_system_prompt=self._base_prompt_gemini,
+            ollama_model=self.ollama_model_var.get(),
+            ollama_system_prompt=self._base_prompt_ollama,
+            ollama_endpoint=getattr(self._vm.config, "ollama_endpoint", "http://localhost:11434"),
             starter_provider=self.starter_var.get(),
             max_output_tokens=int(self.max_tokens_var.get() or 1200),
             context_turns=int(self.context_turns_var.get() or 20),
@@ -493,6 +516,10 @@ class DualLLMWorkbench(tk.Tk):
             openai_top_p_enabled=self.openai_topp_enabled_var.get(),
             anthropic_top_p_enabled=self.anthropic_topp_enabled_var.get(),
             gemini_top_p_enabled=self.gemini_topp_enabled_var.get(),
+            ollama_temperature=self.ollama_temp_var.get(),
+            ollama_top_p=self.ollama_topp_var.get(),
+            ollama_temperature_enabled=self.ollama_temp_enabled_var.get(),
+            ollama_top_p_enabled=self.ollama_topp_enabled_var.get(),
             active_plugins=active_plugins,
             active_memory_cells=[cell.cell_id for cell in list_memory_cells() if cell.enabled],
             active_pack_id=self._get_active_pack_id(),
@@ -502,6 +529,7 @@ class DualLLMWorkbench(tk.Tk):
                     (ProviderName.OPENAI, self.openai_enabled_var),
                     (ProviderName.ANTHROPIC, self.anthropic_enabled_var),
                     (ProviderName.GEMINI, self.gemini_enabled_var),
+                    (ProviderName.OLLAMA, self.ollama_enabled_var),
                 )
                 if var.get()
             ],
@@ -649,6 +677,7 @@ class DualLLMWorkbench(tk.Tk):
             ("openai", "#066b4f"),
             ("anthropic", "#7a3e00"),
             ("gemini", "#4a3cff"),
+            ("ollama", "#ff6600"),
             ("system", "#888888"),
             ("plugin", "#6b006b"),
             ("streaming", "#999900"),
@@ -1498,6 +1527,7 @@ class DualLLMWorkbench(tk.Tk):
             ProviderName.OPENAI: self.openai_model_var,
             ProviderName.ANTHROPIC: self.anthropic_model_var,
             ProviderName.GEMINI: self.gemini_model_var,
+            ProviderName.OLLAMA: self.ollama_model_var,
         }
         return mapping[provider]
 
@@ -1509,6 +1539,8 @@ class DualLLMWorkbench(tk.Tk):
             (ProviderName.OPENAI, "top_p"): self.openai_topp_enabled_var,
             (ProviderName.ANTHROPIC, "top_p"): self.anthropic_topp_enabled_var,
             (ProviderName.GEMINI, "top_p"): self.gemini_topp_enabled_var,
+            (ProviderName.OLLAMA, "temperature"): self.ollama_temp_enabled_var,
+            (ProviderName.OLLAMA, "top_p"): self.ollama_topp_enabled_var,
         }
         return mapping[(provider, sampler)]
 
@@ -1520,6 +1552,8 @@ class DualLLMWorkbench(tk.Tk):
             (ProviderName.OPENAI, "top_p"): self.openai_topp_var,
             (ProviderName.ANTHROPIC, "top_p"): self.anthropic_topp_var,
             (ProviderName.GEMINI, "top_p"): self.gemini_topp_var,
+            (ProviderName.OLLAMA, "temperature"): self.ollama_temp_var,
+            (ProviderName.OLLAMA, "top_p"): self.ollama_topp_var,
         }
         return mapping[(provider, sampler)]
 
@@ -2353,11 +2387,13 @@ class DualLLMWorkbench(tk.Tk):
             ProviderName.OPENAI.value: self.openai_model_var.get(),
             ProviderName.ANTHROPIC.value: self.anthropic_model_var.get(),
             ProviderName.GEMINI.value: self.gemini_model_var.get(),
+            ProviderName.OLLAMA.value: self.ollama_model_var.get(),
         }
         keys: dict[str, str] = {
             ProviderName.OPENAI.value: cfg.openai_key.get_secret(),
             ProviderName.ANTHROPIC.value: cfg.anthropic_key.get_secret(),
             ProviderName.GEMINI.value: cfg.gemini_key.get_secret(),
+            ProviderName.OLLAMA.value: cfg.ollama_endpoint,
         }
         self._set_status("Refreshing model catalog…")
 
