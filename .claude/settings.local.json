@@ -64,25 +64,7 @@
       "Bash(git -C /tmp/atticus-mpo diff --stat ae2991c..736b900)",
       "Bash(python -m pytest tests/test_beta1_4.py::TestProjectManagementFiles::test_dev_lifecycle_has_directive tests/test_tts_service.py::TestWavValidation::test_speak_returns_none_for_invalid_wav tests/test_worker_window.py::TestCommandDispatch::test_cancel_calls_session --tb=no -q)",
       "Bash(sed -n '/## Round-Robin/,/## Definition/p' SPRINT_PROVIDER_KERNEL_B1.md)",
-      "Bash(SPRINT_OLLAMA_GEMMA_B2.md:*)",
-      "Bash(sed -n '180,185p' tests/test_beta1_4.py)",
-      "Bash(sed -i 's/assert \"\"Three-Model\"\" in content or \"\"three-model\"\" in content/assert \"\"Multi-Model\"\" in content or \"\"multi-model\"\" in content/' tests/test_beta1_4.py)",
-      "Bash(sed -n '183p' tests/test_beta1_4.py)",
-      "Bash(python -m pytest tests/test_beta1_4.py::TestProjectManagementFiles::test_dev_lifecycle_has_directive -v)",
-      "Bash(sed -n '210,310p' core/types.py)",
-      "Bash(sed -n '363,375p' core/types.py)",
-      "Bash(sed -n '371,420p' core/types.py)",
-      "Bash(sed -n '427,500p' core/types.py)",
-      "Bash(sed -n '500,515p' core/types.py)",
-      "Bash(python:*)",
-      "Bash(sed -i 's/role = \"\"assistant\"\" if turn.role.value == \"\"assistant\"\" else \"\"user\"\"/role = \"\"assistant\"\" if turn.role == \"\"assistant\"\" else \"\"user\"\"/' providers/ollama_provider.py)",
-      "Bash(sed -n '496,502p' providers/model_catalog.py)",
-      "Bash(sed -n '95,110p' tests/test_memory_cells.py)",
-      "Bash(sed -n '370,380p' tests/test_memory_cells.py)",
-      "Bash(sed -n '410,430p' tests/test_memory_cells.py)",
-      "Bash(sed -n '325,345p' tests/test_memory_cells.py)",
-      "Bash(sed -n '356,370p' tests/test_memory_cells.py)",
-      "Bash(sed -n '268,295p' MPO_META_COGNITION_PROGRESS.md)"
+      "Bash(SPRINT_OLLAMA_GEMMA_B2.md:*)"
     ]
   }
 }
