@@ -32,7 +32,7 @@ Status legend:
 
 | Subsystem | Name | Status | Owner | Notes |
 |---|---|---:|---|---|
-| 1 | Provider Kernel | PLANNED | Backlog | Canonical provider contract and capability registry |
+| 1 | Provider Kernel | REVIEW | Sprint B1 | B1.1-B1.4 complete: contracts, capabilities, profiles |
 | 2 | Pattern / Loop Engine | PLANNED | Backlog | Versioned Pattern Packs |
 | 3 | Routing + Consensus Engine | PLANNED | Backlog | Formal routing/vote/commit protocols |
 | 4 | Memory Cell Engine | PLANNED | Backlog | Temporal, typed, lineage-aware cells |
@@ -55,11 +55,16 @@ Status legend:
 
 ## Work log
 - 2026-04-05 — subsystem anchored from operator-provided MPO architecture note
+- 2026-04-06 — Sprint B1: ProviderRequest + ProviderResponse contracts (core/provider_contract.py)
+- 2026-04-06 — Sprint B1: ProviderCapabilities extended with 5 new flags (core/types.py)
+- 2026-04-06 — Sprint B1: ProviderProfile type with cloud + local support
+- 2026-04-06 — Sprint B1: 26 regression tests pass
 
 ## Round-robin
 ### Builder
-- status: NOT_STARTED
+- status: PASS
 - notes:
+  - B1.1-B1.4 complete: core/provider_contract.py + core/types.py extended
 
 ### Controller
 - status: PASS

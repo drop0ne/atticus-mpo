@@ -65,6 +65,13 @@ class ProviderCapabilities:
     supports_tools: bool = False
     supports_images: bool = False
     supports_json_mode: bool = False
+    # B1.3: Extended capability flags for cloud + local providers.
+    # Defaults preserve backward compatibility with existing usage.
+    supports_reasoning: bool = False
+    supports_long_context: bool = False
+    supports_embeddings: bool = False
+    supports_audio_input: bool = False
+    local_execution: bool = False
 
 
 class SecretStr:
