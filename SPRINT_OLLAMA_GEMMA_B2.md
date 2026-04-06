@@ -2,8 +2,8 @@
 
 Updated: 2026-04-06
 Branch: feature/2026-04-06-ollama-gemma-b2
-Base: feature/2026-04-06-provider-kernel-b1
-Status: STAGED (awaiting B1 merge + operator authorization)
+Base: feature/2026-04-06-provider-kernel-b1 (pending operator merge)
+Status: STAGED — awaiting B1 merge and operator authorization
 Parent Documents:
 - MPO_META_COGNITION_ARCH_EXTENSION.md
 - MPO_META_COGNITION_PROGRESS.md
@@ -11,9 +11,9 @@ Parent Documents:
 
 ## Sprint Intent
 
-First real local-runtime sprint. Implements the Ollama adapter
-and Gemma 4 profile family against the canonical Provider Kernel
-contracts established in Sprint B1.
+First local-runtime sprint. Implements the Ollama adapter and
+Gemma 4 profile family against the Provider Kernel contracts
+from Sprint B1.
 
 ## Planned Scope
 
@@ -37,6 +37,9 @@ feature/2026-04-06-ollama-gemma-b2
   → release-candidate (operator merges)
     → release/stable (operator promotes)
 
+Claude Code pushes to the feature branch only.
+Operator manages all merges.
+
 ## Round-Robin
 
 ### Builder
@@ -50,9 +53,8 @@ feature/2026-04-06-ollama-gemma-b2
 
 ## Definition of Done
 
-Sprint B2 is done when:
 1. Ollama adapter passes targeted tests
-2. Gemma 4 profiles are registered in capability model
+2. Gemma 4 profiles registered in capability model
 3. PromptTranscoder handles at least one translation path
 4. No regression in existing cloud provider behavior
 5. Trackers updated, round-robin complete
