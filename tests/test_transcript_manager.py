@@ -224,3 +224,129 @@ class TestErrorRecovery:
         assert len(turns) == 1
         assert turns[0].text == "fresh"
         assert turns[0].speaker == Speaker.GEMINI
+
+
+# ── A1.5: Sprint A1 regression tests ────────────────────────────────
+
+
+class TestPendingTextProperty:
+    """A1.4: Verify the pending_text property used by partial-stop retention."""
+
+    def test_no_pending_returns_empty(self) -> None:
+        mgr = TranscriptManager(_make_svc())
+        assert mgr.pending_text == ""
+
+    def test_pending_returns_accumulated_text(self) -> None:
+        mgr = TranscriptManager(_make_svc())
+        mgr.begin_stream(ProviderName.OPENAI)
+        mgr.append_chunk("hello ")
+        mgr.append_chunk("world")
+        assert mgr.pending_text == "hello world"
+
+    def test_pending_text_clears_after_cancel(self) -> None:
+        mgr = TranscriptManager(_make_svc())
+        mgr.begin_stream(ProviderName.OPENAI)
+        mgr.append_chunk("data")
+        mgr.cancel_stream()
+        assert mgr.pending_text == ""
+
+    def test_pending_text_clears_after_finalize(self) -> None:
+        mgr = TranscriptManager(_make_svc())
+        mgr.begin_stream(ProviderName.OPENAI)
+        mgr.append_chunk("data")
+        mgr.finalize_stream(5)
+        assert mgr.pending_text == ""
+
+
+class TestRepeatedChunkSingleHeader:
+    """A1.5: Repeated chunk arrival produces exactly one pending turn."""
+
+    def test_three_chunks_one_pending_turn(self) -> None:
+        t1 = _make_turn(text="committed")
+        mgr = TranscriptManager(_make_svc([t1]))
+        mgr.begin_stream(ProviderName.ANTHROPIC)
+        mgr.append_chunk("chunk1 ")
+        mgr.append_chunk("chunk2 ")
+        mgr.append_chunk("chunk3")
+        turns = mgr.get_renderable_turns()
+        # Exactly 1 committed + 1 pending = 2 total
+        assert len(turns) == 2
+        assert turns[1].text == "chunk1 chunk2 chunk3"
+        assert turns[1].speaker == Speaker.ANTHROPIC
+
+    def test_many_chunks_still_one_pending(self) -> None:
+        mgr = TranscriptManager(_make_svc())
+        mgr.begin_stream(ProviderName.GEMINI)
+        for i in range(10):
+            mgr.append_chunk(f"c{i} ")
+        turns = mgr.get_renderable_turns()
+        assert len(turns) == 1  # Only the one pending turn
+        assert turns[0].text.startswith("c0 c1 c2")
+
+
+class TestPartialStopRetention:
+    """A1.5: Partial-stop commit preserves received text."""
+
+    def test_partial_stop_finalizes_non_empty(self) -> None:
+        """Simulates A1.4 retention: non-empty pending -> finalize(0)."""
+        svc = _make_svc()
+        mgr = TranscriptManager(svc)
+        mgr.begin_stream(ProviderName.OPENAI)
+        mgr.append_chunk("partial ")
+        mgr.append_chunk("output")
+
+        # A1.4 retention logic: check and finalize
+        assert mgr.is_streaming
+        assert mgr.pending_text.strip()
+        mgr.finalize_stream(token_count=0)
+
+        svc.finalize_stream_turn.assert_called_once_with(
+            ProviderName.OPENAI, "partial output", 0,
+        )
+        assert not mgr.is_streaming
+
+    def test_partial_stop_single_chunk_preserved(self) -> None:
+        """Even a single chunk is preserved on partial stop."""
+        svc = _make_svc()
+        mgr = TranscriptManager(svc)
+        mgr.begin_stream(ProviderName.ANTHROPIC)
+        mgr.append_chunk("only one chunk")
+
+        assert mgr.pending_text.strip()
+        mgr.finalize_stream(token_count=0)
+
+        svc.finalize_stream_turn.assert_called_once_with(
+            ProviderName.ANTHROPIC, "only one chunk", 0,
+        )
+
+
+class TestEmptyStopDiscard:
+    """A1.5: Stop before first chunk creates no empty assistant turn."""
+
+    def test_stop_before_any_chunk_no_commit(self) -> None:
+        """A1.4 logic: empty pending -> cancel, no finalize."""
+        svc = _make_svc()
+        mgr = TranscriptManager(svc)
+        mgr.begin_stream(ProviderName.OPENAI)
+        # No chunks appended — immediate stop
+
+        assert mgr.is_streaming
+        assert not mgr.pending_text.strip()
+        mgr.cancel_stream()
+
+        svc.finalize_stream_turn.assert_not_called()
+        assert not mgr.is_streaming
+
+    def test_stop_with_whitespace_only_no_commit(self) -> None:
+        """Whitespace-only pending is treated as empty."""
+        svc = _make_svc()
+        mgr = TranscriptManager(svc)
+        mgr.begin_stream(ProviderName.GEMINI)
+        mgr.append_chunk("   ")
+        mgr.append_chunk("\n")
+
+        assert mgr.is_streaming
+        assert not mgr.pending_text.strip()
+        mgr.cancel_stream()
+
+        svc.finalize_stream_turn.assert_not_called()

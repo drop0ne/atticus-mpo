@@ -890,6 +890,12 @@ class DualLLMWorkbench(tk.Tk):
         self._transcript_mgr.cancel_stream()
         turns = self._svc.get_transcript()
 
+        # A1.2: Remove stale preview content left by _render_active_tail()
+        # before the fast-path append or full rebuild proceeds.
+        self.transcript_text.config(state=tk.NORMAL)
+        self.transcript_text.delete(self._committed_end_mark, "end-1c")
+        self.transcript_text.config(state=tk.DISABLED)
+
         # Part 2: filter internal turns unless debug mode
         visible_turns = [
             t for t in turns
@@ -1368,6 +1374,19 @@ class DualLLMWorkbench(tk.Tk):
             self._session_poll_job = None
         self._active_session = None
         self._set_run_state(AppRunState.IDLE)
+
+        # A1.4: Retain partial text on manual stop.
+        # If a pending stream has non-empty text, finalize it into the
+        # transcript before _render_transcript() calls cancel_stream().
+        # If the pending text is empty (stop before first chunk), let
+        # _render_transcript() discard it — no empty assistant turn.
+        if self._transcript_mgr.is_streaming:
+            partial = self._transcript_mgr.pending_text
+            if partial.strip():
+                self._transcript_mgr.finalize_stream(token_count=0)
+            else:
+                self._transcript_mgr.cancel_stream()
+
         self._render_transcript()
         self._update_token_label()
         # BUG-001 fix: re-sync VM status from persisted session state so
