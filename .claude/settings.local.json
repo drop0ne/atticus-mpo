@@ -64,7 +64,10 @@
       "Bash(git -C /tmp/atticus-mpo diff --stat ae2991c..736b900)",
       "Bash(python -m pytest tests/test_beta1_4.py::TestProjectManagementFiles::test_dev_lifecycle_has_directive tests/test_tts_service.py::TestWavValidation::test_speak_returns_none_for_invalid_wav tests/test_worker_window.py::TestCommandDispatch::test_cancel_calls_session --tb=no -q)",
       "Bash(sed -n '/## Round-Robin/,/## Definition/p' SPRINT_PROVIDER_KERNEL_B1.md)",
-      "Bash(SPRINT_OLLAMA_GEMMA_B2.md:*)"
+      "Bash(SPRINT_OLLAMA_GEMMA_B2.md:*)",
+      "Bash(sed -n '96,123p' core/provider_contract.py)",
+      "Bash(sed -n '125,157p' core/provider_contract.py)",
+      "Bash(python -m pytest tests/ -v --tb=short)"
     ]
   }
 }
