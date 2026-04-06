@@ -1467,11 +1467,17 @@ class DualLLMWorkbench(tk.Tk):
         self._render_transcript()
 
     def _validate_provider(self, provider: ProviderName, cfg: AppConfig) -> bool:
-        key = cfg.key_for(provider)
         model = cfg.model_for(provider)
-        if not key:
-            messagebox.showwarning("Missing key", f"Enter the {provider.value} API key.")
-            return False
+        if provider == ProviderName.OLLAMA:
+            # Ollama is endpoint-based, not key-based
+            if not cfg.ollama_endpoint:
+                messagebox.showwarning("Missing endpoint", "Enter the Ollama daemon endpoint.")
+                return False
+        else:
+            key = cfg.key_for(provider)
+            if not key:
+                messagebox.showwarning("Missing key", f"Enter the {provider.value} API key.")
+                return False
         if not model:
             messagebox.showwarning("Missing model", f"Enter the {provider.value} model name.")
             return False

@@ -792,10 +792,24 @@ def _fetch_live_gemini(api_key: str) -> ModelCacheItems | None:
 
 _LiveFetcher = Callable[[str], ModelCacheItems | None]
 
+
+def _fetch_live_ollama(endpoint: str) -> ModelCacheItems | None:
+    """Fetch installed models from Ollama daemon via GET /api/tags."""
+    from providers.ollama_catalog import discover_models
+    try:
+        models = discover_models(endpoint)
+        if not models:
+            return None
+        return [{"id": m.name, "display_name": m.display_name} for m in models]
+    except Exception as exc:
+        log.warning("Ollama live fetch failed: %s", exc)
+        return None
+
 _LIVE_FETCHERS: dict[ProviderName, _LiveFetcher] = {
     ProviderName.OPENAI: _fetch_live_openai,
     ProviderName.ANTHROPIC: _fetch_live_anthropic,
     ProviderName.GEMINI: _fetch_live_gemini,
+    ProviderName.OLLAMA: _fetch_live_ollama,
 }
 
 

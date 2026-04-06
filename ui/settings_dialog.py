@@ -332,18 +332,21 @@ class SettingsDialog(tk.Toplevel):
         parent.columnconfigure(1, weight=1)
         parent.columnconfigure(3, weight=1)
         rows = [
-            ("OpenAI API Key", "openai_key_var", ProviderName.OPENAI),
-            ("Anthropic API Key", "anthropic_key_var", ProviderName.ANTHROPIC),
-            ("Gemini API Key", "gemini_key_var", ProviderName.GEMINI),
-            ("Ollama Endpoint", "ollama_endpoint_var", ProviderName.OLLAMA),
+            ("OpenAI API Key", "openai_key_var", ProviderName.OPENAI, True),
+            ("Anthropic API Key", "anthropic_key_var", ProviderName.ANTHROPIC, True),
+            ("Gemini API Key", "gemini_key_var", ProviderName.GEMINI, True),
+            ("Ollama Endpoint", "ollama_endpoint_var", ProviderName.OLLAMA, False),
         ]
-        for i, (label, var_name, provider) in enumerate(rows):
+        for i, (label, var_name, provider, is_secret) in enumerate(rows):
             ttk.Label(parent, text=label, font=("", 9, "bold")).grid(
                 row=i, column=0, sticky="w", pady=(0, 12)
             )
-            ttk.Entry(
-                parent, textvariable=getattr(self._parent, var_name), show="*"
-            ).grid(row=i, column=1, sticky="ew", padx=(8, 8), pady=(0, 12))
+            entry_kwargs: dict[str, object] = {"textvariable": getattr(self._parent, var_name)}
+            if is_secret:
+                entry_kwargs["show"] = "*"
+            ttk.Entry(parent, **entry_kwargs).grid(
+                row=i, column=1, sticky="ew", padx=(8, 8), pady=(0, 12)
+            )
             ttk.Button(
                 parent,
                 text="Refresh Models",
