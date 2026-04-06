@@ -109,6 +109,7 @@ class SettingsDialog(tk.Toplevel):
             ("OpenAI model", app.openai_model_var, ProviderName.OPENAI, app.openai_enabled_var),
             ("Anthropic model", app.anthropic_model_var, ProviderName.ANTHROPIC, app.anthropic_enabled_var),
             ("Gemini model", app.gemini_model_var, ProviderName.GEMINI, app.gemini_enabled_var),
+            ("Ollama model", app.ollama_model_var, ProviderName.OLLAMA, app.ollama_enabled_var),
         ]
         for i, (lbl, model_var, provider, enabled_var) in enumerate(model_rows):
             py = (0, 0) if i == 0 else (6, 0)
@@ -151,6 +152,8 @@ class SettingsDialog(tk.Toplevel):
             (ProviderName.OPENAI, "top_p", "OpenAI sampling breadth", app.openai_topp_level_var, topp_values),
             (ProviderName.ANTHROPIC, "top_p", "Anthropic sampling breadth", app.anthropic_topp_level_var, topp_values),
             (ProviderName.GEMINI, "top_p", "Gemini sampling breadth", app.gemini_topp_level_var, topp_values),
+            (ProviderName.OLLAMA, "temperature", "Ollama creativity", app.ollama_heat_var, heat_values),
+            (ProviderName.OLLAMA, "top_p", "Ollama sampling breadth", app.ollama_topp_level_var, topp_values),
         ]
         slider_start_row = len(model_rows) * 2
         for offset, (provider, sampler, label, variable, values) in enumerate(combo_specs):
@@ -168,11 +171,13 @@ class SettingsDialog(tk.Toplevel):
                         ProviderName.OPENAI: app.openai_heat_var,
                         ProviderName.ANTHROPIC: app.anthropic_heat_var,
                         ProviderName.GEMINI: app.gemini_heat_var,
+                        ProviderName.OLLAMA: app.ollama_heat_var,
                     }
                     topp_var_map = {
                         ProviderName.OPENAI: app.openai_topp_level_var,
                         ProviderName.ANTHROPIC: app.anthropic_topp_level_var,
                         ProviderName.GEMINI: app.gemini_topp_level_var,
+                        ProviderName.OLLAMA: app.ollama_topp_level_var,
                     }
                     if heat_var_map[_prov].get() == "hot_safe":
                         topp_var_map[_prov].set("default_off")
@@ -231,7 +236,7 @@ class SettingsDialog(tk.Toplevel):
 
         # Row 0: Bridge starter + max tokens
         ttk.Label(parent, text="Bridge Starter").grid(row=0, column=0, sticky="w")
-        ttk.Combobox(parent, textvariable=app.starter_var, values=["openai", "anthropic", "gemini"], state="readonly").grid(row=0, column=1, sticky="ew", padx=(6, 12))
+        ttk.Combobox(parent, textvariable=app.starter_var, values=["openai", "anthropic", "gemini", "ollama"], state="readonly").grid(row=0, column=1, sticky="ew", padx=(6, 12))
         ttk.Label(parent, text="Max tokens").grid(row=0, column=2, sticky="w")
         ttk.Spinbox(parent, from_=128, to=max_tokens_limit, textvariable=app.max_tokens_var, increment=128).grid(row=0, column=3, sticky="ew", padx=(6, 0))
 
@@ -251,7 +256,7 @@ class SettingsDialog(tk.Toplevel):
         ttk.Combobox(
             parent,
             textvariable=app.fallback_provider_var,
-            values=["disabled", "openai", "anthropic", "gemini"],
+            values=["disabled", "openai", "anthropic", "gemini", "ollama"],
             state="readonly",
         ).grid(row=3, column=1, sticky="ew", padx=(6, 12), pady=(8, 0))
         ttk.Checkbutton(
@@ -330,6 +335,7 @@ class SettingsDialog(tk.Toplevel):
             ("OpenAI API Key", "openai_key_var", ProviderName.OPENAI),
             ("Anthropic API Key", "anthropic_key_var", ProviderName.ANTHROPIC),
             ("Gemini API Key", "gemini_key_var", ProviderName.GEMINI),
+            ("Ollama Endpoint", "ollama_endpoint_var", ProviderName.OLLAMA),
         ]
         for i, (label, var_name, provider) in enumerate(rows):
             ttk.Label(parent, text=label, font=("", 9, "bold")).grid(
