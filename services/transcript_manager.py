@@ -135,5 +135,12 @@ class TranscriptManager:
         return self._pending is not None
 
     @property
+    def pending_text(self) -> str:
+        """Current pending turn text, empty if no stream active."""
+        if self._pending is None:
+            return ""
+        return self._pending.text
+
+    @property
     def active_provider(self) -> ProviderName | None:
         return self._pending.provider if self._pending else None

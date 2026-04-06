@@ -63,11 +63,17 @@ Status legend:
 ## Work log
 - 2026-04-05 — Phase opened and scoped
 - 2026-04-05 — architecture plan captured in markdown
+- 2026-04-06 — A1.2: stale preview cleanup in `_render_transcript()` (`ui/app.py:893-897`)
+- 2026-04-06 — A1.5: 10 regression tests added to `tests/test_transcript_manager.py`
+- 2026-04-06 — recovery re-land: original edits lost during branch switch, re-applied from validated conversation history
 
 ## Round-robin
 ### Builder
-- status: PENDING
+- status: PASS
 - notes:
+  - A1.2 stale preview cleanup landed at `ui/app.py:893-897`
+  - 31/31 transcript manager tests pass (21 existing + 10 new A1.5)
+  - recovery: original working-tree edits lost during branch switch, re-applied and committed
 
 ### Controller
 - status: PASS
@@ -222,11 +228,19 @@ Status legend:
 
 ## Work log
 - 2026-04-05 — Phase opened and restricted to current sprint
+- 2026-04-06 — A1.4: partial-stop retention in `_finish_session_send()` (`ui/app.py:1378-1388`)
+- 2026-04-06 — A1.4: `pending_text` property added to TranscriptManager (`services/transcript_manager.py:137-142`)
+- 2026-04-06 — A1.5: partial-stop and empty-stop regression tests added
+- 2026-04-06 — recovery re-land: original edits lost during branch switch, re-applied from validated conversation history
 
 ## Round-robin
 ### Builder
-- status: PENDING
+- status: PASS
 - notes:
+  - A1.4 partial-stop retention landed at `ui/app.py:1378-1388`
+  - `pending_text` property at `services/transcript_manager.py:137-142`
+  - TestPartialStopRetention (2 tests) + TestEmptyStopDiscard (2 tests) pass
+  - recovery: original working-tree edits lost during branch switch, re-applied and committed
 
 ### Controller
 - status: PASS

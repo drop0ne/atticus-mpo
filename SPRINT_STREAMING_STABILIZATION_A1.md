@@ -189,8 +189,13 @@ This backlog hand-off is tracked in `MPO_META_COGNITION_PROGRESS.md`.
 ## Round-Robin
 
 ### Builder
-- status: PENDING
+- status: PASS
 - notes:
+  - A1.2: stale preview cleanup in `_render_transcript()` — `ui/app.py:893-897`
+  - A1.4: partial-stop retention in `_finish_session_send()` — `ui/app.py:1378-1388`
+  - A1.4: `pending_text` property — `services/transcript_manager.py:137-142`
+  - A1.5: 10 regression tests — `tests/test_transcript_manager.py`
+  - commit hygiene recovery: original working-tree edits lost during branch switch, re-applied from validated conversation history and committed atomically
 
 ### Controller
 - status: PASS
