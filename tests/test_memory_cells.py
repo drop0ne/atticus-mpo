@@ -361,8 +361,9 @@ class TestPromptCompilation:
             ).system_prompt
             for p in ProviderName
         }
-        # All three prompts should be distinct
-        assert len(set(prompts.values())) == 3
+        # Cloud providers get distinct shims; Ollama has no shim yet
+        cloud_prompts = {k: v for k, v in prompts.items() if k != ProviderName.OLLAMA}
+        assert len(set(cloud_prompts.values())) == 3
 
 
 class TestAtticus641Cells:
@@ -413,7 +414,8 @@ class TestAtticus641Cells:
         from core.memory_cells import compile_system_prompt, get_cell_pack
         pack = get_cell_pack("atticus_641_full")
         assert pack is not None
-        for provider in ProviderName:
+        # Ollama does not have 641 memory cells yet — test cloud providers only
+        for provider in (ProviderName.OPENAI, ProviderName.ANTHROPIC, ProviderName.GEMINI):
             compiled = compile_system_prompt(
                 provider=provider,
                 base_system_prompt="",
