@@ -890,6 +890,12 @@ class DualLLMWorkbench(tk.Tk):
         self._transcript_mgr.cancel_stream()
         turns = self._svc.get_transcript()
 
+        # A1.2: Remove stale preview content left by _render_active_tail()
+        # before the fast-path append or full rebuild proceeds.
+        self.transcript_text.config(state=tk.NORMAL)
+        self.transcript_text.delete(self._committed_end_mark, "end-1c")
+        self.transcript_text.config(state=tk.DISABLED)
+
         # Part 2: filter internal turns unless debug mode
         visible_turns = [
             t for t in turns

@@ -18,7 +18,10 @@
       "Bash(python -m pytest tests/test_transcript_manager.py tests/test_transcript_export.py tests/test_worker_window.py -v)",
       "Bash(python -m ruff check ui/app.py)",
       "Bash(python -m mypy ui/app.py)",
-      "Bash(python -m pytest tests/test_worker_window.py tests/test_transcript_export.py -v)"
+      "Bash(python -m pytest tests/test_worker_window.py tests/test_transcript_export.py -v)",
+      "Bash(python -m pytest tests/test_transcript_manager.py tests/test_d130.py tests/test_d131.py -v)",
+      "Bash(python -m pytest tests/ -v)",
+      "Bash(python -m pytest tests/ -v --tb=line)"
     ]
   }
 }
