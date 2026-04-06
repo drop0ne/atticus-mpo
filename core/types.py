@@ -26,6 +26,7 @@ class Speaker(StrEnum):
     OPENAI = "openai"
     ANTHROPIC = "anthropic"
     GEMINI = "gemini"
+    OLLAMA = "ollama"
     USER = "user"
     SYSTEM = "system"
     PLUGIN = "plugin"
@@ -42,6 +43,7 @@ class ProviderName(StrEnum):
     OPENAI = "openai"
     ANTHROPIC = "anthropic"
     GEMINI = "gemini"
+    OLLAMA = "ollama"
 
 
 class HeatLevel(StrEnum):
@@ -253,6 +255,16 @@ class AppConfig:
     gemini_pcfg: ProviderConfig = field(
         default_factory=lambda: ProviderConfig(temperature=0.2, top_p=0.95, top_p_enabled=False)
     )
+    # B2: Ollama local provider
+    ollama_endpoint: str = "http://localhost:11434"
+    ollama_model: str = ""
+    ollama_system_prompt: str = (
+        "You are the local Ollama-side engineering partner. "
+        "Be concrete, truthful, and implementation-focused."
+    )
+    ollama_pcfg: ProviderConfig = field(
+        default_factory=lambda: ProviderConfig(temperature=0.7, top_p=0.95, top_p_enabled=False)
+    )
     active_plugins: tuple[str, ...] = ()
     active_memory_cells: tuple[str, ...] = (
         "atticus_identity_v1",
@@ -275,6 +287,8 @@ class AppConfig:
             return self.openai_key
         if provider == ProviderName.ANTHROPIC:
             return self.anthropic_key
+        if provider == ProviderName.OLLAMA:
+            return SecretStr(self.ollama_endpoint)
         return self.gemini_key
 
     def model_for(self, provider: ProviderName) -> str:
@@ -282,6 +296,8 @@ class AppConfig:
             return self.openai_model
         if provider == ProviderName.ANTHROPIC:
             return self.anthropic_model
+        if provider == ProviderName.OLLAMA:
+            return self.ollama_model
         return self.gemini_model
 
     def system_prompt_for(self, provider: ProviderName) -> str:
@@ -289,6 +305,8 @@ class AppConfig:
             return self.openai_system_prompt
         if provider == ProviderName.ANTHROPIC:
             return self.anthropic_system_prompt
+        if provider == ProviderName.OLLAMA:
+            return self.ollama_system_prompt
         return self.gemini_system_prompt
 
     def pcfg_for(self, provider: ProviderName) -> ProviderConfig:
@@ -296,6 +314,8 @@ class AppConfig:
             return self.openai_pcfg
         if provider == ProviderName.ANTHROPIC:
             return self.anthropic_pcfg
+        if provider == ProviderName.OLLAMA:
+            return self.ollama_pcfg
         return self.gemini_pcfg
 
 
@@ -365,6 +385,8 @@ def speaker_for_provider(provider: ProviderName) -> Speaker:
         return Speaker.OPENAI
     if provider == ProviderName.ANTHROPIC:
         return Speaker.ANTHROPIC
+    if provider == ProviderName.OLLAMA:
+        return Speaker.OLLAMA
     return Speaker.GEMINI
 
 
@@ -388,6 +410,10 @@ def config_to_storable_dict(cfg: AppConfig) -> dict[str, object]:
         "openai_pcfg": cfg.openai_pcfg.to_dict(),
         "anthropic_pcfg": cfg.anthropic_pcfg.to_dict(),
         "gemini_pcfg": cfg.gemini_pcfg.to_dict(),
+        "ollama_endpoint": cfg.ollama_endpoint,
+        "ollama_model": cfg.ollama_model,
+        "ollama_system_prompt": cfg.ollama_system_prompt,
+        "ollama_pcfg": cfg.ollama_pcfg.to_dict(),
         "active_plugins": list(cfg.active_plugins),
         "active_memory_cells": list(cfg.active_memory_cells),
         "active_pack_id": cfg.active_pack_id,
@@ -491,6 +517,10 @@ def config_from_dict(raw: dict[str, Any]) -> AppConfig:
         openai_pcfg=_pcfg("openai_pcfg"),
         anthropic_pcfg=_pcfg("anthropic_pcfg"),
         gemini_pcfg=_pcfg("gemini_pcfg"),
+        ollama_endpoint=_str("ollama_endpoint", "http://localhost:11434"),
+        ollama_model=_str("ollama_model", ""),
+        ollama_system_prompt=_str("ollama_system_prompt", ""),
+        ollama_pcfg=_pcfg("ollama_pcfg"),
         active_plugins=_str_tuple("active_plugins", ()),
         active_memory_cells=_str_tuple(
             "active_memory_cells",
