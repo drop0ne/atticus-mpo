@@ -1,0 +1,139 @@
+"""
+services/transcript_manager.py
+──────────────────────────────
+Single source of transcript truth for UI rendering.
+
+Owns committed turns (delegated to ConversationService) and at most one
+pending/streaming turn.  The UI reads exclusively from
+``get_renderable_turns()`` and never treats widget text as authoritative.
+
+Sprint: UI-TRANSCRIPT-HANDOFF-001 (structural)
+"""
+from __future__ import annotations
+
+import logging
+from dataclasses import dataclass, field
+
+from core.types import (
+    ProviderName,
+    Role,
+    Turn,
+    now_iso,
+    speaker_for_provider,
+)
+from services.conversation_service import ConversationService
+
+log = logging.getLogger(__name__)
+
+
+@dataclass(slots=True)
+class PendingTurn:
+    """In-memory representation of a live streaming turn."""
+
+    provider: ProviderName
+    chunks: list[str] = field(default_factory=list)
+    started_at: str = field(default_factory=now_iso)
+
+    @property
+    def text(self) -> str:
+        return "".join(self.chunks)
+
+    def as_turn(self) -> Turn:
+        """Project as a Turn for rendering.  Not persisted."""
+        return Turn(
+            speaker=speaker_for_provider(self.provider),
+            role=Role.ASSISTANT,
+            text=self.text,
+            created_at=self.started_at,
+            token_count=0,
+            visibility="user",
+        )
+
+
+class TranscriptManager:
+    """Authoritative transcript state for the UI layer.
+
+    Invariants
+    ----------
+    - At most one ``PendingTurn`` exists at a time.
+    - ``begin_stream()`` deterministically closes any prior pending turn
+      before opening a new one.
+    - ``get_renderable_turns()`` is the *only* API the UI should call
+      to decide what to display.
+    - No DB write occurs from pending/preview state; only
+      ``finalize_stream()`` commits durable data.
+    """
+
+    def __init__(self, svc: ConversationService) -> None:
+        self._svc = svc
+        self._pending: PendingTurn | None = None
+
+    # ── Stream lifecycle ─────────────────────────────────────────────
+
+    def begin_stream(self, provider: ProviderName) -> None:
+        """Start a new pending streaming turn.
+
+        If a prior pending turn exists (e.g. model handoff mid-stream),
+        it is discarded with a warning — the canonical finalize path
+        should have closed it first.
+        """
+        if self._pending is not None:
+            log.warning(
+                "begin_stream(%s): discarding prior pending turn from %s",
+                provider.value,
+                self._pending.provider.value,
+            )
+            self._pending = None
+        self._pending = PendingTurn(provider=provider)
+        log.debug("begin_stream: %s", provider.value)
+
+    def append_chunk(self, chunk: str) -> None:
+        """Append a streaming text chunk to the active pending turn."""
+        if self._pending is not None:
+            self._pending.chunks.append(chunk)
+
+    def finalize_stream(self, token_count: int) -> Turn:
+        """Commit the pending turn to ConversationService.
+
+        Returns the committed Turn.  Clears pending state.
+        """
+        pending = self._pending
+        if pending is None:
+            msg = "finalize_stream called with no pending turn"
+            raise RuntimeError(msg)
+        self._pending = None
+        log.debug(
+            "finalize_stream: %s, %d tokens, %d chunks",
+            pending.provider.value,
+            token_count,
+            len(pending.chunks),
+        )
+        return self._svc.finalize_stream_turn(
+            pending.provider, pending.text, token_count,
+        )
+
+    def cancel_stream(self) -> None:
+        """Discard pending turn without committing."""
+        if self._pending is not None:
+            log.debug("cancel_stream: discarding %s", self._pending.provider.value)
+        self._pending = None
+
+    # ── Unified read interface ───────────────────────────────────────
+
+    def get_renderable_turns(self) -> list[Turn]:
+        """All committed turns plus the pending turn (if any).
+
+        This is the ONLY source the UI should read from for display.
+        """
+        turns = self._svc.get_transcript()
+        if self._pending is not None:
+            turns.append(self._pending.as_turn())
+        return turns
+
+    @property
+    def is_streaming(self) -> bool:
+        return self._pending is not None
+
+    @property
+    def active_provider(self) -> ProviderName | None:
+        return self._pending.provider if self._pending else None
