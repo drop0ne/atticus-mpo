@@ -1394,6 +1394,7 @@ class DualLLMWorkbench(tk.Tk):
         # Terminal state without explicit event (defensive)
         if session.state in _TERMINAL_STATES and not terminal_handled:
             self._persist_session_usage()
+            self._set_status("Request ended unexpectedly.")
             self._finish_session_send()
             return
 
