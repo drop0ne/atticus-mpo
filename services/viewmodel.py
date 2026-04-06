@@ -67,6 +67,13 @@ class ViewConfigInput:
     openai_top_p_enabled: bool = False
     anthropic_top_p_enabled: bool = False
     gemini_top_p_enabled: bool = False
+    ollama_model: str = ""
+    ollama_temperature: float = 0.7
+    ollama_top_p: float = 0.95
+    ollama_temperature_enabled: bool = True
+    ollama_top_p_enabled: bool = False
+    ollama_system_prompt: str = ""
+    ollama_endpoint: str = "http://localhost:11434"
     active_plugins: list[str] = field(default_factory=list)
     active_memory_cells: list[str] = field(default_factory=list)
     active_pack_id: str | None = "engineering_standard"
@@ -179,6 +186,15 @@ class WorkbenchViewModel:
                 top_p=round(raw.gemini_top_p, 2),
                 temperature_enabled=bool(raw.gemini_temperature_enabled),
                 top_p_enabled=bool(raw.gemini_top_p_enabled),
+            ),
+            ollama_endpoint=raw.ollama_endpoint.strip() or "http://localhost:11434",
+            ollama_model=raw.ollama_model.strip(),
+            ollama_system_prompt=raw.ollama_system_prompt.strip(),
+            ollama_pcfg=ProviderConfig(
+                temperature=round(raw.ollama_temperature, 2),
+                top_p=round(raw.ollama_top_p, 2),
+                temperature_enabled=bool(raw.ollama_temperature_enabled),
+                top_p_enabled=bool(raw.ollama_top_p_enabled),
             ),
         )
         self.config = cfg
