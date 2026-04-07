@@ -419,6 +419,12 @@ class DualLLMWorkbench(tk.Tk):
         self.ollama_endpoint_var.set(cfg.ollama_endpoint)
         self.ollama_model_var.set(cfg.ollama_model)
         self.objective_var.set(cfg.objective)
+        # B4: Update control-plane goal display
+        if hasattr(self, "_cp_goal_text"):
+            self._cp_goal_text.config(state=tk.NORMAL)
+            self._cp_goal_text.delete("1.0", tk.END)
+            self._cp_goal_text.insert("1.0", cfg.objective)
+            self._cp_goal_text.config(state=tk.DISABLED)
         self.starter_var.set(cfg.starter_provider.value)
         self.max_tokens_var.set(cfg.max_output_tokens)
         self.context_turns_var.set(cfg.context_turns)
@@ -555,6 +561,90 @@ class DualLLMWorkbench(tk.Tk):
         self._build_menu_bar()
         self._build_sidebar()
         self._build_main()
+        self._build_control_plane()
+
+
+    def _build_control_plane(self) -> None:
+        """Right-side vertical control panel — provider controls, diagnostics, setup."""
+        cp = ttk.Frame(self, padding=(4, 8, 8, 8), width=260)
+        cp.grid(row=0, column=2, sticky="nsew")
+        cp.grid_propagate(False)
+        cp.columnconfigure(0, weight=1)
+
+        # --- Provider Enable/Disable ---
+        prov_frame = ttk.LabelFrame(cp, text="Providers", padding=4)
+        prov_frame.grid(row=0, column=0, sticky="ew", pady=(0, 6))
+        for _prov, var, label in (
+            (ProviderName.OPENAI, self.openai_enabled_var, "OpenAI"),
+            (ProviderName.ANTHROPIC, self.anthropic_enabled_var, "Anthropic"),
+            (ProviderName.GEMINI, self.gemini_enabled_var, "Gemini"),
+            (ProviderName.OLLAMA, self.ollama_enabled_var, "Ollama (local)"),
+        ):
+            ttk.Checkbutton(
+                prov_frame, text=label, variable=var,
+                command=self._sync_provider_buttons,
+            ).pack(anchor="w")
+
+        # --- Active Models ---
+        model_frame = ttk.LabelFrame(cp, text="Active Models", padding=4)
+        model_frame.grid(row=1, column=0, sticky="ew", pady=(0, 6))
+        self._cp_model_labels: dict[str, ttk.Label] = {}
+        for prov, var in (
+            ("OpenAI", self.openai_model_var),
+            ("Anthropic", self.anthropic_model_var),
+            ("Gemini", self.gemini_model_var),
+            ("Ollama", self.ollama_model_var),
+        ):
+            row_f = ttk.Frame(model_frame)
+            row_f.pack(fill="x", pady=1)
+            ttk.Label(row_f, text=f"{prov}:", width=10, anchor="w").pack(side="left")
+            lbl = ttk.Label(row_f, textvariable=var, foreground="#555")
+            lbl.pack(side="left", fill="x", expand=True)
+            self._cp_model_labels[prov.lower()] = lbl
+
+        # --- Bridge Controls ---
+        bridge_frame = ttk.LabelFrame(cp, text="Bridge Mode", padding=4)
+        bridge_frame.grid(row=2, column=0, sticky="ew", pady=(0, 6))
+        bf_row1 = ttk.Frame(bridge_frame)
+        bf_row1.pack(fill="x")
+        ttk.Label(bf_row1, text="Policy:").pack(side="left")
+        ttk.Label(bf_row1, textvariable=self.turn_policy_var, foreground="#555").pack(side="left", padx=4)
+        bf_row2 = ttk.Frame(bridge_frame)
+        bf_row2.pack(fill="x", pady=2)
+        ttk.Label(bf_row2, text="Routing:").pack(side="left")
+        ttk.Label(bf_row2, textvariable=self.routing_mode_var, foreground="#555").pack(side="left", padx=4)
+        bf_row3 = ttk.Frame(bridge_frame)
+        bf_row3.pack(fill="x")
+        ttk.Label(bf_row3, text="Max turns:").pack(side="left")
+        ttk.Label(bf_row3, textvariable=self.auto_turns_var, foreground="#555").pack(side="left", padx=4)
+
+        # --- Session Diagnostics ---
+        diag_frame = ttk.LabelFrame(cp, text="Session", padding=4)
+        diag_frame.grid(row=3, column=0, sticky="ew", pady=(0, 6))
+        for label, var in (
+            ("Status:", self.status_var),
+            ("Tokens:", self.token_label if hasattr(self, "token_label") else None),
+            ("Cost:", self.cost_total_var),
+            ("Last turn:", self.cost_last_turn_var),
+        ):
+            row_f = ttk.Frame(diag_frame)
+            row_f.pack(fill="x", pady=1)
+            ttk.Label(row_f, text=label, width=10, anchor="w").pack(side="left")
+            if var is not None and isinstance(var, tk.StringVar):
+                ttk.Label(row_f, textvariable=var, foreground="#555").pack(side="left", fill="x", expand=True)
+
+        # --- Session Goal (display-only) ---
+        goal_frame = ttk.LabelFrame(cp, text="Session Goal", padding=4)
+        goal_frame.grid(row=4, column=0, sticky="nsew", pady=(0, 6))
+        cp.rowconfigure(4, weight=1)
+        self._cp_goal_text = tk.Text(goal_frame, wrap=tk.WORD, height=4, state=tk.DISABLED, bg="#f5f5f5")
+        self._cp_goal_text.pack(fill="both", expand=True)
+
+        # --- Conversation Setup Button ---
+        ttk.Button(
+            cp, text="Conversation Setup...",
+            command=self._open_settings,
+        ).grid(row=5, column=0, sticky="ew", pady=(0, 4))
 
     def _build_menu_bar(self) -> None:
         menubar = tk.Menu(self)
@@ -856,7 +946,24 @@ class DualLLMWorkbench(tk.Tk):
         sel: tuple[int, ...] = self.session_listbox.curselection()  # type: ignore[no-untyped-call]
         if not sel:
             return
-        session = self._vm.select_session_index(sel[0])
+
+        # B4: Same-session reload guard — don't overwrite live counters
+        session_index = sel[0]
+        if (self._vm.selected_session_index is not None
+                and self._vm.selected_session_index == session_index
+                and self._svc.session_id):
+            log.debug("Session reload guard: already on session index %d, skipping", session_index)
+            return
+
+        # B4: Auto-save current session config/usage before switching
+        if self._svc.session_id:
+            self.save_current_config()
+            log.debug(
+                "Session switch: auto-saved session %s, spend=%.4f, tokens=%d",
+                self._svc.session_id, self._vm.total_cost_usd, self._vm.total_tokens,
+            )
+
+        session = self._vm.select_session_index(session_index)
         if session is None:
             return
         turns = self._svc.load_session(session.id)
