@@ -496,45 +496,9 @@ _FALLBACKS: Final[dict[ProviderName, tuple[str, ...]]] = {
 
 
 
-# B2: Ollama local-provider catalog (placeholder tags)
-_OLLAMA_CATALOG: Final[tuple[ModelOption, ...]] = (
-    ModelOption(
-        provider=ProviderName.OLLAMA,
-        model_id="gemma3:2b",
-        display_name="Gemma 4 2B Edge (local)",
-        source=ModelSource.FALLBACK,
-        status=ModelStatus.STABLE,
-        context_window=8192,
-        max_output_tokens=2048,
-    ),
-    ModelOption(
-        provider=ProviderName.OLLAMA,
-        model_id="gemma3:4b",
-        display_name="Gemma 4 4B Edge (local)",
-        source=ModelSource.FALLBACK,
-        status=ModelStatus.STABLE,
-        context_window=8192,
-        max_output_tokens=4096,
-    ),
-    ModelOption(
-        provider=ProviderName.OLLAMA,
-        model_id="gemma3:27b",
-        display_name="Gemma 4 27B (local)",
-        source=ModelSource.FALLBACK,
-        status=ModelStatus.STABLE,
-        context_window=8192,
-        max_output_tokens=8192,
-    ),
-    ModelOption(
-        provider=ProviderName.OLLAMA,
-        model_id="gemma3:27b-it",
-        display_name="Gemma 4 31B Full (local)",
-        source=ModelSource.FALLBACK,
-        status=ModelStatus.STABLE,
-        context_window=128000,
-        max_output_tokens=8192,
-    ),
-)
+# B4: Ollama catalog starts empty — live daemon discovery is the sole source.
+# Do NOT add hardcoded fallback entries for local providers.
+_OLLAMA_CATALOG: Final[tuple[ModelOption, ...]] = ()
 
 _PROVIDER_CATALOGS: Final[dict[ProviderName, tuple[ModelOption, ...]]] = {
     ProviderName.OPENAI: _OPENAI_CATALOG,
