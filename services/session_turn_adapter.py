@@ -157,6 +157,10 @@ class ProviderTurnAdapter:
 
             # Reconstruct transcript as Turn objects for the provider
             transcript = _context_to_turns(transcript_context)
+            log.debug(
+                "Dispatching to %s with %d context messages",
+                self._provider_name.value, len(transcript),
+            )
 
             if self._stream:
                 return self._execute_stream(
@@ -323,17 +327,24 @@ class ProviderTurnAdapter:
 def _context_to_turns(context: tuple[str, ...]) -> list[Turn]:
     """Reconstruct Turn objects from transcript context strings.
 
-    Each string becomes an ASSISTANT turn for provider context.
-    Empty context returns an empty list — the provider will work
-    from system_prompt + objective alone.
+    Parses role markers from the text when present:
+    - Lines starting with '[user]' or '[operator]' -> USER role
+    - Lines starting with '[error]' or '[system]' -> SYSTEM role
+    - Lines starting with '[operator seed]' -> USER role
+    - All other lines -> ASSISTANT role (provider output)
+
+    Empty context returns an empty list.
     """
     turns: list[Turn] = []
     for text in context:
         if not text.strip():
             continue
-        # Alternate between user and assistant for natural context
-        if len(turns) % 2 == 0:
+        lower = text.strip().lower()
+        if lower.startswith(("[user]", "[operator]", "[operator seed]")):
             turns.append(Turn(speaker=Speaker.USER, role=Role.USER, text=text))
+        elif lower.startswith(("[error]", "[system]")):
+            turns.append(Turn(speaker=Speaker.SYSTEM, role=Role.SYSTEM, text=text))
         else:
+            # Default: treat as assistant output (the majority of transcript entries)
             turns.append(Turn(speaker=Speaker.OPENAI, role=Role.ASSISTANT, text=text))
     return turns

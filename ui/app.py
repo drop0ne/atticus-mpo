@@ -1098,7 +1098,7 @@ class DualLLMWorkbench(tk.Tk):
         # Send buttons: enabled only when idle
         btn_state = tk.NORMAL if idle else tk.DISABLED
         for attr in ("send_openai_btn", "send_anthropic_btn", "send_gemini_btn",
-                      "bridge_step_btn", "bridge_auto_btn"):
+                      "send_ollama_btn", "bridge_step_btn", "bridge_auto_btn"):
             btn = getattr(self, attr, None)
             if btn is not None:
                 btn.config(state=btn_state)
