@@ -72,14 +72,12 @@ class TestProfileSelection:
         for p in GEMMA4_PROFILES:
             assert p.provider_id == "ollama"
 
-    def test_ollama_catalog_has_display_names(self) -> None:
+    def test_ollama_catalog_starts_empty(self) -> None:
+        """B4: Ollama dropdown starts empty — daemon discovery is authoritative."""
         from providers.model_catalog import ModelCatalogService
         svc = ModelCatalogService()
         result = svc.get_fallback_models(ProviderName.OLLAMA)
-        assert len(result.models) >= 4
-        for opt in result.models:
-            assert opt.display_name
-            assert "local" in opt.display_name.lower()
+        assert len(result.models) == 0
 
     def test_ollama_capabilities_include_local(self) -> None:
         caps = get_capabilities(ProviderName.OLLAMA)

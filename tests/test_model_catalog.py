@@ -24,6 +24,8 @@ from providers.model_catalog import (
 class TestFallbackCatalog:
     def test_fallback_options_exist_for_all_providers(self) -> None:
         for provider in ProviderName:
+            if provider == ProviderName.OLLAMA:
+                continue  # B4: Ollama starts empty, daemon is authoritative
             options = _make_fallback_options(provider)
             assert len(options) > 0, f"No fallback models for {provider.value}"
 
@@ -37,6 +39,8 @@ class TestFallbackCatalog:
 
     def test_fallback_model_ids_are_nonempty_strings(self) -> None:
         for provider in ProviderName:
+            if provider == ProviderName.OLLAMA:
+                continue  # B4: Ollama starts empty, daemon is authoritative
             options = _make_fallback_options(provider)
             for opt in options:
                 assert isinstance(opt.model_id, str)

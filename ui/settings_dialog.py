@@ -51,10 +51,12 @@ class SettingsDialog(tk.Toplevel):
 
         # Center on screen
         self.update_idletasks()
-        w = max(self.winfo_reqwidth(), 950)
-        h = max(self.winfo_reqheight(), 750)
+        # B4 Step 8A: Preferred 800x600, clamped to screen bounds minus margin
+        _PREF_W, _PREF_H, _MARGIN = 800, 600, 40
         sw = self.winfo_screenwidth()
         sh = self.winfo_screenheight()
+        w = min(_PREF_W, sw - 2 * _MARGIN)
+        h = min(_PREF_H, sh - 2 * _MARGIN)
         x = max(0, (sw - w) // 2)
         y = max(0, (sh - h) // 2)
         self.geometry(f"{w}x{h}+{x}+{y}")
@@ -123,11 +125,14 @@ class SettingsDialog(tk.Toplevel):
             ).pack(side="left")
             ttk.Label(rowf, text=lbl).pack(side="left")
             combo = ttk.Combobox(parent)
-            combo.grid(row=row, column=1, sticky="ew", padx=(6, 0), pady=py)
+            combo.grid(row=row, column=1, sticky="w", padx=(6, 0), pady=py)
             app._model_combos[provider.value] = combo
             # Populate with fallback catalog
             fallback = app._catalog.get_fallback_models(provider)
             app._populate_model_combo(provider, fallback, combo, model_var)
+            # B4 Step 8B: Size combobox to longest model name + 33%, capped
+            _max_len = max((len(m.display_name) for m in fallback.models), default=20)
+            combo.configure(width=min(max(int(_max_len * 1.33), 20), 55))
             # Bind selection handler
             _prov = provider
             def _on_select(
