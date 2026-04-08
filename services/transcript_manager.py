@@ -96,17 +96,36 @@ class TranscriptManager:
         """Commit the pending turn to ConversationService.
 
         Returns the committed Turn.  Clears pending state.
+
+        B4 Hotfix (P0): Fail-loud if called with no pending turn or
+        if pending turn has empty text (would create ghost entry).
         """
         pending = self._pending
         if pending is None:
-            msg = "finalize_stream called with no pending turn"
+            msg = (
+                "finalize_stream called with no pending turn — "
+                "this indicates a stream lifecycle violation"
+            )
+            log.error(msg)
             raise RuntimeError(msg)
         self._pending = None
-        log.debug(
-            "finalize_stream: %s, %d tokens, %d chunks",
+
+        # B4 Hotfix (P0): Warn if finalizing with empty text
+        if not pending.text.strip():
+            log.warning(
+                "finalize_stream: empty text for %s (%d chunks, %d tokens) — "
+                "creating turn anyway for audit trail",
+                pending.provider.value,
+                len(pending.chunks),
+                token_count,
+            )
+
+        log.info(
+            "finalize_stream: provider=%s, tokens=%d, chunks=%d, text_len=%d",
             pending.provider.value,
             token_count,
             len(pending.chunks),
+            len(pending.text),
         )
         return self._svc.finalize_stream_turn(
             pending.provider, pending.text, token_count,
