@@ -218,7 +218,14 @@ class DualLLMWorkbench(tk.Tk):
 
         if self._boot_ctrl:
             self._boot_ctrl.step(BootState.CONFIG_LOAD_START, "Loading provider configuration...")
-        self._cfg: ProgramSettings = load_config()
+        # B5: Controllers — concrete classes, no inheritance hierarchy
+        from services.settings_controller import SettingsController
+        from services.state_controller import StateController
+        from services.catalog_controller import CatalogController
+        self._settings_ctrl = SettingsController()
+        self._state_ctrl = StateController()
+        self._catalog_ctrl = CatalogController()
+        self._cfg: ProgramSettings = self._settings_ctrl.load()
         self._vm = WorkbenchViewModel(config=self._cfg)
         self._catalog = ModelCatalogService()
         if self._boot_ctrl:

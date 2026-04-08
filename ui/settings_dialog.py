@@ -3,13 +3,13 @@ ui/settings_dialog.py
 ─────────────────────
 Configuration window for Atticus — models, sampling, runtime, keys, prompts.
 
-Design:
-- Widgets bind directly to the parent app's Tk variables (no draft state needed —
-  changes are live, matching the pre-extraction UX).
-- Widget references (model combos, sampling scales, source labels) are stored on
-  the parent app so helpers like _refresh_model_capability_state,
-  _apply_single_catalog_result, _on_model_selected work unchanged.
-- On close, widget dicts are cleared so parent helpers guard correctly.
+Design (B5 — Strict Draft Pattern):
+- Dialog opens with a snapshot of ProgramSettings.
+- All edits affect Tk variables only (UI draft state).
+- Cancel restores the snapshot — no authoritative state changes.
+- Apply/Save commits the draft through SettingsController.
+- Dialog does NOT mutate parent-owned internals directly.
+- Dialog does NOT persist directly.
 """
 from __future__ import annotations
 
@@ -34,7 +34,14 @@ log = get_logger("ui.settings_dialog")
 
 
 class SettingsDialog(tk.Toplevel):
-    """Non-modal settings window — providers, runtime, keys, and prompts."""
+    """Non-modal settings window — providers, runtime, keys, and prompts.
+
+    B5 Draft Pattern:
+    - Opens with a snapshot of authoritative ProgramSettings.
+    - Cancel restores snapshot to parent Tk vars.
+    - Apply/Done builds ProgramSettings from current vars and commits
+      through the parent's SettingsController.
+    """
 
     def __init__(self, parent: Any) -> None:
         super().__init__(parent)
@@ -45,6 +52,18 @@ class SettingsDialog(tk.Toplevel):
         self._parent = parent
         self._refresh_status_labels: dict[str, ttk.Label] = {}
         self._profile_dir = Path.home() / ".atticus" / "profiles"
+
+        # B5: Capture a snapshot of the current authoritative settings.
+        # On Cancel, we restore from this snapshot so no authoritative
+        # state is mutated by dialog edits.
+        self._snapshot: ProgramSettings = parent._settings_ctrl.create_draft()
+        self._snapshot_prompts = {
+            "openai": parent._base_prompt_openai,
+            "anthropic": parent._base_prompt_anthropic,
+            "gemini": parent._base_prompt_gemini,
+            "ollama": parent._base_prompt_ollama,
+        }
+
         self._build_ui()
         self._load_current_values()
         self._wire_provider_panel()
@@ -456,38 +475,64 @@ class SettingsDialog(tk.Toplevel):
         self._set_order_list(getattr(self._parent._vm.config, "participant_order", ["openai", "anthropic", "gemini", "ollama"]))
 
     def _apply(self) -> None:
-        """Write edited values back to parent state and trigger config save.
+        """Commit draft settings through SettingsController.
 
-        Note: objective is live-bound — no copy-back needed.
-        Uses debounced save to prevent bursty writes.
+        B5 Draft Pattern:
+        - Reads current Tk var values + prompt text widgets
+        - Builds a ProgramSettings from the draft state
+        - Commits through SettingsController (validate, normalize, persist)
+        - Updates the snapshot so a subsequent Cancel doesn't revert this Apply
         """
+        # Copy prompt text from dialog widgets into parent's prompt holders
         self._parent._base_prompt_openai = self._txt_openai.get("1.0", tk.END).strip()
         self._parent._base_prompt_anthropic = self._txt_anthropic.get("1.0", tk.END).strip()
         self._parent._base_prompt_gemini = self._txt_gemini.get("1.0", tk.END).strip()
         self._parent._base_prompt_ollama = self._txt_ollama.get("1.0", tk.END).strip()
-        self._parent._vm.config = replace(
-            self._parent._vm.config,
-            participant_order=tuple(self._get_order_list()),
-        )
-        self._parent._save_config_debounced()
+
+        # Build ProgramSettings from current UI state and commit through controller
+        cfg = self._parent._gather_config()
+        cfg = replace(cfg, participant_order=tuple(self._get_order_list()))
+        self._parent._settings_ctrl.commit_draft(cfg)
+        self._parent._settings_ctrl.save()
+
+        # Update the snapshot so Cancel after Apply doesn't revert
+        self._snapshot = self._parent._settings_ctrl.create_draft()
+        self._snapshot_prompts = {
+            "openai": self._parent._base_prompt_openai,
+            "anthropic": self._parent._base_prompt_anthropic,
+            "gemini": self._parent._base_prompt_gemini,
+            "ollama": self._parent._base_prompt_ollama,
+        }
+
+        # Sync ViewModel with new authoritative settings
+        self._parent._vm.apply_config(self._parent._settings_ctrl.settings)
 
     def _done(self) -> None:
         """Apply changes and close the dialog."""
         self._apply()
-        self._on_close()
+        self._cleanup_and_destroy()
 
     def _on_close(self) -> None:
-        """Clean up widget refs on the parent and destroy.
+        """Cancel: restore snapshot and close without saving.
 
-        Flushes any pending debounced save to ensure no edits are lost.
+        B5 Draft Pattern: discards all dialog edits by restoring
+        the snapshot that was captured when the dialog opened.
         """
-        self._parent._flush_pending_save()
+        # Restore parent state from the snapshot
+        self._parent._apply_config(self._snapshot)
+        self._parent._base_prompt_openai = self._snapshot_prompts["openai"]
+        self._parent._base_prompt_anthropic = self._snapshot_prompts["anthropic"]
+        self._parent._base_prompt_gemini = self._snapshot_prompts["gemini"]
+        self._parent._base_prompt_ollama = self._snapshot_prompts["ollama"]
+        self._cleanup_and_destroy()
+
+    def _cleanup_and_destroy(self) -> None:
+        """Clean up widget refs on the parent and destroy."""
         app = self._parent
         app._model_combos.clear()
         app._model_source_labels.clear()
         app._sampling_scales.clear()
         app._sampling_enable_checks.clear()
-        # Remove label refs that are children of this dialog
         with contextlib.suppress(AttributeError):
             del app._pack_label
         self.destroy()
@@ -620,6 +665,7 @@ class SettingsDialog(tk.Toplevel):
             "openai_system_prompt": self._txt_openai.get("1.0", tk.END).strip(),
             "anthropic_system_prompt": self._txt_anthropic.get("1.0", tk.END).strip(),
             "gemini_system_prompt": self._txt_gemini.get("1.0", tk.END).strip(),
+            "ollama_system_prompt": self._txt_ollama.get("1.0", tk.END).strip(),
             "participant_order": self._get_order_list(),
         }
         Path(target).write_text(json.dumps(payload, indent=2, ensure_ascii=False), encoding="utf-8")
@@ -643,6 +689,7 @@ class SettingsDialog(tk.Toplevel):
         if not isinstance(raw, dict):
             messagebox.showerror("Load Failed", "Profile must be a JSON object.", parent=self)
             return
+        # Load profile into dialog draft fields (not directly into parent authority)
         self._parent.objective_var.set(str(raw.get("objective", "")))
         self._clear_prompts()
         self._txt_openai.insert("1.0", str(raw.get("openai_system_prompt", "")))
@@ -651,7 +698,7 @@ class SettingsDialog(tk.Toplevel):
         order = raw.get("participant_order", ["openai", "anthropic", "gemini"])
         if isinstance(order, list):
             self._set_order_list([str(item) for item in order])
-        messagebox.showinfo("Profile Loaded", f"Profile loaded from:\n{target}", parent=self)
+        messagebox.showinfo("Profile Loaded", "Profile loaded.\nClick Apply to save changes.", parent=self)
 
     def _refresh_provider_models(self, provider: ProviderName) -> None:
         """Refresh one provider's model catalog from the settings dialog."""
