@@ -26,7 +26,7 @@ from typing import Any
 from core.env_diagnostics import HardwareTier, get_env_report
 from core.logging_config import get_logger
 from core.memory_cells import list_cell_packs
-from core.types import APP_VERSION, AppConfig, ProviderName
+from core.types import APP_VERSION, ProgramSettings, ProviderName
 from providers.model_catalog import CatalogResult
 from services.orchestrator import TurnPolicy
 
@@ -597,7 +597,7 @@ class SettingsDialog(tk.Toplevel):
             box.delete("1.0", tk.END)
 
     def _restore_default_prompts(self) -> None:
-        defaults = AppConfig()
+        defaults = ProgramSettings()
         self._clear_prompts()
         self._txt_openai.insert("1.0", defaults.openai_system_prompt)
         self._txt_anthropic.insert("1.0", defaults.anthropic_system_prompt)

@@ -132,11 +132,11 @@ class TestOrchestratorIntegration:
     """Test conversation_service with OrchestratorConfig."""
 
     def test_critique_architect_gets_architect_cells(self, svc: ConversationService) -> None:
-        from core.types import AppConfig
+        from core.types import ProgramSettings
         from services.conversation_service import _resolve_cells_for_turn
         from services.orchestrator import OrchestratorConfig, TurnPolicy
 
-        cfg = AppConfig()
+        cfg = ProgramSettings()
         orch = OrchestratorConfig(
             turn_policy=TurnPolicy.CRITIQUE,
             starter_provider=ProviderName.OPENAI,
@@ -145,11 +145,11 @@ class TestOrchestratorIntegration:
         assert "architect_role_v1" in cells
 
     def test_critique_critic_gets_critic_cells(self, svc: ConversationService) -> None:
-        from core.types import AppConfig
+        from core.types import ProgramSettings
         from services.conversation_service import _resolve_cells_for_turn
         from services.orchestrator import OrchestratorConfig, TurnPolicy
 
-        cfg = AppConfig()
+        cfg = ProgramSettings()
         orch = OrchestratorConfig(
             turn_policy=TurnPolicy.CRITIQUE,
             starter_provider=ProviderName.OPENAI,
@@ -158,29 +158,29 @@ class TestOrchestratorIntegration:
         assert "critique_role_v1" in cells
 
     def test_bridge_policy_uses_config_cells(self, svc: ConversationService) -> None:
-        from core.types import AppConfig
+        from core.types import ProgramSettings
         from services.conversation_service import _resolve_cells_for_turn
         from services.orchestrator import OrchestratorConfig, TurnPolicy
 
-        cfg = AppConfig(active_memory_cells=["engineering_behavior_v1"])
+        cfg = ProgramSettings(active_memory_cells=["engineering_behavior_v1"])
         orch = OrchestratorConfig(turn_policy=TurnPolicy.BRIDGE)
         cells = _resolve_cells_for_turn(cfg, ProviderName.OPENAI, orch)
         assert cells == ["engineering_behavior_v1"]
 
     def test_none_orch_uses_config_cells(self, svc: ConversationService) -> None:
-        from core.types import AppConfig
+        from core.types import ProgramSettings
         from services.conversation_service import _resolve_cells_for_turn
 
-        cfg = AppConfig(active_memory_cells=["atticus_identity_v1"])
+        cfg = ProgramSettings(active_memory_cells=["atticus_identity_v1"])
         cells = _resolve_cells_for_turn(cfg, ProviderName.OPENAI, None)
         assert cells == ["atticus_identity_v1"]
 
     def test_critique_roles_are_different(self, svc: ConversationService) -> None:
-        from core.types import AppConfig
+        from core.types import ProgramSettings
         from services.conversation_service import _resolve_cells_for_turn
         from services.orchestrator import OrchestratorConfig, TurnPolicy
 
-        cfg = AppConfig()
+        cfg = ProgramSettings()
         orch = OrchestratorConfig(
             turn_policy=TurnPolicy.CRITIQUE,
             starter_provider=ProviderName.OPENAI,

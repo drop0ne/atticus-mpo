@@ -17,7 +17,7 @@ from core.events import OUTPUT_CHUNK
 from core.profiles import MissionProfile
 from core.session import SessionState, WorkerSession
 from core.session_executor import SessionTurnResult
-from core.types import APP_VERSION, AppConfig, SecretStr, WorkerConfigOverride
+from core.types import APP_VERSION, ProgramSettings, SecretStr, WorkerConfigOverride
 from core.work_chunk import WorkChunk
 from persistence.sqlite_store import SqliteStore
 from services.worker_registry import WorkerRegistry
@@ -376,9 +376,9 @@ class TestWorkerFactoryDB:
             assert registry.active_count() == 1
 
 
-def _make_test_config() -> AppConfig:
-    """Create a minimal AppConfig for factory tests."""
-    return AppConfig(
+def _make_test_config() -> ProgramSettings:
+    """Create a minimal ProgramSettings for factory tests."""
+    return ProgramSettings(
         openai_key=SecretStr("test-key"),
         anthropic_key=SecretStr("test-key"),
         gemini_key=SecretStr("test-key"),

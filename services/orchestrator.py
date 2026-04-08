@@ -146,7 +146,7 @@ class OrchestratorState:
 class OrchestratorConfig:
     """
     Operator-supplied configuration for a run.
-    Derived from AppConfig + active memory cells + selected packs.
+    Derived from ProgramSettings + active memory cells + selected packs.
     """
     turn_policy:         TurnPolicy            = TurnPolicy.BRIDGE
     starter_provider:    ProviderName          = ProviderName.OPENAI

@@ -6,25 +6,25 @@ from __future__ import annotations
 import json
 from unittest.mock import MagicMock, patch
 import pytest
-from core.types import ProviderName, ProviderConfig, AppConfig
+from core.types import ProviderName, ProviderConfig, ProgramSettings
 from providers.ollama_catalog import discover_models, show_model, get_daemon_info
 from providers.ollama_provider import OllamaProvider
 from providers.registry import get_capabilities
 
 class TestEndpointSemantics:
     def test_default_endpoint(self) -> None:
-        assert AppConfig().ollama_endpoint == "http://localhost:11434"
+        assert ProgramSettings().ollama_endpoint == "http://localhost:11434"
     def test_custom_endpoint(self) -> None:
-        from core.types import config_from_dict
-        cfg = config_from_dict({"ollama_endpoint": "http://192.168.1.100:11434"})
+        from core.types import settings_from_dict
+        cfg = settings_from_dict({"ollama_endpoint": "http://192.168.1.100:11434"})
         assert cfg.ollama_endpoint == "http://192.168.1.100:11434"
     def test_round_trip(self) -> None:
-        from core.types import config_to_storable_dict, config_from_dict
-        cfg = config_from_dict({"ollama_endpoint": "http://myhost:11434"})
-        cfg2 = config_from_dict(config_to_storable_dict(cfg))
+        from core.types import settings_to_storable_dict, settings_from_dict
+        cfg = settings_from_dict({"ollama_endpoint": "http://myhost:11434"})
+        cfg2 = settings_from_dict(settings_to_storable_dict(cfg))
         assert cfg2.ollama_endpoint == "http://myhost:11434"
     def test_key_for_returns_endpoint(self) -> None:
-        assert AppConfig().key_for(ProviderName.OLLAMA).get_secret() == "http://localhost:11434"
+        assert ProgramSettings().key_for(ProviderName.OLLAMA).get_secret() == "http://localhost:11434"
     def test_provider_uses_endpoint(self) -> None:
         assert OllamaProvider("http://myhost:9999")._endpoint == "http://myhost:9999"
 

@@ -24,7 +24,7 @@ from core.profiles import MissionProfile
 from core.session import WorkerSession
 from core.trace_context import trace_fields
 from core.types import (
-    AppConfig,
+    ProgramSettings,
     ProviderName,
     WorkerConfigOverride,
 )
@@ -53,7 +53,7 @@ class WorkerFactory:
         self,
         store: SqliteStore,
         registry: WorkerRegistry,
-        config_getter: Callable[[], AppConfig],
+        config_getter: Callable[[], ProgramSettings],
     ) -> None:
         self._store = store
         self._registry = registry
