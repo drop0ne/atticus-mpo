@@ -251,7 +251,17 @@ class ProviderTurnAdapter:
                 model_id=self._model_id,
             )
 
-        done_event.wait(timeout=300.0)
+        done_fired = done_event.wait(timeout=300.0)
+
+        # B4 Hotfix (P2): Log raw finish state for diagnostics
+        input_tok = getattr(client, "_last_input_tokens", None)
+        finish_reason = getattr(client, "_last_finish_reason", None)
+        log.info(
+            "Stream terminal state: provider=%s model=%s done_fired=%s "
+            "finish_reason=%s text_len=%d tokens=%d",
+            self._provider_name.value, self._model_id,
+            done_fired, finish_reason, len(full_text), token_count,
+        )
 
         # Check if stop was set during the stream (cooperative break)
         if effective_stop.is_set():
@@ -265,12 +275,38 @@ class ProviderTurnAdapter:
                 cancelled=True,
             )
 
-        input_tok = getattr(client, "_last_input_tokens", None)
-        finish_reason = getattr(client, "_last_finish_reason", None)
-        # BUG-002 fix: Only "length" indicates true truncation.  None means
-        # the provider did not report a stop reason (Anthropic/Gemini omit it
-        # from _last_finish_reason when the native value is a non-"length"
-        # stop).  Aligned with sync path logic (line below).
+        # B4 Hotfix (P2): Fail-loud if done_event was never set.
+        # The provider stream returned without calling on_done — this is
+        # a terminal contract violation, not a silent success.
+        if not done_fired:
+            error_msg = (
+                f"Stream completed without terminal signal "
+                f"(provider={self._provider_name.value}, model={self._model_id}, "
+                f"text_len={len(full_text)}, finish_reason={finish_reason})"
+            )
+            log.error("P2: %s", error_msg)
+            # If we captured text, return it as a partial success so the
+            # operator can see what was produced — but flag it as incomplete.
+            if full_text.strip():
+                return SessionTurnResult(
+                    success=True,
+                    text=full_text,
+                    output_tokens=token_count,
+                    input_tokens=input_tok,
+                    provider=self._provider_name.value,
+                    model_id=self._model_id,
+                    finish_reason=finish_reason,
+                    complete=False,
+                    error=error_msg,
+                )
+            return SessionTurnResult(
+                success=False,
+                error=error_msg,
+                provider=self._provider_name.value,
+                model_id=self._model_id,
+            )
+
+        # BUG-002 fix: Only "length" indicates true truncation.
         is_complete = finish_reason not in ("length",) or not full_text
 
         return SessionTurnResult(

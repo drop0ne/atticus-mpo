@@ -24,7 +24,7 @@ import queue
 import threading
 import tkinter as tk
 import uuid as _uuid
-from dataclasses import dataclass
+from dataclasses import dataclass, replace
 from enum import StrEnum
 from pathlib import Path
 from tkinter import filedialog, messagebox, scrolledtext, simpledialog, ttk
@@ -340,6 +340,16 @@ class DualLLMWorkbench(tk.Tk):
                 self._tts_service.shutdown()
             except Exception as exc:  # TTS backend teardown — can raise arbitrary SDK errors
                 log.warning("TTS shutdown error: %s", exc)
+        # Cancel active manual-send session
+        if self._active_session is not None:
+            with contextlib.suppress(Exception):  # shutdown safety-net — daemon thread may already be dead
+                self._active_session.cancel_and_discard()
+            self._active_session = None
+        # Cancel all worker-registry sessions
+        for _entry in list(self._worker_registry.values()):
+            with contextlib.suppress(Exception):  # shutdown safety-net
+                _entry.session.cancel_and_discard()
+        self._worker_registry.clear()
         if self._loop_engine is not None:
             self._loop_engine.request_stop()
         self._svc.close()
@@ -578,30 +588,58 @@ class DualLLMWorkbench(tk.Tk):
         self._cfg = cfg
         return cfg
 
+    def _apply_and_save_new_config(
+        self,
+        new_cfg: ProgramSettings,
+        *,
+        auto_turns: int | None = None,
+    ) -> None:
+        """Single handoff path for applying + persisting a new config.
+
+        Used by SettingsDialog and DoD overlay to commit their draft state
+        into the authoritative parent state in one explicit step.
+        Calls _apply_config to fully sync all parent Tk vars and UI.
+
+        auto_turns is ViewModel-only (not in ProgramSettings).  When
+        provided, the parent updates its own Tk var and VM field.
+        """
+        self._settings_ctrl.commit_draft(new_cfg)
+        self._settings_ctrl.save()
+        self._apply_config(new_cfg)
+        if auto_turns is not None:
+            self.auto_turns_var.set(auto_turns)
+            self._vm.max_bridge_turns = auto_turns
 
     def _apply_coastal_theme(self) -> None:
         """Apply Coastal Blues accent theme via ttk.Style.
 
         B4 Step 8D — uses standard ttk.Style.configure/map only.
-        B4.1 Step 2 — active tab inversion: dark bg + white text for selected state.
-        Transcript background stays neutral for readability.
+        B4.1 Corrective — theme_use("clam") MUST be called before any widgets.
+        The Vista/Win32 theme ignores style.map() background overrides.
         """
         style = ttk.Style()
-        # Notebook tabs — B4.1: inverted active tab (dark bg, white text)
+        # CRITICAL: Set theme baseline before custom styling.
+        # Vista theme swallows style.map() background overrides for tabs.
+        try:
+            style.theme_use("clam")
+        except tk.TclError:
+            style.theme_use("default")
+
+        # Notebook tabs — inverted active: dark bg + white text for selected
         style.configure("TNotebook", background="#E1EEF5")
         style.configure("TNotebook.Tab",
-            background="#C5D9E8", foreground="#012A4A", padding=[10, 4])
+            background="#C5D9E8", foreground="#012A4A", padding=[10, 5])
         style.map("TNotebook.Tab",
-            background=[("selected", DEFAULT_TAB_COLORS["active_bg"]), ("active", "#A9D6E5")],
+            background=[("selected", DEFAULT_TAB_COLORS["active_bg"]), ("active", "#B8D4E8")],
             foreground=[("selected", DEFAULT_TAB_COLORS["active_fg"]), ("active", "#012A4A")])
 
-        # B4.1 Step 3: Provider-specific tab styles
+        # Provider-specific tab styles (for inner provider notebooks)
         for prov_name, colors in PROVIDER_COLORS.items():
             style_name = f"{prov_name}.TNotebook.Tab"
             style.configure(style_name,
-                background="#C5D9E8", foreground="#012A4A", padding=[10, 4])
+                background="#C5D9E8", foreground="#012A4A", padding=[10, 5])
             style.map(style_name,
-                background=[("selected", colors["active_bg"]), ("active", "#A9D6E5")],
+                background=[("selected", colors["active_bg"]), ("active", "#B8D4E8")],
                 foreground=[("selected", colors["active_fg"]), ("active", "#012A4A")])
         # Buttons
         style.configure("TButton",
@@ -1098,9 +1136,24 @@ class DualLLMWorkbench(tk.Tk):
 
         After rendering, the ``committed_end`` Tk mark is moved so that
         ``_render_active_tail()`` knows where the stable region ends.
+
+        B4 Hotfix (P0): This method must NEVER be called while a stream
+        is actively pending.  If it is, the prior pattern of calling
+        cancel_stream() would kill the live stream mid-flight, causing
+        the duplication bug where preview fragments get tattooed into
+        the committed transcript.
         """
-        # Ensure pending stream state is clear — committed turns are canonical.
-        self._transcript_mgr.cancel_stream()
+        # B4 Hotfix (P0): Guard against render-during-stream.
+        # If a stream is active, do NOT cancel it — that kills live data.
+        # Instead, log a warning and return without touching the transcript.
+        if self._transcript_mgr.is_streaming:
+            log.warning(
+                "P0 guard: _render_transcript() called during active stream "
+                "(provider=%s, pending_len=%d) — skipping to prevent duplication",
+                self._transcript_mgr.active_provider,
+                len(self._transcript_mgr.pending_text),
+            )
+            return
         turns = self._svc.get_transcript()
 
         # A1.2: Remove stale preview content left by _render_active_tail()
@@ -1351,22 +1404,22 @@ class DualLLMWorkbench(tk.Tk):
 
         # Transcript merge: only on success (NOT on discard/cancel/fail)
         if result is not None and result.success and result.transcript:
-            merged_count = 0
+            merged_lines: list[str] = []
             for line in result.transcript:
                 if (
                     line.startswith(("[operator", "[error", "[stub]", "Completed "))
                     or not line.strip()
                 ):
                     continue
+                merged_lines.append(f"[worker:{session_id}] {line}")
+            if merged_lines:
                 self._svc.add_system_turn(
-                    f"[worker:{session_id}] {line}",
+                    "\n".join(merged_lines),
                     visibility="internal",
                 )
-                merged_count += 1
-            if merged_count > 0:
                 log.info(
-                    "Transcript merge COMMITTED: session_id=%s turns=%d",
-                    session_id, merged_count,
+                    "Transcript merge COMMITTED: session_id=%s lines=%d (1 turn)",
+                    session_id, len(merged_lines),
                 )
             else:
                 log.info("Transcript merge SKIPPED (no canonical content): session_id=%s", session_id)
@@ -1573,7 +1626,31 @@ class DualLLMWorkbench(tk.Tk):
         # Terminal state without explicit event (defensive)
         if session.state in _TERMINAL_STATES and not terminal_handled:
             self._persist_session_usage()
-            self._set_status("Request ended unexpectedly.")
+            # B4 Hotfix (P2): Replace generic message with diagnostic detail.
+            result = session.get_result()
+            if result is not None:
+                detail_parts = [
+                    f"provider={result.provider}",
+                    f"model={result.model_id}",
+                    f"finish_reason={result.finish_reason}",
+                    f"text_len={len(result.text)}",
+                    f"state={session.state.value}",
+                ]
+                if result.error:
+                    detail_parts.append(f"error={result.error}")
+                detail = ", ".join(detail_parts)
+                if result.text.strip() and not result.error:
+                    status_msg = (
+                        f"⚠ {result.provider} completed without explicit COMPLETED event "
+                        f"({detail})"
+                    )
+                else:
+                    status_msg = f"⚠ Request failed: {detail}"
+                log.warning("P2 terminal-without-event: %s", detail)
+            else:
+                status_msg = f"⚠ Request ended without result (state={session.state.value})"
+                log.warning("P2 terminal-without-event: no result, state=%s", session.state.value)
+            self._set_status(status_msg)
             self._finish_session_send()
             return
 
@@ -1589,16 +1666,19 @@ class DualLLMWorkbench(tk.Tk):
         self._active_session = None
         self._set_run_state(AppRunState.IDLE)
 
-        # A1.4: Retain partial text on manual stop.
-        # If a pending stream has non-empty text, finalize it into the
-        # transcript before _render_transcript() calls cancel_stream().
-        # If the pending text is empty (stop before first chunk), let
-        # _render_transcript() discard it — no empty assistant turn.
+        # A1.4 + B4 Hotfix (P0/P1): Clean up pending stream state.
+        # If a pending stream has non-empty text, finalize it so partial
+        # content is preserved.  If empty, cancel to prevent ghost entries.
         if self._transcript_mgr.is_streaming:
             partial = self._transcript_mgr.pending_text
             if partial.strip():
+                log.info(
+                    "P0: finalizing partial stream text (%d chars) in _finish_session_send",
+                    len(partial),
+                )
                 self._transcript_mgr.finalize_stream(token_count=0)
             else:
+                log.info("P0: cancelling empty pending stream in _finish_session_send")
                 self._transcript_mgr.cancel_stream()
 
         self._render_transcript()
@@ -2583,13 +2663,15 @@ class DualLLMWorkbench(tk.Tk):
     def _open_dod_overlay(self) -> None:
         """Open modal Conversation Setup / DoD overlay.
 
-        B4 Step 7 — transient + grab_set for modal behavior.
-        Contains DoD editor, base prompts, provider order, memory pack selector.
+        Strict Draft Pattern: all edits happen in local text widgets and a
+        local pack var.  Nothing is written to authoritative parent state
+        until Apply/Done calls _apply_and_save_new_config().
+        Cancel/close destroys the overlay without mutation.
         """
         overlay = tk.Toplevel(self)
         overlay.title("Conversation Setup — Definition of Done")
         overlay.transient(self)
-        # B4.1 Step 1: Preferred 1200x850, min 900x650, clamped to screen
+        # Preferred 1200x850, min 900x650, clamped to screen
         _PREF_W, _PREF_H, _MIN_W, _MIN_H, _MARGIN = 1200, 850, 900, 650, 40
         _sw = self.winfo_screenwidth()
         _sh = self.winfo_screenheight()
@@ -2605,6 +2687,9 @@ class DualLLMWorkbench(tk.Tk):
         py = self.winfo_y() + (self.winfo_height() - _oh) // 2
         overlay.geometry(f"+{max(0, px)}+{max(0, py)}")
         overlay.grab_set()
+
+        # Local draft var for memory pack (not bound to parent)
+        draft_pack_var = tk.StringVar(value=self.active_pack_var.get())
 
         nb = ttk.Notebook(overlay)
         nb.pack(fill="both", expand=True, padx=8, pady=(8, 0))
@@ -2675,11 +2760,11 @@ class DualLLMWorkbench(tk.Tk):
         ttk.Button(btn_frame, text="▲ Up", command=_move_up).pack(pady=2)
         ttk.Button(btn_frame, text="▼ Down", command=_move_down).pack(pady=2)
 
-        # --- Tab 4: Memory Cells ---
+        # --- Tab 4: Memory Cells (local draft var) ---
         cell_frame = ttk.Frame(nb, padding=8)
         nb.add(cell_frame, text="Memory Pack")
         ttk.Label(cell_frame, text="Active Pack:").pack(anchor="w", pady=(0, 4))
-        pack_combo = ttk.Combobox(cell_frame, textvariable=self.active_pack_var,
+        pack_combo = ttk.Combobox(cell_frame, textvariable=draft_pack_var,
                                   state="readonly", width=30)
         pack_names = [p.name for p in self._vm.available_packs()]
         pack_combo["values"] = pack_names
@@ -2690,20 +2775,16 @@ class DualLLMWorkbench(tk.Tk):
         footer.pack(fill="x", padx=8, pady=8)
 
         def _apply() -> None:
+            # Transfer draft state → parent in one step
             self.objective_var.set(goal_text.get("1.0", tk.END).strip())
             for attr, tw in prompt_widgets.items():
                 setattr(self, attr, tw.get("1.0", tk.END).strip())
+            self.active_pack_var.set(draft_pack_var.get())
             new_order = [str(order_lb.get(i)) for i in range(order_lb.size())]
-            from dataclasses import replace as _replace
-            self._vm.config = _replace(self._vm.config,
-                                       participant_order=tuple(new_order))
-            # Update control plane goal display
-            if hasattr(self, "_cp_goal_text"):
-                self._cp_goal_text.config(state=tk.NORMAL)
-                self._cp_goal_text.delete("1.0", tk.END)
-                self._cp_goal_text.insert("1.0", self.objective_var.get())
-                self._cp_goal_text.config(state=tk.DISABLED)
-            self._save_config_debounced()
+            # Build config and hand off through single parent path
+            cfg = self._gather_config()
+            cfg = replace(cfg, participant_order=tuple(new_order))
+            self._apply_and_save_new_config(cfg)
 
         def _done() -> None:
             _apply()
@@ -2762,6 +2843,7 @@ class DualLLMWorkbench(tk.Tk):
         saved_selections: dict[str, str],
     ) -> None:
         """Apply fetched model lists to comboboxes, preserving selections."""
+        updated_count = 0
         for prov_val, result in results.items():
             provider = ProviderName(prov_val)
             self._apply_single_catalog_result(
@@ -2769,7 +2851,16 @@ class DualLLMWorkbench(tk.Tk):
                 result,
                 saved_selections.get(prov_val, ""),
             )
-        self._set_status("Model catalog refreshed.")
+            if self._model_combos.get(provider.value) is not None:
+                updated_count += 1
+        total = sum(len(r.models) for r in results.values())
+        if updated_count > 0:
+            self._set_status(f"Model catalog refreshed ({total} models).")
+        else:
+            self._set_status(
+                f"Model catalog cached ({total} models). "
+                f"Open Settings to see updated models."
+            )
 
     def _apply_single_catalog_result(
         self,
@@ -2781,6 +2872,14 @@ class DualLLMWorkbench(tk.Tk):
         combo = self._model_combos.get(provider.value)
         src_lbl = self._model_source_labels.get(provider.value)
         if combo is None:
+            # Combos only exist while SettingsDialog is open.
+            # The cache was already updated by the background fetch —
+            # next dialog open will pick up the refreshed models.
+            log.debug(
+                "Catalog result for %s cached (%d models [%s]) but "
+                "no combobox to update — Settings dialog not open",
+                provider.value, len(result.models), result.source.value,
+            )
             return
         model_var = self._model_var_for(provider)
         model_var.set(previous_selection)
@@ -3279,7 +3378,18 @@ class DualLLMWorkbench(tk.Tk):
             token_count = payload["token_count"]
 
             if msg_type == "stream_done":
-                self._svc.finalize_stream_turn(provider, text, token_count)
+                # B4 Hotfix (P0): Route through TranscriptManager to clear
+                # pending state.  Direct _svc.finalize_stream_turn() bypassed
+                # TranscriptManager, leaving stale pending preview.
+                if self._transcript_mgr.is_streaming:
+                    self._transcript_mgr.finalize_stream(token_count)
+                else:
+                    log.warning(
+                        "P0: stream_done received but no pending stream "
+                        "(provider=%s, text_len=%d) — committing directly",
+                        provider.value, len(text),
+                    )
+                    self._svc.finalize_stream_turn(provider, text, token_count)
             else:
                 self._svc.commit_result_turn(provider, text, token_count)
 

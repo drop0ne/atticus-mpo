@@ -5,9 +5,9 @@ Configuration window for Atticus — models, sampling, runtime, keys, prompts.
 
 Design (B5 — Strict Draft Pattern):
 - Dialog opens with a snapshot of ProgramSettings.
-- All edits affect Tk variables only (UI draft state).
-- Cancel restores the snapshot — no authoritative state changes.
-- Apply/Save commits the draft through SettingsController.
+- All edits affect local draft Tk variables (UI draft state).
+- Cancel/close destroys the dialog — no authoritative state changes.
+- Apply/Done commits the draft through one explicit parent handoff.
 - Dialog does NOT mutate parent-owned internals directly.
 - Dialog does NOT persist directly.
 """
@@ -26,9 +26,9 @@ from typing import Any
 from core.env_diagnostics import HardwareTier, get_env_report
 from core.logging_config import get_logger
 from core.memory_cells import list_cell_packs
-from core.types import APP_VERSION, ProgramSettings, ProviderName
+from core.types import APP_VERSION, ProgramSettings, ProviderName, SecretStr
 from providers.model_catalog import CatalogResult
-from services.orchestrator import TurnPolicy
+from services.orchestrator import TURN_POLICY_DESCRIPTIONS, TurnPolicy
 
 log = get_logger("ui.settings_dialog")
 
@@ -36,11 +36,12 @@ log = get_logger("ui.settings_dialog")
 class SettingsDialog(tk.Toplevel):
     """Non-modal settings window — providers, runtime, keys, and prompts.
 
-    B5 Draft Pattern:
+    Strict Draft Pattern:
     - Opens with a snapshot of authoritative ProgramSettings.
-    - Cancel restores snapshot to parent Tk vars.
-    - Apply/Done builds ProgramSettings from current vars and commits
-      through the parent's SettingsController.
+    - All widgets bind to local draft Tk vars (self._draft_*).
+    - Cancel/close destroys the dialog without touching parent state.
+    - Apply/Done builds ProgramSettings from draft state and hands off
+      to the parent's _apply_and_save_new_config() — one explicit path.
     """
 
     def __init__(self, parent: Any) -> None:
@@ -53,16 +54,18 @@ class SettingsDialog(tk.Toplevel):
         self._refresh_status_labels: dict[str, ttk.Label] = {}
         self._profile_dir = Path.home() / ".atticus" / "profiles"
 
-        # B5: Capture a snapshot of the current authoritative settings.
-        # On Cancel, we restore from this snapshot so no authoritative
-        # state is mutated by dialog edits.
+        # Local widget refs — never stored on parent
+        self._model_combos: dict[str, ttk.Combobox] = {}
+        self._model_source_labels: dict[str, ttk.Label] = {}
+        self._model_display_map: dict[str, dict[str, str]] = {}
+        self._model_id_to_display: dict[str, dict[str, str]] = {}
+        self._sampling_combos: dict[tuple[ProviderName, str], ttk.Combobox] = {}
+
+        # Snapshot the authoritative config for draft initialization
         self._snapshot: ProgramSettings = parent._settings_ctrl.create_draft()
-        self._snapshot_prompts = {
-            "openai": parent._base_prompt_openai,
-            "anthropic": parent._base_prompt_anthropic,
-            "gemini": parent._base_prompt_gemini,
-            "ollama": parent._base_prompt_ollama,
-        }
+
+        # ── Create local draft Tk vars from snapshot ─────────────────
+        self._init_draft_vars()
 
         self._build_ui()
         self._load_current_values()
@@ -70,7 +73,6 @@ class SettingsDialog(tk.Toplevel):
 
         # Center on screen
         self.update_idletasks()
-        # B4.1 Step 1: Preferred 1280x900, min 900x650, clamped to screen
         _PREF_W, _PREF_H, _MIN_W, _MIN_H, _MARGIN = 1280, 900, 900, 650, 40
         sw = self.winfo_screenwidth()
         sh = self.winfo_screenheight()
@@ -85,18 +87,127 @@ class SettingsDialog(tk.Toplevel):
 
         self.protocol("WM_DELETE_WINDOW", self._on_close)
 
-    # ── UI construction ──────────────────────────────────────────────────
+    # ── Draft variable initialization ────────────────────────────────
+
+    def _init_draft_vars(self) -> None:
+        """Create local draft Tk vars seeded from the authoritative snapshot.
+
+        Widgets bind exclusively to these — no parent var is ever bound.
+        """
+        cfg = self._snapshot
+
+        # Provider models
+        self._draft_openai_model_var = tk.StringVar(value=cfg.openai_model)
+        self._draft_anthropic_model_var = tk.StringVar(value=cfg.anthropic_model)
+        self._draft_gemini_model_var = tk.StringVar(value=cfg.gemini_model)
+        self._draft_ollama_model_var = tk.StringVar(value=cfg.ollama_model)
+
+        # Provider enabled
+        self._draft_openai_enabled_var = tk.BooleanVar(
+            value=ProviderName.OPENAI.value in cfg.enabled_providers,
+        )
+        self._draft_anthropic_enabled_var = tk.BooleanVar(
+            value=ProviderName.ANTHROPIC.value in cfg.enabled_providers,
+        )
+        self._draft_gemini_enabled_var = tk.BooleanVar(
+            value=ProviderName.GEMINI.value in cfg.enabled_providers,
+        )
+        self._draft_ollama_enabled_var = tk.BooleanVar(
+            value=ProviderName.OLLAMA.value in cfg.enabled_providers,
+        )
+
+        # Symbolic sampling controls
+        self._draft_openai_heat_var = tk.StringVar(value=cfg.openai_pcfg.heat_level)
+        self._draft_anthropic_heat_var = tk.StringVar(value=cfg.anthropic_pcfg.heat_level)
+        self._draft_gemini_heat_var = tk.StringVar(value=cfg.gemini_pcfg.heat_level)
+        self._draft_ollama_heat_var = tk.StringVar(value=cfg.ollama_pcfg.heat_level)
+        self._draft_openai_topp_level_var = tk.StringVar(value=cfg.openai_pcfg.top_p_level)
+        self._draft_anthropic_topp_level_var = tk.StringVar(value=cfg.anthropic_pcfg.top_p_level)
+        self._draft_gemini_topp_level_var = tk.StringVar(value=cfg.gemini_pcfg.top_p_level)
+        self._draft_ollama_topp_level_var = tk.StringVar(value=cfg.ollama_pcfg.top_p_level)
+
+        # Runtime
+        self._draft_starter_var = tk.StringVar(value=cfg.starter_provider.value)
+        self._draft_max_tokens_var = tk.IntVar(value=cfg.max_output_tokens)
+        self._draft_context_turns_var = tk.IntVar(value=cfg.context_turns)
+        self._draft_auto_turns_var = tk.IntVar(value=getattr(cfg, "auto_turns", 6))
+        self._draft_stop_phrase_var = tk.StringVar(value=cfg.stop_phrase)
+        self._draft_stream_var = tk.BooleanVar(value=cfg.stream)
+        self._draft_fallback_provider_var = tk.StringVar(
+            value=cfg.fallback_provider.value if cfg.fallback_provider is not None else "disabled",
+        )
+        self._draft_retry_failed_turn_once_var = tk.BooleanVar(value=cfg.retry_failed_turn_once)
+        self._draft_max_spend_var = tk.StringVar(
+            value=str(cfg.max_spend_usd) if cfg.max_spend_usd is not None else "",
+        )
+        self._draft_turn_policy_var = tk.StringVar(value=cfg.turn_policy)
+        self._draft_routing_mode_var = tk.StringVar(value=cfg.routing_mode)
+
+        # Memory pack (display name, not id)
+        pack_name = ""
+        if cfg.active_pack_id:
+            from core.memory_cells import get_cell_pack
+            pack = get_cell_pack(cfg.active_pack_id)
+            if pack:
+                pack_name = pack.name
+        self._draft_active_pack_var = tk.StringVar(value=pack_name)
+
+        # API keys
+        self._draft_openai_key_var = tk.StringVar(value=cfg.openai_key.get_secret())
+        self._draft_anthropic_key_var = tk.StringVar(value=cfg.anthropic_key.get_secret())
+        self._draft_gemini_key_var = tk.StringVar(value=cfg.gemini_key.get_secret())
+        self._draft_ollama_endpoint_var = tk.StringVar(value=cfg.ollama_endpoint)
+
+        # Objective
+        self._draft_objective_var = tk.StringVar(value=cfg.objective)
+
+        # Prompts — stored as plain strings (text widgets, not Tk vars)
+        self._draft_prompt_openai: str = cfg.openai_system_prompt
+        self._draft_prompt_anthropic: str = cfg.anthropic_system_prompt
+        self._draft_prompt_gemini: str = cfg.gemini_system_prompt
+        self._draft_prompt_ollama: str = cfg.ollama_system_prompt
+
+        # Policy description (local UI-only var)
+        self._draft_policy_desc_var = tk.StringVar()
+
+    # ── Draft helper maps ────────────────────────────────────────────
+
+    def _draft_model_var_for(self, provider: ProviderName) -> tk.StringVar:
+        return {
+            ProviderName.OPENAI: self._draft_openai_model_var,
+            ProviderName.ANTHROPIC: self._draft_anthropic_model_var,
+            ProviderName.GEMINI: self._draft_gemini_model_var,
+            ProviderName.OLLAMA: self._draft_ollama_model_var,
+        }[provider]
+
+    def _draft_heat_var_for(self, provider: ProviderName) -> tk.StringVar:
+        return {
+            ProviderName.OPENAI: self._draft_openai_heat_var,
+            ProviderName.ANTHROPIC: self._draft_anthropic_heat_var,
+            ProviderName.GEMINI: self._draft_gemini_heat_var,
+            ProviderName.OLLAMA: self._draft_ollama_heat_var,
+        }[provider]
+
+    def _draft_topp_level_var_for(self, provider: ProviderName) -> tk.StringVar:
+        return {
+            ProviderName.OPENAI: self._draft_openai_topp_level_var,
+            ProviderName.ANTHROPIC: self._draft_anthropic_topp_level_var,
+            ProviderName.GEMINI: self._draft_gemini_topp_level_var,
+            ProviderName.OLLAMA: self._draft_ollama_topp_level_var,
+        }[provider]
+
+    # ── UI construction ──────────────────────────────────────────────
 
     def _build_ui(self) -> None:
         notebook = ttk.Notebook(self)
         notebook.pack(fill="both", expand=True, padx=8, pady=8)
 
-        # Tab 1: Providers (extracted from app.py _build_provider_panel)
+        # Tab 1: Providers
         providers_frame = ttk.Frame(notebook, padding=12)
         notebook.add(providers_frame, text="Providers")
         self._build_providers_tab(providers_frame)
 
-        # Tab 2: Runtime & Execution (objective relocated to main window)
+        # Tab 2: Runtime & Execution
         runtime_frame = ttk.Frame(notebook, padding=12)
         notebook.add(runtime_frame, text="Runtime & Execution")
         self._build_runtime_tab(runtime_frame)
@@ -122,18 +233,18 @@ class SettingsDialog(tk.Toplevel):
         )
         ttk.Button(btn_frame, text="Cancel", command=self._on_close).pack(side="right")
 
-    # ── Providers tab ────────────────────────────────────────────────────
+    # ── Providers tab ────────────────────────────────────────────────
 
     def _build_providers_tab(self, parent: ttk.Frame) -> None:
         parent.columnconfigure(1, weight=1)
         app = self._parent
 
-        # Model selectors
+        # Model selectors — all bound to LOCAL draft vars
         model_rows: list[tuple[str, tk.StringVar, ProviderName, tk.BooleanVar]] = [
-            ("OpenAI model", app.openai_model_var, ProviderName.OPENAI, app.openai_enabled_var),
-            ("Anthropic model", app.anthropic_model_var, ProviderName.ANTHROPIC, app.anthropic_enabled_var),
-            ("Gemini model", app.gemini_model_var, ProviderName.GEMINI, app.gemini_enabled_var),
-            ("Ollama model", app.ollama_model_var, ProviderName.OLLAMA, app.ollama_enabled_var),
+            ("OpenAI model", self._draft_openai_model_var, ProviderName.OPENAI, self._draft_openai_enabled_var),
+            ("Anthropic model", self._draft_anthropic_model_var, ProviderName.ANTHROPIC, self._draft_anthropic_enabled_var),
+            ("Gemini model", self._draft_gemini_model_var, ProviderName.GEMINI, self._draft_gemini_enabled_var),
+            ("Ollama model", self._draft_ollama_model_var, ProviderName.OLLAMA, self._draft_ollama_enabled_var),
         ]
         for i, (lbl, model_var, provider, enabled_var) in enumerate(model_rows):
             py = (0, 0) if i == 0 else (6, 0)
@@ -143,44 +254,43 @@ class SettingsDialog(tk.Toplevel):
             ttk.Checkbutton(
                 rowf,
                 variable=enabled_var,
-                command=app._sync_provider_buttons,
             ).pack(side="left")
             ttk.Label(rowf, text=lbl).pack(side="left")
             combo = ttk.Combobox(parent)
             combo.grid(row=row, column=1, sticky="w", padx=(6, 0), pady=py)
-            app._model_combos[provider.value] = combo
+            self._model_combos[provider.value] = combo
             # Populate with fallback catalog
             fallback = app._catalog.get_fallback_models(provider)
-            app._populate_model_combo(provider, fallback, combo, model_var)
-            # B4 Step 8B: Size combobox to longest model name + 33%, capped
+            self._populate_model_combo(provider, fallback, combo, model_var)
+            # Size combobox to longest model name + 33%, capped
             _max_len = max((len(m.display_name) for m in fallback.models), default=20)
             combo.configure(width=min(max(int(_max_len * 1.33), 20), 55))
-            # Bind selection handler
+            # Bind selection handler (local — writes to draft var)
             _prov = provider
             def _on_select(
                 _e: object, _p: ProviderName = _prov,
             ) -> None:
-                app._on_model_selected(_p)
+                self._on_model_selected(_p)
             combo.bind("<<ComboboxSelected>>", _on_select)
             combo.bind("<FocusOut>", _on_select)
             combo.bind("<Return>", _on_select)
-            # Source label
+            # Source label (local)
             src_lbl = ttk.Label(parent, text=f"[{fallback.source.value}]", foreground="#888", font=("", 7))
             src_lbl.grid(row=i * 2 + 1, column=1, sticky="w", padx=(6, 0))
-            app._model_source_labels[provider.value] = src_lbl
+            self._model_source_labels[provider.value] = src_lbl
 
-        # Sampling controls (beta.1.2: discrete symbolic comboboxes)
+        # Sampling controls (symbolic comboboxes bound to draft vars)
         heat_values = ["low", "mid", "hot_safe"]
         topp_values = ["default_off", "narrow", "wide_safe"]
         combo_specs: list[tuple[ProviderName, str, str, tk.StringVar, list[str]]] = [
-            (ProviderName.OPENAI, "temperature", "OpenAI creativity", app.openai_heat_var, heat_values),
-            (ProviderName.ANTHROPIC, "temperature", "Anthropic creativity", app.anthropic_heat_var, heat_values),
-            (ProviderName.GEMINI, "temperature", "Gemini creativity", app.gemini_heat_var, heat_values),
-            (ProviderName.OPENAI, "top_p", "OpenAI sampling breadth", app.openai_topp_level_var, topp_values),
-            (ProviderName.ANTHROPIC, "top_p", "Anthropic sampling breadth", app.anthropic_topp_level_var, topp_values),
-            (ProviderName.GEMINI, "top_p", "Gemini sampling breadth", app.gemini_topp_level_var, topp_values),
-            (ProviderName.OLLAMA, "temperature", "Ollama creativity", app.ollama_heat_var, heat_values),
-            (ProviderName.OLLAMA, "top_p", "Ollama sampling breadth", app.ollama_topp_level_var, topp_values),
+            (ProviderName.OPENAI, "temperature", "OpenAI creativity", self._draft_openai_heat_var, heat_values),
+            (ProviderName.ANTHROPIC, "temperature", "Anthropic creativity", self._draft_anthropic_heat_var, heat_values),
+            (ProviderName.GEMINI, "temperature", "Gemini creativity", self._draft_gemini_heat_var, heat_values),
+            (ProviderName.OPENAI, "top_p", "OpenAI sampling breadth", self._draft_openai_topp_level_var, topp_values),
+            (ProviderName.ANTHROPIC, "top_p", "Anthropic sampling breadth", self._draft_anthropic_topp_level_var, topp_values),
+            (ProviderName.GEMINI, "top_p", "Gemini sampling breadth", self._draft_gemini_topp_level_var, topp_values),
+            (ProviderName.OLLAMA, "temperature", "Ollama creativity", self._draft_ollama_heat_var, heat_values),
+            (ProviderName.OLLAMA, "top_p", "Ollama sampling breadth", self._draft_ollama_topp_level_var, topp_values),
         ]
         slider_start_row = len(model_rows) * 2
         for offset, (provider, sampler, label, variable, values) in enumerate(combo_specs):
@@ -188,31 +298,19 @@ class SettingsDialog(tk.Toplevel):
             ttk.Label(parent, text=label).grid(row=row, column=0, sticky="w", pady=(6, 0))
             combo = ttk.Combobox(parent, textvariable=variable, values=values, state="readonly", width=14)
             combo.grid(row=row, column=1, sticky="w", padx=(6, 0), pady=(6, 0))
-            app._sampling_combos[(provider, sampler)] = combo
+            self._sampling_combos[(provider, sampler)] = combo
 
-            # Enforce HOT_SAFE → DEFAULT_OFF constraint
+            # Enforce HOT_SAFE → DEFAULT_OFF constraint (local draft vars only)
             if sampler == "temperature":
 
                 def _on_heat_change(_evt: object, _prov: ProviderName = provider) -> None:
-                    heat_var_map = {
-                        ProviderName.OPENAI: app.openai_heat_var,
-                        ProviderName.ANTHROPIC: app.anthropic_heat_var,
-                        ProviderName.GEMINI: app.gemini_heat_var,
-                        ProviderName.OLLAMA: app.ollama_heat_var,
-                    }
-                    topp_var_map = {
-                        ProviderName.OPENAI: app.openai_topp_level_var,
-                        ProviderName.ANTHROPIC: app.anthropic_topp_level_var,
-                        ProviderName.GEMINI: app.gemini_topp_level_var,
-                        ProviderName.OLLAMA: app.ollama_topp_level_var,
-                    }
-                    if heat_var_map[_prov].get() == "hot_safe":
-                        topp_var_map[_prov].set("default_off")
-                        tp_combo = app._sampling_combos.get((_prov, "top_p"))
+                    if self._draft_heat_var_for(_prov).get() == "hot_safe":
+                        self._draft_topp_level_var_for(_prov).set("default_off")
+                        tp_combo = self._sampling_combos.get((_prov, "top_p"))
                         if tp_combo is not None:
                             tp_combo.configure(state="disabled")
                     else:
-                        tp_combo = app._sampling_combos.get((_prov, "top_p"))
+                        tp_combo = self._sampling_combos.get((_prov, "top_p"))
                         if tp_combo is not None:
                             tp_combo.configure(state="readonly")
 
@@ -228,19 +326,101 @@ class SettingsDialog(tk.Toplevel):
 
     def _wire_provider_panel(self) -> None:
         """Post-build wiring: refresh capability state for each provider."""
-        app = self._parent
         for provider in ProviderName:
             _p = provider
             def _init_caps(_p: ProviderName = _p) -> None:
-                app._refresh_model_capability_state(_p)
+                self._refresh_model_capability_state(_p)
             self.after_idle(_init_caps)
 
-    # ── Runtime & Execution tab ─────────────────────────────────────────
+    # ── Local model selection / capability logic ─────────────────────
+
+    def _populate_model_combo(
+        self,
+        provider: ProviderName,
+        catalog: CatalogResult,
+        combo: ttk.Combobox,
+        model_var: tk.StringVar,
+    ) -> None:
+        """Populate a model combobox from a CatalogResult (local maps)."""
+        has_labels = any(m.display_name != m.model_id for m in catalog.models)
+        display_map: dict[str, str] = {"": ""}
+        id_to_display: dict[str, str] = {"": ""}
+        if has_labels:
+            values = [""]
+            for m in catalog.models:
+                values.append(m.display_name)
+                display_map[m.display_name] = m.model_id
+                id_to_display[m.model_id] = m.display_name
+            combo["values"] = values
+        else:
+            combo["values"] = [""] + [m.model_id for m in catalog.models]
+            for m in catalog.models:
+                display_map[m.model_id] = m.model_id
+                id_to_display[m.model_id] = m.model_id
+        self._model_display_map[provider.value] = display_map
+        self._model_id_to_display[provider.value] = id_to_display
+        current_id = model_var.get()
+        if current_id in id_to_display:
+            combo.set(id_to_display[current_id])
+        else:
+            combo.set("")
+
+    def _on_model_selected(self, provider: ProviderName) -> None:
+        """Handle combobox selection — translate display_name to model_id in draft var."""
+        combo = self._model_combos.get(provider.value)
+        if combo is None:
+            return
+        display_map = self._model_display_map.get(provider.value, {})
+        selected = combo.get()
+        model_id = display_map.get(selected, selected)
+        var = self._draft_model_var_for(provider)
+        var.set(model_id)
+        src_lbl = self._model_source_labels.get(provider.value)
+        if src_lbl:
+            option = self._parent._catalog.get_model_option(provider, model_id)
+            info_parts: list[str] = []
+            if option.context_window:
+                info_parts.append(f"{option.context_window // 1000}K ctx")
+            if option.thinking_support:
+                info_parts.append("thinking")
+            if option.generation:
+                info_parts.append(option.generation.value)
+            if option.requires_mutually_exclusive_samplers:
+                info_parts.append("exclusive samplers")
+            elif not option.supports_sampling:
+                info_parts.append("sampling disabled")
+            if info_parts:
+                src_lbl.config(text=f"[{option.source.value}] {' · '.join(info_parts)}")
+            else:
+                src_lbl.config(text=f"[{option.source.value}]")
+        self._refresh_model_capability_state(provider)
+
+    def _selected_model_option(self, provider: ProviderName) -> Any:
+        """Get ModelOption for the currently selected draft model."""
+        combo = self._model_combos.get(provider.value)
+        selected = combo.get() if combo is not None else self._draft_model_var_for(provider).get()
+        model_id = self._model_display_map.get(provider.value, {}).get(selected, selected)
+        if not model_id:
+            model_id = self._draft_model_var_for(provider).get()
+        return self._parent._catalog.get_model_option(provider, model_id)
+
+    def _refresh_model_capability_state(self, provider: ProviderName) -> None:
+        """Update sampling combo states based on model capabilities (draft-local)."""
+        # Only relevant if sampling combos are built
+        if not self._sampling_combos:
+            return
+        option = self._selected_model_option(provider)
+        if not option.supports_sampling:
+            for sampler in ("temperature", "top_p"):
+                sc = self._sampling_combos.get((provider, sampler))
+                if sc is not None:
+                    sc.configure(state="disabled")
+
+    # ── Runtime & Execution tab ─────────────────────────────────────
 
     def _build_runtime_tab(self, parent: ttk.Frame) -> None:
         parent.columnconfigure(1, weight=1)
         parent.columnconfigure(3, weight=1)
-        app = self._parent
 
         # Hardware-tier UI clamping
         report = get_env_report()
@@ -256,81 +436,81 @@ class SettingsDialog(tk.Toplevel):
             max_tokens_limit = 8192
             max_context_turns_limit = 30
 
-        if app.max_tokens_var.get() > max_tokens_limit:
-            app.max_tokens_var.set(max_tokens_limit)
-        if app.context_turns_var.get() > max_context_turns_limit:
-            app.context_turns_var.set(max_context_turns_limit)
+        if self._draft_max_tokens_var.get() > max_tokens_limit:
+            self._draft_max_tokens_var.set(max_tokens_limit)
+        if self._draft_context_turns_var.get() > max_context_turns_limit:
+            self._draft_context_turns_var.set(max_context_turns_limit)
 
         # Row 0: Bridge starter + max tokens
         ttk.Label(parent, text="Bridge Starter").grid(row=0, column=0, sticky="w")
-        ttk.Combobox(parent, textvariable=app.starter_var, values=["openai", "anthropic", "gemini", "ollama"], state="readonly").grid(row=0, column=1, sticky="ew", padx=(6, 12))
+        ttk.Combobox(parent, textvariable=self._draft_starter_var, values=["openai", "anthropic", "gemini", "ollama"], state="readonly").grid(row=0, column=1, sticky="ew", padx=(6, 12))
         ttk.Label(parent, text="Max tokens").grid(row=0, column=2, sticky="w")
-        ttk.Spinbox(parent, from_=128, to=max_tokens_limit, textvariable=app.max_tokens_var, increment=128).grid(row=0, column=3, sticky="ew", padx=(6, 0))
+        ttk.Spinbox(parent, from_=128, to=max_tokens_limit, textvariable=self._draft_max_tokens_var, increment=128).grid(row=0, column=3, sticky="ew", padx=(6, 0))
 
         # Row 1: Context turns + max bridge turns
         ttk.Label(parent, text="Context turns").grid(row=1, column=0, sticky="w", pady=(6, 0))
-        ttk.Spinbox(parent, from_=1, to=max_context_turns_limit, textvariable=app.context_turns_var).grid(row=1, column=1, sticky="ew", padx=(6, 12), pady=(6, 0))
+        ttk.Spinbox(parent, from_=1, to=max_context_turns_limit, textvariable=self._draft_context_turns_var).grid(row=1, column=1, sticky="ew", padx=(6, 12), pady=(6, 0))
         ttk.Label(parent, text="Max bridge turns").grid(row=1, column=2, sticky="w", pady=(6, 0))
-        ttk.Spinbox(parent, from_=1, to=100, textvariable=app.auto_turns_var).grid(row=1, column=3, sticky="ew", padx=(6, 0), pady=(6, 0))
+        ttk.Spinbox(parent, from_=1, to=100, textvariable=self._draft_auto_turns_var).grid(row=1, column=3, sticky="ew", padx=(6, 0), pady=(6, 0))
 
         # Row 2: Stop phrase + streaming
         ttk.Label(parent, text="Stop phrase").grid(row=2, column=0, sticky="w", pady=(6, 0))
-        ttk.Entry(parent, textvariable=app.stop_phrase_var).grid(row=2, column=1, sticky="ew", padx=(6, 12), pady=(6, 0))
-        ttk.Checkbutton(parent, text="Streaming", variable=app.stream_var).grid(row=2, column=2, columnspan=2, sticky="w", pady=(6, 0))
+        ttk.Entry(parent, textvariable=self._draft_stop_phrase_var).grid(row=2, column=1, sticky="ew", padx=(6, 12), pady=(6, 0))
+        ttk.Checkbutton(parent, text="Streaming", variable=self._draft_stream_var).grid(row=2, column=2, columnspan=2, sticky="w", pady=(6, 0))
 
         # Row 3: Fallback provider + retry
         ttk.Label(parent, text="Fallback provider").grid(row=3, column=0, sticky="w", pady=(8, 0))
         ttk.Combobox(
             parent,
-            textvariable=app.fallback_provider_var,
+            textvariable=self._draft_fallback_provider_var,
             values=["disabled", "openai", "anthropic", "gemini", "ollama"],
             state="readonly",
         ).grid(row=3, column=1, sticky="ew", padx=(6, 12), pady=(8, 0))
         ttk.Checkbutton(
             parent,
             text="Retry failed turn once",
-            variable=app.retry_failed_turn_once_var,
+            variable=self._draft_retry_failed_turn_once_var,
         ).grid(row=3, column=2, columnspan=2, sticky="w", pady=(8, 0))
 
-        # Row 4: Spending limit (config only — no enforcement)
+        # Row 4: Spending limit
         ttk.Label(parent, text="Spend limit ($)").grid(row=4, column=0, sticky="w", pady=(8, 0))
-        self._max_spend_entry = ttk.Entry(parent, textvariable=app.max_spend_var, width=14)
+        self._max_spend_entry = ttk.Entry(parent, textvariable=self._draft_max_spend_var, width=14)
         self._max_spend_entry.grid(row=4, column=1, sticky="w", padx=(6, 12), pady=(8, 0))
         ttk.Label(parent, text="blank = unlimited", foreground="#666", font=("", 8)).grid(
             row=4, column=2, columnspan=2, sticky="w", pady=(8, 0),
         )
 
-        # Memory-cell pack
+        # Memory-cell pack (local draft var)
         ttk.Label(parent, text="Memory pack").grid(row=5, column=0, sticky="w", pady=(8, 0))
-        app._pack_names = [p.name for p in list_cell_packs()]
-        app._pack_ids = [p.pack_id for p in list_cell_packs()]
+        self._pack_names = [p.name for p in list_cell_packs()]
+        self._pack_ids = [p.pack_id for p in list_cell_packs()]
         self._pack_combo = ttk.Combobox(
-            parent, textvariable=app.active_pack_var,
-            values=app._pack_names, state="readonly",
+            parent, textvariable=self._draft_active_pack_var,
+            values=self._pack_names, state="readonly",
         )
         self._pack_combo.grid(row=5, column=1, columnspan=2, sticky="ew", padx=(6, 12), pady=(8, 0))
-        self._pack_combo.bind("<<ComboboxSelected>>", app._on_pack_selected)
-        app._pack_label = ttk.Label(parent, text="", foreground="#666", font=("", 8))
-        app._pack_label.grid(row=6, column=0, columnspan=4, sticky="w", pady=(2, 0))
-        app._update_pack_label()
+        self._pack_combo.bind("<<ComboboxSelected>>", self._on_pack_selected)
+        self._pack_label = ttk.Label(parent, text="", foreground="#666", font=("", 8))
+        self._pack_label.grid(row=6, column=0, columnspan=4, sticky="w", pady=(2, 0))
+        self._update_pack_label()
 
-        # Turn policy selector
+        # Turn policy selector (local draft var)
         ttk.Label(parent, text="Turn policy").grid(row=7, column=0, sticky="w", pady=(8, 0))
         self._policy_combo = ttk.Combobox(
-            parent, textvariable=app.turn_policy_var,
+            parent, textvariable=self._draft_turn_policy_var,
             values=[p.value for p in TurnPolicy], state="readonly",
         )
         self._policy_combo.grid(row=7, column=1, columnspan=2, sticky="ew", padx=(6, 12), pady=(8, 0))
-        self._policy_combo.bind("<<ComboboxSelected>>", app._on_policy_selected)
-        self._policy_desc_label = ttk.Label(parent, textvariable=app._policy_desc_var, foreground="#666", font=("", 8), wraplength=400)
+        self._policy_combo.bind("<<ComboboxSelected>>", self._on_policy_selected)
+        self._policy_desc_label = ttk.Label(parent, textvariable=self._draft_policy_desc_var, foreground="#666", font=("", 8), wraplength=400)
         self._policy_desc_label.grid(row=8, column=0, columnspan=4, sticky="w", pady=(2, 0))
-        app._sync_policy_description()
+        self._sync_policy_description()
 
-        # Routing mode selector (used by Bridge Auto)
+        # Routing mode selector
         ttk.Label(parent, text="Routing mode").grid(row=9, column=0, sticky="w", pady=(8, 0))
         _routing_values = ["round_robin", "single", "manual"]
         ttk.Combobox(
-            parent, textvariable=app.routing_mode_var,
+            parent, textvariable=self._draft_routing_mode_var,
             values=_routing_values, state="readonly",
         ).grid(row=9, column=1, columnspan=2, sticky="ew", padx=(6, 12), pady=(8, 0))
         _routing_descriptions = {
@@ -339,7 +519,7 @@ class SettingsDialog(tk.Toplevel):
             "manual": "Operator selects provider for each turn (no auto-advance).",
         }
         self._routing_desc_var = tk.StringVar(
-            value=_routing_descriptions.get(app.routing_mode_var.get(), ""),
+            value=_routing_descriptions.get(self._draft_routing_mode_var.get(), ""),
         )
         ttk.Label(
             parent, textvariable=self._routing_desc_var,
@@ -348,27 +528,66 @@ class SettingsDialog(tk.Toplevel):
 
         def _on_routing_selected(*args: object) -> None:
             self._routing_desc_var.set(
-                _routing_descriptions.get(app.routing_mode_var.get(), ""),
+                _routing_descriptions.get(self._draft_routing_mode_var.get(), ""),
             )
 
-        app.routing_mode_var.trace_add("write", _on_routing_selected)
+        self._draft_routing_mode_var.trace_add("write", _on_routing_selected)
 
-    # ── Keys tab ─────────────────────────────────────────────────────────
+    # ── Local runtime helpers ────────────────────────────────────────
+
+    def _on_pack_selected(self, _event: object = None) -> None:
+        """Update pack label when selection changes (draft-local, no parent mutation)."""
+        self._update_pack_label()
+
+    def _update_pack_label(self) -> None:
+        """Update the description label under the pack selector."""
+        from core.memory_cells import get_cell_pack
+        pack_id = self._get_draft_pack_id()
+        if pack_id:
+            pack = get_cell_pack(pack_id)
+            desc = pack.description if pack else ""
+            cells = len(pack) if pack else 0
+            self._pack_label.config(text=f"{desc}  ({cells} cells)")
+        else:
+            self._pack_label.config(text="Custom cell selection")
+
+    def _get_draft_pack_id(self) -> str | None:
+        """Map selected pack display name back to pack_id."""
+        name = self._draft_active_pack_var.get()
+        for pack in list_cell_packs():
+            if pack.name == name:
+                return pack.pack_id
+        return None
+
+    def _on_policy_selected(self, _event: object = None) -> None:
+        """Update policy description when selection changes (draft-local)."""
+        self._sync_policy_description()
+
+    def _sync_policy_description(self) -> None:
+        """Update the description label under the turn policy selector."""
+        policy: TurnPolicy | None = None
+        with contextlib.suppress(ValueError):
+            policy = TurnPolicy(self._draft_turn_policy_var.get())
+        self._draft_policy_desc_var.set(
+            TURN_POLICY_DESCRIPTIONS.get(policy, "") if policy else ""
+        )
+
+    # ── Keys tab ─────────────────────────────────────────────────────
 
     def _build_keys_tab(self, parent: ttk.Frame) -> None:
         parent.columnconfigure(1, weight=1)
         parent.columnconfigure(3, weight=1)
         rows = [
-            ("OpenAI API Key", "openai_key_var", ProviderName.OPENAI, True),
-            ("Anthropic API Key", "anthropic_key_var", ProviderName.ANTHROPIC, True),
-            ("Gemini API Key", "gemini_key_var", ProviderName.GEMINI, True),
-            ("Ollama Endpoint", "ollama_endpoint_var", ProviderName.OLLAMA, False),
+            ("OpenAI API Key", self._draft_openai_key_var, ProviderName.OPENAI, True),
+            ("Anthropic API Key", self._draft_anthropic_key_var, ProviderName.ANTHROPIC, True),
+            ("Gemini API Key", self._draft_gemini_key_var, ProviderName.GEMINI, True),
+            ("Ollama Endpoint", self._draft_ollama_endpoint_var, ProviderName.OLLAMA, False),
         ]
-        for i, (label, var_name, provider, is_secret) in enumerate(rows):
+        for i, (label, var, provider, is_secret) in enumerate(rows):
             ttk.Label(parent, text=label, font=("", 9, "bold")).grid(
                 row=i, column=0, sticky="w", pady=(0, 12)
             )
-            entry_kwargs: dict[str, object] = {"textvariable": getattr(self._parent, var_name)}
+            entry_kwargs: dict[str, object] = {"textvariable": var}
             if is_secret:
                 entry_kwargs["show"] = "*"
             ttk.Entry(parent, **entry_kwargs).grid(
@@ -395,7 +614,7 @@ class SettingsDialog(tk.Toplevel):
             foreground="#666",
         ).grid(row=len(rows) + 1, column=0, columnspan=4, sticky="w")
 
-    # ── Prompts tab ──────────────────────────────────────────────────────
+    # ── Prompts tab ──────────────────────────────────────────────────
 
     def _build_prompts_tab(self, parent: ttk.Frame) -> None:
         for col in range(4):
@@ -409,8 +628,8 @@ class SettingsDialog(tk.Toplevel):
             parent, text="[?] Supported Variables", width=22,
             command=self._show_variables_help,
         ).grid(row=0, column=2, sticky="e", pady=(0, 4))
-        # Bind directly to parent's canonical objective_var — no shadow copy.
-        ttk.Entry(parent, textvariable=self._parent.objective_var).grid(
+        # Bind to LOCAL draft objective var
+        ttk.Entry(parent, textvariable=self._draft_objective_var).grid(
             row=1, column=0, columnspan=3, sticky="ew", pady=(0, 10)
         )
 
@@ -463,84 +682,145 @@ class SettingsDialog(tk.Toplevel):
             font=("", 8),
         ).grid(row=6, column=0, columnspan=3, sticky="w", pady=(8, 0))
 
-    # ── State sync ───────────────────────────────────────────────────────
+    # ── State sync ───────────────────────────────────────────────────
 
     def _load_current_values(self) -> None:
-        """Copy current prompt values from parent state into dialog.
+        """Copy draft prompt values into text widgets."""
+        self._txt_openai.insert("1.0", self._draft_prompt_openai)
+        self._txt_anthropic.insert("1.0", self._draft_prompt_anthropic)
+        self._txt_gemini.insert("1.0", self._draft_prompt_gemini)
+        self._txt_ollama.insert("1.0", self._draft_prompt_ollama)
+        self._set_order_list(list(getattr(self._snapshot, "participant_order", ["openai", "anthropic", "gemini", "ollama"])))
 
-        Note: objective is live-bound to parent's objective_var directly
-        (no copy needed — the Entry widget in the prompts tab binds to it).
-        """
-        self._txt_openai.insert("1.0", self._parent._base_prompt_openai)
-        self._txt_anthropic.insert("1.0", self._parent._base_prompt_anthropic)
-        self._txt_gemini.insert("1.0", self._parent._base_prompt_gemini)
-        self._txt_ollama.insert("1.0", self._parent._base_prompt_ollama)
-        self._set_order_list(getattr(self._parent._vm.config, "participant_order", ["openai", "anthropic", "gemini", "ollama"]))
+    # ── Apply / Done / Cancel ────────────────────────────────────────
 
     def _apply(self) -> None:
-        """Commit draft settings through SettingsController.
+        """Commit draft settings to parent through one explicit handoff.
 
-        B5 Draft Pattern:
-        - Reads current Tk var values + prompt text widgets
-        - Builds a ProgramSettings from the draft state
-        - Commits through SettingsController (validate, normalize, persist)
-        - Updates the snapshot so a subsequent Cancel doesn't revert this Apply
+        Strict Draft Pattern — 100% decoupled from parent UI variables:
+        - Builds ProgramSettings locally from draft Tk vars via replace()
+        - Hands the complete config to _apply_and_save_new_config() (persist + VM)
+        - Then _apply_config() syncs parent Tk vars + UI from the new config
+        - Zero parent var mutations from this method
         """
-        # Copy prompt text from dialog widgets into parent's prompt holders
-        self._parent._base_prompt_openai = self._txt_openai.get("1.0", tk.END).strip()
-        self._parent._base_prompt_anthropic = self._txt_anthropic.get("1.0", tk.END).strip()
-        self._parent._base_prompt_gemini = self._txt_gemini.get("1.0", tk.END).strip()
-        self._parent._base_prompt_ollama = self._txt_ollama.get("1.0", tk.END).strip()
+        # Build nested ProviderConfig replacements (inside-out)
+        openai_pcfg = replace(
+            self._snapshot.openai_pcfg,
+            heat_level=self._draft_openai_heat_var.get(),
+            top_p_level=self._draft_openai_topp_level_var.get(),
+        )
+        anthropic_pcfg = replace(
+            self._snapshot.anthropic_pcfg,
+            heat_level=self._draft_anthropic_heat_var.get(),
+            top_p_level=self._draft_anthropic_topp_level_var.get(),
+        )
+        gemini_pcfg = replace(
+            self._snapshot.gemini_pcfg,
+            heat_level=self._draft_gemini_heat_var.get(),
+            top_p_level=self._draft_gemini_topp_level_var.get(),
+        )
+        ollama_pcfg = replace(
+            self._snapshot.ollama_pcfg,
+            heat_level=self._draft_ollama_heat_var.get(),
+            top_p_level=self._draft_ollama_topp_level_var.get(),
+        )
 
-        # Build ProgramSettings from current UI state and commit through controller
-        cfg = self._parent._gather_config()
-        cfg = replace(cfg, participant_order=tuple(self._get_order_list()))
-        self._parent._settings_ctrl.commit_draft(cfg)
-        self._parent._settings_ctrl.save()
+        # Parse fallback provider
+        fb_raw = self._draft_fallback_provider_var.get()
+        fallback: ProviderName | None = None
+        if fb_raw and fb_raw != "disabled":
+            try:
+                fallback = ProviderName(fb_raw)
+            except ValueError:
+                fallback = None
 
-        # Update the snapshot so Cancel after Apply doesn't revert
+        # Parse spend limit
+        spend_raw = self._draft_max_spend_var.get().strip()
+        max_spend: float | None = None
+        if spend_raw:
+            try:
+                max_spend = float(spend_raw)
+                if max_spend < 0:
+                    max_spend = None
+            except ValueError:
+                max_spend = None
+
+        # Build enabled-providers tuple
+        enabled: list[str] = []
+        for prov, var in (
+            (ProviderName.OPENAI, self._draft_openai_enabled_var),
+            (ProviderName.ANTHROPIC, self._draft_anthropic_enabled_var),
+            (ProviderName.GEMINI, self._draft_gemini_enabled_var),
+            (ProviderName.OLLAMA, self._draft_ollama_enabled_var),
+        ):
+            if var.get():
+                enabled.append(prov.value)
+
+        # Build the complete ProgramSettings from the snapshot + draft values
+        new_cfg = replace(
+            self._snapshot,
+            openai_key=SecretStr(self._draft_openai_key_var.get().strip()),
+            anthropic_key=SecretStr(self._draft_anthropic_key_var.get().strip()),
+            gemini_key=SecretStr(self._draft_gemini_key_var.get().strip()),
+            openai_model=self._draft_openai_model_var.get().strip(),
+            anthropic_model=self._draft_anthropic_model_var.get().strip(),
+            gemini_model=self._draft_gemini_model_var.get().strip(),
+            ollama_model=self._draft_ollama_model_var.get().strip(),
+            ollama_endpoint=self._draft_ollama_endpoint_var.get().strip() or "http://localhost:11434",
+            objective=self._draft_objective_var.get().strip(),
+            openai_system_prompt=self._txt_openai.get("1.0", tk.END).strip(),
+            anthropic_system_prompt=self._txt_anthropic.get("1.0", tk.END).strip(),
+            gemini_system_prompt=self._txt_gemini.get("1.0", tk.END).strip(),
+            ollama_system_prompt=self._txt_ollama.get("1.0", tk.END).strip(),
+            starter_provider=ProviderName(self._draft_starter_var.get()),
+            max_output_tokens=max(1, self._draft_max_tokens_var.get()),
+            context_turns=max(1, self._draft_context_turns_var.get()),
+            stop_phrase=self._draft_stop_phrase_var.get(),
+            stream=self._draft_stream_var.get(),
+            turn_policy=self._draft_turn_policy_var.get(),
+            routing_mode=self._draft_routing_mode_var.get(),
+            fallback_provider=fallback,
+            retry_failed_turn_once=self._draft_retry_failed_turn_once_var.get(),
+            max_spend_usd=max_spend,
+            enabled_providers=tuple(enabled),
+            participant_order=tuple(self._get_order_list()),
+            active_pack_id=self._get_draft_pack_id(),
+            openai_pcfg=openai_pcfg,
+            anthropic_pcfg=anthropic_pcfg,
+            gemini_pcfg=gemini_pcfg,
+            ollama_pcfg=ollama_pcfg,
+        )
+
+        # Hand off: persist + update ViewModel.
+        # auto_turns is ViewModel-only (not in ProgramSettings) — routed
+        # through the parent handoff boundary rather than mutated directly.
+        self._parent._apply_and_save_new_config(
+            new_cfg,
+            auto_turns=max(1, self._draft_auto_turns_var.get()),
+        )
+
+        # Sync parent Tk vars + UI from the new authoritative config.
+        # _apply_config handles all parent var syncing, policy/provider
+        # button state, and capability refresh — no duplicate calls needed.
+        self._parent._apply_config(new_cfg)
+
+        # Update snapshot so Cancel after Apply doesn't revert
         self._snapshot = self._parent._settings_ctrl.create_draft()
-        self._snapshot_prompts = {
-            "openai": self._parent._base_prompt_openai,
-            "anthropic": self._parent._base_prompt_anthropic,
-            "gemini": self._parent._base_prompt_gemini,
-            "ollama": self._parent._base_prompt_ollama,
-        }
-
-        # Sync ViewModel with new authoritative settings
-        self._parent._vm.apply_config(self._parent._settings_ctrl.settings)
 
     def _done(self) -> None:
         """Apply changes and close the dialog."""
         self._apply()
-        self._cleanup_and_destroy()
-
-    def _on_close(self) -> None:
-        """Cancel: restore snapshot and close without saving.
-
-        B5 Draft Pattern: discards all dialog edits by restoring
-        the snapshot that was captured when the dialog opened.
-        """
-        # Restore parent state from the snapshot
-        self._parent._apply_config(self._snapshot)
-        self._parent._base_prompt_openai = self._snapshot_prompts["openai"]
-        self._parent._base_prompt_anthropic = self._snapshot_prompts["anthropic"]
-        self._parent._base_prompt_gemini = self._snapshot_prompts["gemini"]
-        self._parent._base_prompt_ollama = self._snapshot_prompts["ollama"]
-        self._cleanup_and_destroy()
-
-    def _cleanup_and_destroy(self) -> None:
-        """Clean up widget refs on the parent and destroy."""
-        app = self._parent
-        app._model_combos.clear()
-        app._model_source_labels.clear()
-        app._sampling_scales.clear()
-        app._sampling_enable_checks.clear()
-        with contextlib.suppress(AttributeError):
-            del app._pack_label
         self.destroy()
 
-    # ── Helpers ───────────────────────────────────────────────────────────
+    def _on_close(self) -> None:
+        """Cancel: destroy dialog without mutating authoritative parent state.
+
+        Strict Draft Pattern: all edits were on local draft vars,
+        so closing simply destroys the dialog — nothing to roll back.
+        """
+        self.destroy()
+
+    # ── Helpers ───────────────────────────────────────────────────────
 
     def _show_variables_help(self) -> None:
         """Show a read-only reference of supported prompt template variables."""
@@ -567,7 +847,6 @@ class SettingsDialog(tk.Toplevel):
             wraplength=420,
         ).pack(anchor="w", pady=(0, 12))
 
-        # Tags sourced from core/templating.py — the single source of truth.
         tags: list[tuple[str, str]] = [
             ("{{date}}", "Current date (YYYY-MM-DD)"),
             ("{{time}}", "Current time (HH:MM:SS)"),
@@ -665,7 +944,7 @@ class SettingsDialog(tk.Toplevel):
         if not target:
             return
         payload = {
-            "objective": self._parent.objective_var.get().strip(),
+            "objective": self._draft_objective_var.get().strip(),
             "openai_system_prompt": self._txt_openai.get("1.0", tk.END).strip(),
             "anthropic_system_prompt": self._txt_anthropic.get("1.0", tk.END).strip(),
             "gemini_system_prompt": self._txt_gemini.get("1.0", tk.END).strip(),
@@ -693,12 +972,13 @@ class SettingsDialog(tk.Toplevel):
         if not isinstance(raw, dict):
             messagebox.showerror("Load Failed", "Profile must be a JSON object.", parent=self)
             return
-        # Load profile into dialog draft fields (not directly into parent authority)
-        self._parent.objective_var.set(str(raw.get("objective", "")))
+        # Load profile into dialog draft fields (not parent authority)
+        self._draft_objective_var.set(str(raw.get("objective", "")))
         self._clear_prompts()
         self._txt_openai.insert("1.0", str(raw.get("openai_system_prompt", "")))
         self._txt_anthropic.insert("1.0", str(raw.get("anthropic_system_prompt", "")))
         self._txt_gemini.insert("1.0", str(raw.get("gemini_system_prompt", "")))
+        self._txt_ollama.insert("1.0", str(raw.get("ollama_system_prompt", "")))
         order = raw.get("participant_order", ["openai", "anthropic", "gemini"])
         if isinstance(order, list):
             self._set_order_list([str(item) for item in order])
@@ -707,16 +987,16 @@ class SettingsDialog(tk.Toplevel):
     def _refresh_provider_models(self, provider: ProviderName) -> None:
         """Refresh one provider's model catalog from the settings dialog."""
         key_var_map = {
-            ProviderName.OPENAI: self._parent.openai_key_var,
-            ProviderName.ANTHROPIC: self._parent.anthropic_key_var,
-            ProviderName.GEMINI: self._parent.gemini_key_var,
-            ProviderName.OLLAMA: self._parent.ollama_endpoint_var,
+            ProviderName.OPENAI: self._draft_openai_key_var,
+            ProviderName.ANTHROPIC: self._draft_anthropic_key_var,
+            ProviderName.GEMINI: self._draft_gemini_key_var,
+            ProviderName.OLLAMA: self._draft_ollama_endpoint_var,
         }
         model_var_map = {
-            ProviderName.OPENAI: self._parent.openai_model_var,
-            ProviderName.ANTHROPIC: self._parent.anthropic_model_var,
-            ProviderName.GEMINI: self._parent.gemini_model_var,
-            ProviderName.OLLAMA: self._parent.ollama_model_var,
+            ProviderName.OPENAI: self._draft_openai_model_var,
+            ProviderName.ANTHROPIC: self._draft_anthropic_model_var,
+            ProviderName.GEMINI: self._draft_gemini_model_var,
+            ProviderName.OLLAMA: self._draft_ollama_model_var,
         }
         key = key_var_map[provider].get().strip()
         previous_selection = model_var_map[provider].get().strip()
@@ -752,8 +1032,26 @@ class SettingsDialog(tk.Toplevel):
         result: CatalogResult,
         previous_selection: str,
     ) -> None:
-        self._parent._apply_single_catalog_result(provider, result, previous_selection)
+        """Apply a catalog refresh result to the dialog's local combo (not parent)."""
+        combo = self._model_combos.get(provider.value)
+        if combo is None:
+            return
+        model_var = self._draft_model_var_for(provider)
+        model_var.set(previous_selection)
+        self._populate_model_combo(provider, result, combo, model_var)
+        src_lbl = self._model_source_labels.get(provider.value)
+        if src_lbl is not None:
+            label = f"[{result.source.value}]"
+            if result.fetched_at:
+                label = f"{label} {result.fetched_at}"
+            src_lbl.config(text=label)
+        id_to_display = self._model_id_to_display.get(provider.value, {})
+        if previous_selection in id_to_display:
+            combo.set(id_to_display[previous_selection])
+        elif previous_selection:
+            combo.set(previous_selection)
         status_text = f"{len(result.models)} models [{result.source.value}]"
         if result.fetched_at:
             status_text = f"{status_text} @ {result.fetched_at}"
         self._refresh_status_labels[provider.value].config(text=status_text)
+        self._refresh_model_capability_state(provider)
