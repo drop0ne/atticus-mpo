@@ -279,3 +279,31 @@ class TestTranscriptMutation:
 
         transcript = svc.get_transcript()
         assert "[analysis]" in transcript[0].text.lower()
+
+
+# ─────────────────────────── Ollama service eligibility ────────────────────────
+
+
+class TestOllamaServiceEligibility:
+    """Regression: Ollama must be recognized by bridge rotation and plugin input."""
+
+    def test_next_bridge_rotates_after_ollama(self, svc: ConversationService) -> None:
+        svc.new_session("s")
+        participants = [ProviderName.OLLAMA, ProviderName.OPENAI]
+        svc._commit_turn(Turn(speaker=Speaker.OLLAMA, role=Role.ASSISTANT, text="ollama turn"))
+        result = svc.next_bridge_provider(ProviderName.OLLAMA, participants)
+        assert result == ProviderName.OPENAI
+
+    def test_next_bridge_wraps_around_to_ollama(self, svc: ConversationService) -> None:
+        svc.new_session("s")
+        participants = [ProviderName.OPENAI, ProviderName.OLLAMA]
+        svc._commit_turn(Turn(speaker=Speaker.OPENAI, role=Role.ASSISTANT, text="openai turn"))
+        result = svc.next_bridge_provider(ProviderName.OPENAI, participants)
+        assert result == ProviderName.OLLAMA
+
+    def test_run_plugins_finds_ollama_text(self, svc: ConversationService) -> None:
+        svc.new_session("s")
+        svc._commit_turn(Turn(speaker=Speaker.OLLAMA, role=Role.ASSISTANT, text="one two three four"))
+        turns = svc.run_plugins(["word_count"], code_runner_enabled=False)
+        assert len(turns) == 1
+        assert "words=4" in turns[0].text
