@@ -53,6 +53,12 @@ class TestCoastalBluesTheme:
         build_pos = src.index("self._build_ui()")
         assert theme_pos < build_pos
 
+    def test_clam_theme_baseline(self) -> None:
+        """B4.1 Corrective: theme_use('clam') must be in _apply_coastal_theme."""
+        with open("ui/app.py", "r", encoding="utf-8") as f:
+            src = f.read()
+        assert 'theme_use("clam")' in src
+
     def test_uses_palette_colors(self) -> None:
         with open("ui/app.py", "r", encoding="utf-8") as f:
             src = f.read()
