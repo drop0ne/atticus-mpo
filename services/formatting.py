@@ -37,6 +37,7 @@ _SPEAKER_LABELS: dict[Speaker, str] = {
     Speaker.OPENAI: "Assistant (OpenAI)",
     Speaker.ANTHROPIC: "Assistant (Anthropic)",
     Speaker.GEMINI: "Assistant (Gemini)",
+    Speaker.OLLAMA: "Assistant (Ollama)",
     Speaker.SYSTEM: "System",
     Speaker.PLUGIN: "Plugin",
 }
