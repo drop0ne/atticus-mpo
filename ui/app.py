@@ -340,6 +340,16 @@ class DualLLMWorkbench(tk.Tk):
                 self._tts_service.shutdown()
             except Exception as exc:  # TTS backend teardown — can raise arbitrary SDK errors
                 log.warning("TTS shutdown error: %s", exc)
+        # Cancel active manual-send session
+        if self._active_session is not None:
+            with contextlib.suppress(Exception):  # shutdown safety-net — daemon thread may already be dead
+                self._active_session.cancel_and_discard()
+            self._active_session = None
+        # Cancel all worker-registry sessions
+        for _entry in list(self._worker_registry.values()):
+            with contextlib.suppress(Exception):  # shutdown safety-net
+                _entry.session.cancel_and_discard()
+        self._worker_registry.clear()
         if self._loop_engine is not None:
             self._loop_engine.request_stop()
         self._svc.close()
@@ -588,28 +598,17 @@ class DualLLMWorkbench(tk.Tk):
 
         Used by SettingsDialog and DoD overlay to commit their draft state
         into the authoritative parent state in one explicit step.
+        Calls _apply_config to fully sync all parent Tk vars and UI.
 
         auto_turns is ViewModel-only (not in ProgramSettings).  When
         provided, the parent updates its own Tk var and VM field.
         """
         self._settings_ctrl.commit_draft(new_cfg)
         self._settings_ctrl.save()
-        self._vm.apply_config(new_cfg)
+        self._apply_config(new_cfg)
         if auto_turns is not None:
             self.auto_turns_var.set(auto_turns)
             self._vm.max_bridge_turns = auto_turns
-        # Sync the control-plane goal display if present
-        if hasattr(self, "_cp_goal_text"):
-            self._cp_goal_text.config(state=tk.NORMAL)
-            self._cp_goal_text.delete("1.0", tk.END)
-            self._cp_goal_text.insert("1.0", new_cfg.objective)
-            self._cp_goal_text.config(state=tk.DISABLED)
-        # Sync main-window objective text widget if present
-        if hasattr(self, "_objective_text"):
-            current = self._objective_text.get("1.0", "end-1c").strip()
-            if current != new_cfg.objective:
-                self._objective_text.delete("1.0", tk.END)
-                self._objective_text.insert("1.0", new_cfg.objective)
 
     def _apply_coastal_theme(self) -> None:
         """Apply Coastal Blues accent theme via ttk.Style.

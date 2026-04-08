@@ -270,9 +270,8 @@ class ConversationService:
                 log.warning("request_turn called while busy — ignored")
                 return
             self._busy = True
+            self._stop_event.clear()
             transcript_snapshot = list(self._transcript)
-
-        self._stop_event.clear()
 
         self._worker = threading.Thread(
             target=self._run_turn,
