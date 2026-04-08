@@ -26,7 +26,7 @@ from typing import Any
 from core.env_diagnostics import HardwareTier, get_env_report
 from core.logging_config import get_logger
 from core.memory_cells import list_cell_packs
-from core.types import APP_VERSION, ProgramSettings, ProviderName
+from core.types import APP_VERSION, ProgramSettings, ProviderName, SecretStr
 from providers.model_catalog import CatalogResult
 from services.orchestrator import TURN_POLICY_DESCRIPTIONS, TurnPolicy
 
@@ -697,73 +697,113 @@ class SettingsDialog(tk.Toplevel):
     def _apply(self) -> None:
         """Commit draft settings to parent through one explicit handoff.
 
-        Strict Draft Pattern:
-        - Reads current draft Tk var values + prompt text widgets
-        - Transfers all draft state to parent Tk vars
-        - Builds ProgramSettings from parent state
-        - Commits through parent's _apply_and_save_new_config()
-        - Updates snapshot so a subsequent Cancel doesn't revert this Apply
+        Strict Draft Pattern — 100% decoupled from parent UI variables:
+        - Builds ProgramSettings locally from draft Tk vars via replace()
+        - Hands the complete config to _apply_and_save_new_config() (persist + VM)
+        - Then _apply_config() syncs parent Tk vars + UI from the new config
+        - Zero parent var mutations from this method
         """
-        app = self._parent
+        # Build nested ProviderConfig replacements (inside-out)
+        openai_pcfg = replace(
+            self._snapshot.openai_pcfg,
+            heat_level=self._draft_openai_heat_var.get(),
+            top_p_level=self._draft_openai_topp_level_var.get(),
+        )
+        anthropic_pcfg = replace(
+            self._snapshot.anthropic_pcfg,
+            heat_level=self._draft_anthropic_heat_var.get(),
+            top_p_level=self._draft_anthropic_topp_level_var.get(),
+        )
+        gemini_pcfg = replace(
+            self._snapshot.gemini_pcfg,
+            heat_level=self._draft_gemini_heat_var.get(),
+            top_p_level=self._draft_gemini_topp_level_var.get(),
+        )
+        ollama_pcfg = replace(
+            self._snapshot.ollama_pcfg,
+            heat_level=self._draft_ollama_heat_var.get(),
+            top_p_level=self._draft_ollama_topp_level_var.get(),
+        )
 
-        # Transfer draft vars → parent Tk vars
-        app.openai_model_var.set(self._draft_openai_model_var.get())
-        app.anthropic_model_var.set(self._draft_anthropic_model_var.get())
-        app.gemini_model_var.set(self._draft_gemini_model_var.get())
-        app.ollama_model_var.set(self._draft_ollama_model_var.get())
+        # Parse fallback provider
+        fb_raw = self._draft_fallback_provider_var.get()
+        fallback: ProviderName | None = None
+        if fb_raw and fb_raw != "disabled":
+            try:
+                fallback = ProviderName(fb_raw)
+            except ValueError:
+                fallback = None
 
-        app.openai_enabled_var.set(self._draft_openai_enabled_var.get())
-        app.anthropic_enabled_var.set(self._draft_anthropic_enabled_var.get())
-        app.gemini_enabled_var.set(self._draft_gemini_enabled_var.get())
-        app.ollama_enabled_var.set(self._draft_ollama_enabled_var.get())
+        # Parse spend limit
+        spend_raw = self._draft_max_spend_var.get().strip()
+        max_spend: float | None = None
+        if spend_raw:
+            try:
+                max_spend = float(spend_raw)
+                if max_spend < 0:
+                    max_spend = None
+            except ValueError:
+                max_spend = None
 
-        app.openai_heat_var.set(self._draft_openai_heat_var.get())
-        app.anthropic_heat_var.set(self._draft_anthropic_heat_var.get())
-        app.gemini_heat_var.set(self._draft_gemini_heat_var.get())
-        app.ollama_heat_var.set(self._draft_ollama_heat_var.get())
-        app.openai_topp_level_var.set(self._draft_openai_topp_level_var.get())
-        app.anthropic_topp_level_var.set(self._draft_anthropic_topp_level_var.get())
-        app.gemini_topp_level_var.set(self._draft_gemini_topp_level_var.get())
-        app.ollama_topp_level_var.set(self._draft_ollama_topp_level_var.get())
+        # Build enabled-providers tuple
+        enabled: list[str] = []
+        for prov, var in (
+            (ProviderName.OPENAI, self._draft_openai_enabled_var),
+            (ProviderName.ANTHROPIC, self._draft_anthropic_enabled_var),
+            (ProviderName.GEMINI, self._draft_gemini_enabled_var),
+            (ProviderName.OLLAMA, self._draft_ollama_enabled_var),
+        ):
+            if var.get():
+                enabled.append(prov.value)
 
-        app.starter_var.set(self._draft_starter_var.get())
-        app.max_tokens_var.set(self._draft_max_tokens_var.get())
-        app.context_turns_var.set(self._draft_context_turns_var.get())
-        app.auto_turns_var.set(self._draft_auto_turns_var.get())
-        app.stop_phrase_var.set(self._draft_stop_phrase_var.get())
-        app.stream_var.set(self._draft_stream_var.get())
-        app.fallback_provider_var.set(self._draft_fallback_provider_var.get())
-        app.retry_failed_turn_once_var.set(self._draft_retry_failed_turn_once_var.get())
-        app.max_spend_var.set(self._draft_max_spend_var.get())
-        app.turn_policy_var.set(self._draft_turn_policy_var.get())
-        app.routing_mode_var.set(self._draft_routing_mode_var.get())
-        app.active_pack_var.set(self._draft_active_pack_var.get())
+        # Build the complete ProgramSettings from the snapshot + draft values
+        new_cfg = replace(
+            self._snapshot,
+            openai_key=SecretStr(self._draft_openai_key_var.get().strip()),
+            anthropic_key=SecretStr(self._draft_anthropic_key_var.get().strip()),
+            gemini_key=SecretStr(self._draft_gemini_key_var.get().strip()),
+            openai_model=self._draft_openai_model_var.get().strip(),
+            anthropic_model=self._draft_anthropic_model_var.get().strip(),
+            gemini_model=self._draft_gemini_model_var.get().strip(),
+            ollama_model=self._draft_ollama_model_var.get().strip(),
+            ollama_endpoint=self._draft_ollama_endpoint_var.get().strip() or "http://localhost:11434",
+            objective=self._draft_objective_var.get().strip(),
+            openai_system_prompt=self._txt_openai.get("1.0", tk.END).strip(),
+            anthropic_system_prompt=self._txt_anthropic.get("1.0", tk.END).strip(),
+            gemini_system_prompt=self._txt_gemini.get("1.0", tk.END).strip(),
+            ollama_system_prompt=self._txt_ollama.get("1.0", tk.END).strip(),
+            starter_provider=ProviderName(self._draft_starter_var.get()),
+            max_output_tokens=max(1, self._draft_max_tokens_var.get()),
+            context_turns=max(1, self._draft_context_turns_var.get()),
+            stop_phrase=self._draft_stop_phrase_var.get(),
+            stream=self._draft_stream_var.get(),
+            turn_policy=self._draft_turn_policy_var.get(),
+            routing_mode=self._draft_routing_mode_var.get(),
+            fallback_provider=fallback,
+            retry_failed_turn_once=self._draft_retry_failed_turn_once_var.get(),
+            max_spend_usd=max_spend,
+            enabled_providers=tuple(enabled),
+            participant_order=tuple(self._get_order_list()),
+            active_pack_id=self._get_draft_pack_id(),
+            openai_pcfg=openai_pcfg,
+            anthropic_pcfg=anthropic_pcfg,
+            gemini_pcfg=gemini_pcfg,
+            ollama_pcfg=ollama_pcfg,
+        )
 
-        app.openai_key_var.set(self._draft_openai_key_var.get())
-        app.anthropic_key_var.set(self._draft_anthropic_key_var.get())
-        app.gemini_key_var.set(self._draft_gemini_key_var.get())
-        app.ollama_endpoint_var.set(self._draft_ollama_endpoint_var.get())
+        # Hand off: persist + update ViewModel
+        self._parent._apply_and_save_new_config(new_cfg)
 
-        app.objective_var.set(self._draft_objective_var.get())
+        # Sync parent Tk vars + UI from the new authoritative config.
+        # _apply_config handles all parent var syncing, policy/provider
+        # button state, and capability refresh — no duplicate calls needed.
+        self._parent._apply_config(new_cfg)
 
-        # Transfer prompt text
-        app._base_prompt_openai = self._txt_openai.get("1.0", tk.END).strip()
-        app._base_prompt_anthropic = self._txt_anthropic.get("1.0", tk.END).strip()
-        app._base_prompt_gemini = self._txt_gemini.get("1.0", tk.END).strip()
-        app._base_prompt_ollama = self._txt_ollama.get("1.0", tk.END).strip()
-
-        # Build ProgramSettings and hand off through single parent path
-        cfg = app._gather_config()
-        cfg = replace(cfg, participant_order=tuple(self._get_order_list()))
-        app._apply_and_save_new_config(cfg)
+        # auto_turns is ViewModel-only (not in ProgramSettings) — sync directly
+        self._parent._vm.max_bridge_turns = max(1, self._draft_auto_turns_var.get())
 
         # Update snapshot so Cancel after Apply doesn't revert
-        self._snapshot = app._settings_ctrl.create_draft()
-
-        # Sync parent UI (provider buttons, policy controls, etc.)
-        app._sync_provider_buttons()
-        app._sync_policy_description()
-        app._sync_policy_controls()
+        self._snapshot = self._parent._settings_ctrl.create_draft()
 
     def _done(self) -> None:
         """Apply changes and close the dialog."""
