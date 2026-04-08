@@ -20,9 +20,9 @@ from core.logging_config import get_logger
 from core.memory_cells import compile_system_prompt, get_cell_pack
 from core.trace_context import trace_fields
 from core.types import (
-    ProgramSettings,
     ErrorMessage,
     PluginResult,
+    ProgramSettings,
     ProviderName,
     ResultMessage,
     Role,

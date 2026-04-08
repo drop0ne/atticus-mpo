@@ -58,8 +58,8 @@ from core.session import _TERMINAL_STATES, WorkerSession
 from core.types import (
     APP_VERSION,
     FRAMEWORK_VERSION,
-    ProgramSettings,
     ErrorMessage,
+    ProgramSettings,
     ProviderName,
     ResultMessage,
     SessionInfo,
@@ -76,8 +76,6 @@ from persistence.config_store import (
     InsecureStorageWarning,
     SecretStorageUnavailableError,
     key_storage_status,
-    load_config,
-    save_config,
 )
 from persistence.path_migration import ensure_atticus_dir
 from persistence.sqlite_store import SqliteStore
@@ -219,9 +217,9 @@ class DualLLMWorkbench(tk.Tk):
         if self._boot_ctrl:
             self._boot_ctrl.step(BootState.CONFIG_LOAD_START, "Loading provider configuration...")
         # B5: Controllers — concrete classes, no inheritance hierarchy
+        from services.catalog_controller import CatalogController
         from services.settings_controller import SettingsController
         from services.state_controller import StateController
-        from services.catalog_controller import CatalogController
         self._settings_ctrl = SettingsController()
         self._state_ctrl = StateController()
         self._catalog_ctrl = CatalogController()
@@ -2924,11 +2922,13 @@ class DualLLMWorkbench(tk.Tk):
 
     def save_current_config(self) -> None:
         cfg = self._gather_config()
+        # B5: Commit through SettingsController for authoritative persistence
+        self._settings_ctrl.commit_draft(cfg)
         try:
             import warnings
             with warnings.catch_warnings(record=True) as caught:
                 warnings.simplefilter("always", InsecureStorageWarning)
-                path = save_config(cfg)
+                path = self._settings_ctrl.save()
             if caught:
                 messagebox.showwarning(
                     "Insecure Storage",
