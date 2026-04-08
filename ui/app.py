@@ -578,15 +578,26 @@ class DualLLMWorkbench(tk.Tk):
         self._cfg = cfg
         return cfg
 
-    def _apply_and_save_new_config(self, new_cfg: ProgramSettings) -> None:
+    def _apply_and_save_new_config(
+        self,
+        new_cfg: ProgramSettings,
+        *,
+        auto_turns: int | None = None,
+    ) -> None:
         """Single handoff path for applying + persisting a new config.
 
         Used by SettingsDialog and DoD overlay to commit their draft state
         into the authoritative parent state in one explicit step.
+
+        auto_turns is ViewModel-only (not in ProgramSettings).  When
+        provided, the parent updates its own Tk var and VM field.
         """
         self._settings_ctrl.commit_draft(new_cfg)
         self._settings_ctrl.save()
         self._vm.apply_config(new_cfg)
+        if auto_turns is not None:
+            self.auto_turns_var.set(auto_turns)
+            self._vm.max_bridge_turns = auto_turns
         # Sync the control-plane goal display if present
         if hasattr(self, "_cp_goal_text"):
             self._cp_goal_text.config(state=tk.NORMAL)
