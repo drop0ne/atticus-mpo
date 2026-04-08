@@ -8,6 +8,8 @@ A) Settings round-trip: non-default values persist and reload
 B) Ollama model round-trip: refresh → select → save → reload → dispatch
 C) Active-model display sync: settings change → save → main display matches
 D) Provider color map: centralized, all providers covered
+E) 1:1 Settings migration checklist: all features present in SettingsDialog
+F) Theme baseline: clam theme set before widget creation
 """
 from __future__ import annotations
 
@@ -219,3 +221,144 @@ class TestProviderColorMap:
                 assert hex_pattern.match(val), f"{prov}.{key} invalid hex: {val}"
         for key, val in DEFAULT_TAB_COLORS.items():
             assert hex_pattern.match(val), f"default.{key} invalid hex: {val}"
+
+
+# ── E) 1:1 Settings Migration Checklist ─────────────────────────────────
+
+
+class TestSettingsMigrationChecklist:
+    """Verify SettingsDialog contains ALL required features for legacy parity.
+
+    B4 Corrective: explicit 1:1 migration audit. Each required setting
+    must be present in the consolidated SettingsDialog source code.
+    """
+
+    @pytest.fixture(autouse=True)
+    def _load_source(self) -> None:
+        with open("ui/settings_dialog.py", "r", encoding="utf-8") as f:
+            self.src = f.read()
+
+    # Provider controls
+    def test_provider_enable_toggles(self) -> None:
+        for prov in ("openai_enabled_var", "anthropic_enabled_var", "gemini_enabled_var", "ollama_enabled_var"):
+            assert prov in self.src, f"Missing provider toggle: {prov}"
+
+    def test_model_selectors(self) -> None:
+        for prov in ("openai_model_var", "anthropic_model_var", "gemini_model_var", "ollama_model_var"):
+            assert prov in self.src, f"Missing model selector: {prov}"
+
+    def test_refresh_models_buttons(self) -> None:
+        assert "_refresh_provider_models" in self.src
+        assert "Refresh Models" in self.src
+
+    def test_model_source_labels(self) -> None:
+        assert "_model_source_labels" in self.src
+
+    # Sampling controls
+    def test_creativity_controls(self) -> None:
+        for prov in ("openai_heat_var", "anthropic_heat_var", "gemini_heat_var", "ollama_heat_var"):
+            assert prov in self.src, f"Missing creativity control: {prov}"
+
+    def test_sampling_breadth_controls(self) -> None:
+        for prov in ("openai_topp_level_var", "anthropic_topp_level_var", "gemini_topp_level_var", "ollama_topp_level_var"):
+            assert prov in self.src, f"Missing sampling breadth control: {prov}"
+
+    # Runtime settings
+    def test_bridge_starter(self) -> None:
+        assert "starter_var" in self.src
+
+    def test_max_tokens(self) -> None:
+        assert "max_tokens_var" in self.src
+
+    def test_context_turns(self) -> None:
+        assert "context_turns_var" in self.src
+
+    def test_max_bridge_turns(self) -> None:
+        assert "auto_turns_var" in self.src
+
+    def test_stop_phrase(self) -> None:
+        assert "stop_phrase_var" in self.src
+
+    def test_streaming_toggle(self) -> None:
+        assert "stream_var" in self.src
+
+    def test_fallback_provider(self) -> None:
+        assert "fallback_provider_var" in self.src
+
+    def test_retry_failed_turn(self) -> None:
+        assert "retry_failed_turn_once_var" in self.src
+
+    def test_spend_limit(self) -> None:
+        assert "max_spend_var" in self.src
+
+    def test_turn_policy(self) -> None:
+        assert "turn_policy_var" in self.src
+
+    def test_routing_mode(self) -> None:
+        assert "routing_mode_var" in self.src
+
+    def test_memory_pack(self) -> None:
+        assert "active_pack_var" in self.src
+
+    # API keys/endpoints
+    def test_api_keys(self) -> None:
+        for key_var in ("openai_key_var", "anthropic_key_var", "gemini_key_var"):
+            assert key_var in self.src, f"Missing API key field: {key_var}"
+
+    def test_ollama_endpoint(self) -> None:
+        assert "ollama_endpoint_var" in self.src
+
+    # Prompts and objective
+    def test_objective(self) -> None:
+        assert "objective_var" in self.src
+
+    def test_base_prompts(self) -> None:
+        for txt in ("_txt_openai", "_txt_anthropic", "_txt_gemini", "_txt_ollama"):
+            assert txt in self.src, f"Missing base prompt widget: {txt}"
+
+    def test_provider_order(self) -> None:
+        assert "_order_listbox" in self.src
+        assert "_move_provider_up" in self.src
+        assert "_move_provider_down" in self.src
+
+    # Actions
+    def test_clear_prompts_action(self) -> None:
+        assert "_clear_prompts" in self.src
+
+    def test_restore_defaults_action(self) -> None:
+        assert "_restore_default_prompts" in self.src
+
+    def test_save_profile_action(self) -> None:
+        assert "_save_profile" in self.src
+
+    def test_load_profile_action(self) -> None:
+        assert "_load_profile" in self.src
+
+
+# ── F) Theme Baseline ───────────────────────────────────────────────────
+
+
+class TestThemeBaseline:
+    """Verify clam theme is set before widgets for tab styling to work."""
+
+    def test_clam_theme_in_coastal_theme(self) -> None:
+        with open("ui/app.py", "r", encoding="utf-8") as f:
+            src = f.read()
+        assert 'theme_use("clam")' in src
+
+    def test_style_map_for_selected_tabs(self) -> None:
+        with open("ui/app.py", "r", encoding="utf-8") as f:
+            src = f.read()
+        assert "style.map(" in src
+        assert '"selected"' in src or "'selected'" in src
+
+    def test_theme_before_widget_creation(self) -> None:
+        """_apply_coastal_theme (which sets clam) must be called before _build_ui."""
+        with open("ui/app.py", "r", encoding="utf-8") as f:
+            src = f.read()
+        # Verify the init/startup calls _apply_coastal_theme before _build_ui
+        theme_call_pos = src.index("self._apply_coastal_theme()")
+        build_call_pos = src.index("self._build_ui()")
+        assert theme_call_pos < build_call_pos, (
+            "_apply_coastal_theme (which sets clam theme) must be called before _build_ui"
+        )
