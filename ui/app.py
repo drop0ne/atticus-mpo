@@ -3103,7 +3103,7 @@ class DualLLMWorkbench(tk.Tk):
         """Return the text of the last provider (assistant) turn, or None."""
         turns = self._svc.get_transcript()
         for turn in reversed(turns):
-            if turn.speaker in (Speaker.OPENAI, Speaker.ANTHROPIC, Speaker.GEMINI):
+            if turn.speaker in (Speaker.OPENAI, Speaker.ANTHROPIC, Speaker.GEMINI, Speaker.OLLAMA):
                 text = turn.text.strip()
                 if text:
                     return text
@@ -3153,7 +3153,7 @@ class DualLLMWorkbench(tk.Tk):
     def _get_last_provider_turn_ranges(self, count: int) -> list[TranscriptTurnRange]:
         provider_ranges = [
             rng for rng in self._transcript_turn_ranges
-            if rng.speaker in (Speaker.OPENAI, Speaker.ANTHROPIC, Speaker.GEMINI) and rng.speak_text
+            if rng.speaker in (Speaker.OPENAI, Speaker.ANTHROPIC, Speaker.GEMINI, Speaker.OLLAMA) and rng.speak_text
         ]
         if count <= 0:
             return []
