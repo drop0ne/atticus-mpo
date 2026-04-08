@@ -1405,22 +1405,22 @@ class DualLLMWorkbench(tk.Tk):
 
         # Transcript merge: only on success (NOT on discard/cancel/fail)
         if result is not None and result.success and result.transcript:
-            merged_count = 0
+            merged_lines: list[str] = []
             for line in result.transcript:
                 if (
                     line.startswith(("[operator", "[error", "[stub]", "Completed "))
                     or not line.strip()
                 ):
                     continue
+                merged_lines.append(f"[worker:{session_id}] {line}")
+            if merged_lines:
                 self._svc.add_system_turn(
-                    f"[worker:{session_id}] {line}",
+                    "\n".join(merged_lines),
                     visibility="internal",
                 )
-                merged_count += 1
-            if merged_count > 0:
                 log.info(
-                    "Transcript merge COMMITTED: session_id=%s turns=%d",
-                    session_id, merged_count,
+                    "Transcript merge COMMITTED: session_id=%s lines=%d (1 turn)",
+                    session_id, len(merged_lines),
                 )
             else:
                 log.info("Transcript merge SKIPPED (no canonical content): session_id=%s", session_id)
