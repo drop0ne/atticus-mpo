@@ -2806,6 +2806,7 @@ class DualLLMWorkbench(tk.Tk):
         saved_selections: dict[str, str],
     ) -> None:
         """Apply fetched model lists to comboboxes, preserving selections."""
+        updated_count = 0
         for prov_val, result in results.items():
             provider = ProviderName(prov_val)
             self._apply_single_catalog_result(
@@ -2813,7 +2814,16 @@ class DualLLMWorkbench(tk.Tk):
                 result,
                 saved_selections.get(prov_val, ""),
             )
-        self._set_status("Model catalog refreshed.")
+            if self._model_combos.get(provider.value) is not None:
+                updated_count += 1
+        total = sum(len(r.models) for r in results.values())
+        if updated_count > 0:
+            self._set_status(f"Model catalog refreshed ({total} models).")
+        else:
+            self._set_status(
+                f"Model catalog cached ({total} models). "
+                f"Open Settings to see updated models."
+            )
 
     def _apply_single_catalog_result(
         self,
@@ -2825,6 +2835,14 @@ class DualLLMWorkbench(tk.Tk):
         combo = self._model_combos.get(provider.value)
         src_lbl = self._model_source_labels.get(provider.value)
         if combo is None:
+            # Combos only exist while SettingsDialog is open.
+            # The cache was already updated by the background fetch —
+            # next dialog open will pick up the refreshed models.
+            log.debug(
+                "Catalog result for %s cached (%d models [%s]) but "
+                "no combobox to update — Settings dialog not open",
+                provider.value, len(result.models), result.source.value,
+            )
             return
         model_var = self._model_var_for(provider)
         model_var.set(previous_selection)

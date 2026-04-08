@@ -243,10 +243,18 @@ class OpenAIBaseProvider(BaseProvider):
                 model, token_count, finish_reason, len(full_text),
             )
         elif finish_reason == "length":
-            log.warning(
-                "OpenAI stream truncated by token limit: model=%s, tokens=%d, text_len=%d",
-                model, token_count, len(full_text),
-            )
+            if not full_text and token_count > 0:
+                log.warning(
+                    "OpenAI stream exhausted token budget with no visible output: "
+                    "model=%s, tokens=%d — reasoning models may consume all tokens "
+                    "for internal thinking. Increase max_output_tokens.",
+                    model, token_count,
+                )
+            else:
+                log.warning(
+                    "OpenAI stream truncated by token limit: model=%s, tokens=%d, text_len=%d",
+                    model, token_count, len(full_text),
+                )
         elif finish_reason is None:
             # B4 Hotfix (P2): finish_reason=None is suspicious — the provider
             # should always report a stop reason for non-cancelled streams.
