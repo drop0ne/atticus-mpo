@@ -115,6 +115,23 @@ _POLL_MS: Final[int] = 100
 _SAVE_DEBOUNCE_MS: Final[int] = 800  # R1B: debounce window for config saves
 
 
+# ── B4.1: Centralized provider color map (Step 3) ──────────────────────────
+# Single source of truth for provider-specific accent colors.
+# Used by tab styling, headers, and status indicators.
+
+PROVIDER_COLORS: Final[dict[str, dict[str, str]]] = {
+    ProviderName.OPENAI.value:    {"active_bg": "#2E7D32", "active_fg": "#FFFFFF"},  # green
+    ProviderName.ANTHROPIC.value: {"active_bg": "#8D6E35", "active_fg": "#FFFFFF"},  # warm amber
+    ProviderName.GEMINI.value:    {"active_bg": "#4A148C", "active_fg": "#FFFFFF"},  # indigo
+    ProviderName.OLLAMA.value:    {"active_bg": "#E65100", "active_fg": "#FFFFFF"},  # orange
+}
+
+DEFAULT_TAB_COLORS: Final[dict[str, str]] = {
+    "active_bg": "#014F86",   # Coastal Blues dark accent
+    "active_fg": "#FFFFFF",
+}
+
+
 # ── Run-state controller (R2C, D126) ─────────────────────────────────────
 
 
@@ -561,16 +578,26 @@ class DualLLMWorkbench(tk.Tk):
         """Apply Coastal Blues accent theme via ttk.Style.
 
         B4 Step 8D — uses standard ttk.Style.configure/map only.
+        B4.1 Step 2 — active tab inversion: dark bg + white text for selected state.
         Transcript background stays neutral for readability.
         """
         style = ttk.Style()
-        # Notebook tabs
-        style.configure("TNotebook", background="#A9D6E5")
+        # Notebook tabs — B4.1: inverted active tab (dark bg, white text)
+        style.configure("TNotebook", background="#E1EEF5")
         style.configure("TNotebook.Tab",
-            background="#89C2D9", foreground="#012A4A", padding=[10, 4])
+            background="#C5D9E8", foreground="#012A4A", padding=[10, 4])
         style.map("TNotebook.Tab",
-            background=[("selected", "#2C7DA0"), ("active", "#61A5C2")],
-            foreground=[("selected", "#ffffff"), ("active", "#012A4A")])
+            background=[("selected", DEFAULT_TAB_COLORS["active_bg"]), ("active", "#A9D6E5")],
+            foreground=[("selected", DEFAULT_TAB_COLORS["active_fg"]), ("active", "#012A4A")])
+
+        # B4.1 Step 3: Provider-specific tab styles
+        for prov_name, colors in PROVIDER_COLORS.items():
+            style_name = f"{prov_name}.TNotebook.Tab"
+            style.configure(style_name,
+                background="#C5D9E8", foreground="#012A4A", padding=[10, 4])
+            style.map(style_name,
+                background=[("selected", colors["active_bg"]), ("active", "#A9D6E5")],
+                foreground=[("selected", colors["active_fg"]), ("active", "#012A4A")])
         # Buttons
         style.configure("TButton",
             background="#468FAF", foreground="#012A4A", padding=[6, 3])
@@ -2557,11 +2584,20 @@ class DualLLMWorkbench(tk.Tk):
         overlay = tk.Toplevel(self)
         overlay.title("Conversation Setup — Definition of Done")
         overlay.transient(self)
-        overlay.geometry("700x500")
+        # B4.1 Step 1: Preferred 1200x850, min 900x650, clamped to screen
+        _PREF_W, _PREF_H, _MIN_W, _MIN_H, _MARGIN = 1200, 850, 900, 650, 40
+        _sw = self.winfo_screenwidth()
+        _sh = self.winfo_screenheight()
+        _cap_w = _sw - 2 * _MARGIN
+        _cap_h = _sh - 2 * _MARGIN
+        _ow = min(max(_MIN_W, _PREF_W), _cap_w)
+        _oh = min(max(_MIN_H, _PREF_H), _cap_h)
+        overlay.geometry(f"{_ow}x{_oh}")
+        overlay.minsize(_MIN_W, _MIN_H)
         # Center on parent
         overlay.update_idletasks()
-        px = self.winfo_x() + (self.winfo_width() - 700) // 2
-        py = self.winfo_y() + (self.winfo_height() - 500) // 2
+        px = self.winfo_x() + (self.winfo_width() - _ow) // 2
+        py = self.winfo_y() + (self.winfo_height() - _oh) // 2
         overlay.geometry(f"+{max(0, px)}+{max(0, py)}")
         overlay.grab_set()
 
