@@ -791,16 +791,18 @@ class SettingsDialog(tk.Toplevel):
             ollama_pcfg=ollama_pcfg,
         )
 
-        # Hand off: persist + update ViewModel
-        self._parent._apply_and_save_new_config(new_cfg)
+        # Hand off: persist + update ViewModel.
+        # auto_turns is ViewModel-only (not in ProgramSettings) — routed
+        # through the parent handoff boundary rather than mutated directly.
+        self._parent._apply_and_save_new_config(
+            new_cfg,
+            auto_turns=max(1, self._draft_auto_turns_var.get()),
+        )
 
         # Sync parent Tk vars + UI from the new authoritative config.
         # _apply_config handles all parent var syncing, policy/provider
         # button state, and capability refresh — no duplicate calls needed.
         self._parent._apply_config(new_cfg)
-
-        # auto_turns is ViewModel-only (not in ProgramSettings) — sync directly
-        self._parent._vm.max_bridge_turns = max(1, self._draft_auto_turns_var.get())
 
         # Update snapshot so Cancel after Apply doesn't revert
         self._snapshot = self._parent._settings_ctrl.create_draft()
