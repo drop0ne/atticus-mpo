@@ -245,6 +245,7 @@ class ProgramSettings:
     starter_provider: ProviderName = ProviderName.OPENAI
     max_output_tokens: int = 1200
     context_turns: int = 20
+    max_bridge_turns: int = 6
     stop_phrase: str = "[[STOP]]"
     openai_pcfg: ProviderConfig = field(
         default_factory=lambda: ProviderConfig(temperature=0.2, top_p=1.0, top_p_enabled=False)
@@ -477,6 +478,7 @@ def settings_to_storable_dict(cfg: ProgramSettings) -> dict[str, object]:
         "starter_provider": cfg.starter_provider.value,
         "max_output_tokens": cfg.max_output_tokens,
         "context_turns": cfg.context_turns,
+        "max_bridge_turns": cfg.max_bridge_turns,
         "stop_phrase": cfg.stop_phrase,
         "openai_pcfg": cfg.openai_pcfg.to_dict(),
         "anthropic_pcfg": cfg.anthropic_pcfg.to_dict(),
@@ -584,6 +586,7 @@ def settings_from_dict(raw: dict[str, Any]) -> ProgramSettings:
         starter_provider=starter,
         max_output_tokens=_int("max_output_tokens", 1200),
         context_turns=_int("context_turns", 20),
+        max_bridge_turns=_int("max_bridge_turns", 6),
         stop_phrase=_str("stop_phrase", "[[STOP]]"),
         openai_pcfg=_pcfg("openai_pcfg"),
         anthropic_pcfg=_pcfg("anthropic_pcfg"),
