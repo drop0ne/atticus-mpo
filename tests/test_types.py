@@ -4,15 +4,15 @@ from __future__ import annotations
 import pytest
 
 from core.types import (
-    AppConfig,
+    ProgramSettings,
     ProviderConfig,
     ProviderName,
     Role,
     SecretStr,
     Speaker,
     Turn,
-    config_from_dict,
-    config_to_storable_dict,
+    settings_from_dict,
+    settings_to_storable_dict,
 )
 
 
@@ -60,7 +60,7 @@ class TestProviderConfig:
         assert ProviderConfig.from_dict(pc.to_dict()) == pc
 
     def test_app_config_uses_low_variance_defaults_for_provider_panels(self) -> None:
-        cfg = AppConfig()
+        cfg = ProgramSettings()
         assert cfg.openai_pcfg.temperature == 0.2
         assert cfg.anthropic_pcfg.temperature == 0.2
         assert cfg.gemini_pcfg.temperature == 0.2
@@ -94,13 +94,13 @@ class TestTurn:
             Turn.from_dict({"speaker": "INVALID", "role": "assistant", "text": "hi"})
 
 
-class TestAppConfig:
+class TestProgramSettings:
     def test_openai_model_defaults_to_gpt54(self) -> None:
-        cfg = AppConfig()
+        cfg = ProgramSettings()
         assert cfg.openai_model == "gpt-5.4"
 
     def test_key_for(self) -> None:
-        cfg = AppConfig(
+        cfg = ProgramSettings(
             openai_key=SecretStr("oai"),
             anthropic_key=SecretStr("ant"),
             gemini_key=SecretStr("gem"),
@@ -110,19 +110,19 @@ class TestAppConfig:
         assert cfg.key_for(ProviderName.GEMINI).get_secret() == "gem"
 
     def test_storable_dict_contains_keys(self) -> None:
-        cfg = AppConfig(openai_key=SecretStr("oai-key"))
-        d = config_to_storable_dict(cfg)
+        cfg = ProgramSettings(openai_key=SecretStr("oai-key"))
+        d = settings_to_storable_dict(cfg)
         assert d["openai_key"] == "oai-key"
         assert d["turn_policy"] == "bridge"
         assert d["fallback_provider"] == ""
         assert d["retry_failed_turn_once"] is False
 
     def test_keys_not_in_repr(self) -> None:
-        cfg = AppConfig(openai_key=SecretStr("sk-verysecret"))
+        cfg = ProgramSettings(openai_key=SecretStr("sk-verysecret"))
         assert "verysecret" not in repr(cfg)
 
     def test_config_roundtrip(self) -> None:
-        cfg = AppConfig(
+        cfg = ProgramSettings(
             openai_key=SecretStr("oai"),
             anthropic_key=SecretStr("ant"),
             gemini_key=SecretStr("gem"),
@@ -130,47 +130,47 @@ class TestAppConfig:
             max_output_tokens=800,
             stream=False,
         )
-        d = config_to_storable_dict(cfg)
-        cfg2 = config_from_dict(d)
+        d = settings_to_storable_dict(cfg)
+        cfg2 = settings_from_dict(d)
         assert cfg2.openai_key.get_secret() == "oai"
         assert cfg2.gemini_key.get_secret() == "gem"
         assert cfg2.max_output_tokens == 800
         assert cfg2.stream is False
 
     def test_config_roundtrip_includes_turn_policy(self) -> None:
-        cfg = AppConfig(
+        cfg = ProgramSettings(
             turn_policy="critique",
             fallback_provider=ProviderName.GEMINI,
             retry_failed_turn_once=True,
         )
-        d = config_to_storable_dict(cfg)
+        d = settings_to_storable_dict(cfg)
         assert d["turn_policy"] == "critique"
         assert d["fallback_provider"] == "gemini"
         assert d["retry_failed_turn_once"] is True
-        cfg2 = config_from_dict(d)
+        cfg2 = settings_from_dict(d)
         assert cfg2.turn_policy == "critique"
         assert cfg2.fallback_provider == ProviderName.GEMINI
         assert cfg2.retry_failed_turn_once is True
 
 
     def test_config_roundtrip_includes_enabled_providers(self) -> None:
-        cfg = AppConfig(enabled_providers=("openai", "anthropic"))
-        d = config_to_storable_dict(cfg)
+        cfg = ProgramSettings(enabled_providers=("openai", "anthropic"))
+        d = settings_to_storable_dict(cfg)
         assert d["enabled_providers"] == ["openai", "anthropic"]
-        cfg2 = config_from_dict(d)
+        cfg2 = settings_from_dict(d)
         assert cfg2.enabled_providers == ("openai", "anthropic")
 
     def test_config_default_enabled_providers(self) -> None:
-        cfg = AppConfig()
+        cfg = ProgramSettings()
         assert cfg.enabled_providers == ("openai", "anthropic", "gemini")
 
-    def test_config_from_dict_missing_keys_uses_defaults(self) -> None:
-        cfg = config_from_dict({})
+    def test_settings_from_dict_missing_keys_uses_defaults(self) -> None:
+        cfg = settings_from_dict({})
         assert cfg.openai_model == "gpt-5.4"
         assert cfg.max_output_tokens == 1200
 
-    def test_config_from_dict_bad_starter_falls_back(self) -> None:
-        cfg = config_from_dict({"starter_provider": "unknown_provider"})
+    def test_settings_from_dict_bad_starter_falls_back(self) -> None:
+        cfg = settings_from_dict({"starter_provider": "unknown_provider"})
         assert cfg.starter_provider == ProviderName.OPENAI
 
 
@@ -178,14 +178,14 @@ class TestProfileExportNoSecrets:
     """Tests for the config export pattern used by export_profile_no_secrets."""
 
     def test_storable_dict_keys_can_be_stripped(self) -> None:
-        cfg = AppConfig(
+        cfg = ProgramSettings(
             openai_key=SecretStr("sk-secret-oai"),
             anthropic_key=SecretStr("sk-secret-ant"),
             gemini_key=SecretStr("sk-secret-gem"),
             openai_model="gpt-4o-mini",
             objective="test objective",
         )
-        profile = config_to_storable_dict(cfg)
+        profile = settings_to_storable_dict(cfg)
         # Strip secrets
         for key_field in ("openai_key", "anthropic_key", "gemini_key"):
             profile[key_field] = ""
@@ -200,25 +200,25 @@ class TestProfileExportNoSecrets:
         assert profile["objective"] == "test objective"
 
     def test_stripped_profile_reimports_with_empty_keys(self) -> None:
-        cfg = AppConfig(
+        cfg = ProgramSettings(
             openai_key=SecretStr("sk-secret"),
             openai_model="gpt-4o",
             turn_policy="critique",
         )
-        profile = config_to_storable_dict(cfg)
+        profile = settings_to_storable_dict(cfg)
         for key_field in ("openai_key", "anthropic_key", "gemini_key"):
             profile[key_field] = ""
 
         # Reimport — keys should be empty, rest preserved
-        reimported = config_from_dict(profile)
+        reimported = settings_from_dict(profile)
         assert reimported.openai_key.get_secret() == ""
         assert reimported.openai_model == "gpt-4o"
         assert reimported.turn_policy == "critique"
 
     def test_profile_is_json_serializable(self) -> None:
         import json
-        cfg = AppConfig(openai_key=SecretStr("sk-test"))
-        profile = config_to_storable_dict(cfg)
+        cfg = ProgramSettings(openai_key=SecretStr("sk-test"))
+        profile = settings_to_storable_dict(cfg)
         for key_field in ("openai_key", "anthropic_key", "gemini_key"):
             profile[key_field] = ""
         # Should not raise
@@ -231,13 +231,13 @@ class TestProfileImport:
     """Tests for profile import behavior that preserves existing secrets."""
 
     def test_import_profile_preserves_keys_when_empty(self) -> None:
-        current_cfg = AppConfig(
+        current_cfg = ProgramSettings(
             openai_key=SecretStr("sk-oai"),
             anthropic_key=SecretStr("sk-ant"),
             gemini_key=SecretStr("sk-gem"),
         )
-        raw = config_to_storable_dict(
-            AppConfig(
+        raw = settings_to_storable_dict(
+            ProgramSettings(
                 openai_model="gpt-4o-mini",
                 objective="Imported objective",
                 turn_policy="single",
@@ -255,19 +255,19 @@ class TestProfileImport:
             if not raw.get(key_field):
                 raw[key_field] = current_key
 
-        imported = config_from_dict(raw)
+        imported = settings_from_dict(raw)
         assert imported.openai_key.get_secret() == "sk-oai"
         assert imported.anthropic_key.get_secret() == "sk-ant"
         assert imported.gemini_key.get_secret() == "sk-gem"
 
     def test_import_profile_overwrites_non_secret_fields(self) -> None:
-        current_cfg = AppConfig(
+        current_cfg = ProgramSettings(
             openai_key=SecretStr("sk-oai"),
             objective="Old objective",
             openai_model="gpt-4o",
         )
-        raw = config_to_storable_dict(
-            AppConfig(
+        raw = settings_to_storable_dict(
+            ProgramSettings(
                 openai_model="gpt-4o-mini",
                 objective="Imported objective",
                 turn_policy="critique",
@@ -277,14 +277,14 @@ class TestProfileImport:
         if not raw.get("openai_key"):
             raw["openai_key"] = current_cfg.openai_key.get_secret()
 
-        imported = config_from_dict(raw)
+        imported = settings_from_dict(raw)
         assert imported.openai_key.get_secret() == "sk-oai"
         assert imported.objective == "Imported objective"
         assert imported.openai_model == "gpt-4o-mini"
         assert imported.turn_policy == "critique"
 
     def test_import_profile_invalid_json_shape_uses_defaults(self) -> None:
-        imported = config_from_dict({})
+        imported = settings_from_dict({})
         assert imported.openai_key.get_secret() == ""
         assert imported.openai_model == "gpt-5.4"
         assert imported.turn_policy == "bridge"

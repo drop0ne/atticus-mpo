@@ -58,8 +58,8 @@ from core.session import _TERMINAL_STATES, WorkerSession
 from core.types import (
     APP_VERSION,
     FRAMEWORK_VERSION,
-    AppConfig,
     ErrorMessage,
+    ProgramSettings,
     ProviderName,
     ResultMessage,
     SessionInfo,
@@ -68,16 +68,14 @@ from core.types import (
     StreamDoneMessage,
     Turn,
     WorkerMessage,
-    config_from_dict,
-    config_to_storable_dict,
+    settings_from_dict,
+    settings_to_storable_dict,
 )
 from core.work_chunk import WorkChunk
 from persistence.config_store import (
     InsecureStorageWarning,
     SecretStorageUnavailableError,
     key_storage_status,
-    load_config,
-    save_config,
 )
 from persistence.path_migration import ensure_atticus_dir
 from persistence.sqlite_store import SqliteStore
@@ -113,6 +111,23 @@ DB_PATH: Final[Path] = APP_DIR / "transcripts.db"
 _POLL_MS: Final[int] = 100
 
 _SAVE_DEBOUNCE_MS: Final[int] = 800  # R1B: debounce window for config saves
+
+
+# ── B4.1: Centralized provider color map (Step 3) ──────────────────────────
+# Single source of truth for provider-specific accent colors.
+# Used by tab styling, headers, and status indicators.
+
+PROVIDER_COLORS: Final[dict[str, dict[str, str]]] = {
+    ProviderName.OPENAI.value:    {"active_bg": "#2E7D32", "active_fg": "#FFFFFF"},  # green
+    ProviderName.ANTHROPIC.value: {"active_bg": "#8D6E35", "active_fg": "#FFFFFF"},  # warm amber
+    ProviderName.GEMINI.value:    {"active_bg": "#4A148C", "active_fg": "#FFFFFF"},  # indigo
+    ProviderName.OLLAMA.value:    {"active_bg": "#E65100", "active_fg": "#FFFFFF"},  # orange
+}
+
+DEFAULT_TAB_COLORS: Final[dict[str, str]] = {
+    "active_bg": "#014F86",   # Coastal Blues dark accent
+    "active_fg": "#FFFFFF",
+}
 
 
 # ── Run-state controller (R2C, D126) ─────────────────────────────────────
@@ -218,7 +233,14 @@ class DualLLMWorkbench(tk.Tk):
 
         if self._boot_ctrl:
             self._boot_ctrl.step(BootState.CONFIG_LOAD_START, "Loading provider configuration...")
-        self._cfg: AppConfig = load_config()
+        # B5: Controllers — concrete classes, no inheritance hierarchy
+        from services.catalog_controller import CatalogController
+        from services.settings_controller import SettingsController
+        from services.state_controller import StateController
+        self._settings_ctrl = SettingsController()
+        self._state_ctrl = StateController()
+        self._catalog_ctrl = CatalogController()
+        self._cfg: ProgramSettings = self._settings_ctrl.load()
         self._vm = WorkbenchViewModel(config=self._cfg)
         self._catalog = ModelCatalogService()
         if self._boot_ctrl:
@@ -262,6 +284,7 @@ class DualLLMWorkbench(tk.Tk):
             ctrl.step(BootState.UI_BUILD_START, "Building operator console...")
         self._init_vars()
         self._install_sampling_guards()
+        self._apply_coastal_theme()
         self._build_ui()
         self._apply_config(self._cfg)
         self._restore_cost_state()
@@ -382,6 +405,7 @@ class DualLLMWorkbench(tk.Tk):
         self.gemini_topp_level_var = tk.StringVar(value="default_off")
 
         # B2: Ollama local provider Tk variables
+        self.ollama_endpoint_var = tk.StringVar(value="http://localhost:11434")
         self.ollama_model_var = tk.StringVar()
         self.ollama_temp_var = tk.DoubleVar(value=0.7)
         self.ollama_topp_var = tk.DoubleVar(value=0.95)
@@ -407,7 +431,7 @@ class DualLLMWorkbench(tk.Tk):
         self._pack_ids: list[str] = []
         self._policy_desc_var = tk.StringVar()
 
-    def _apply_config(self, cfg: AppConfig) -> None:
+    def _apply_config(self, cfg: ProgramSettings) -> None:
         self._vm.apply_config(cfg)
         self.openai_key_var.set(cfg.openai_key.get_secret())
         self.anthropic_key_var.set(cfg.anthropic_key.get_secret())
@@ -415,8 +439,15 @@ class DualLLMWorkbench(tk.Tk):
         self.openai_model_var.set(cfg.openai_model)
         self.anthropic_model_var.set(cfg.anthropic_model)
         self.gemini_model_var.set(cfg.gemini_model)
+        self.ollama_endpoint_var.set(cfg.ollama_endpoint)
         self.ollama_model_var.set(cfg.ollama_model)
         self.objective_var.set(cfg.objective)
+        # B4: Update control-plane goal display
+        if hasattr(self, "_cp_goal_text"):
+            self._cp_goal_text.config(state=tk.NORMAL)
+            self._cp_goal_text.delete("1.0", tk.END)
+            self._cp_goal_text.insert("1.0", cfg.objective)
+            self._cp_goal_text.config(state=tk.DISABLED)
         self.starter_var.set(cfg.starter_provider.value)
         self.max_tokens_var.set(cfg.max_output_tokens)
         self.context_turns_var.set(cfg.context_turns)
@@ -496,7 +527,7 @@ class DualLLMWorkbench(tk.Tk):
             gemini_system_prompt=self._base_prompt_gemini,
             ollama_model=self.ollama_model_var.get(),
             ollama_system_prompt=self._base_prompt_ollama,
-            ollama_endpoint=getattr(self._vm.config, "ollama_endpoint", "http://localhost:11434"),
+            ollama_endpoint=self.ollama_endpoint_var.get(),
             starter_provider=self.starter_var.get(),
             max_output_tokens=int(self.max_tokens_var.get() or 1200),
             context_turns=int(self.context_turns_var.get() or 20),
@@ -541,11 +572,60 @@ class DualLLMWorkbench(tk.Tk):
             max_spend_usd=self.max_spend_var.get(),
         )
 
-    def _gather_config(self) -> AppConfig:
+    def _gather_config(self) -> ProgramSettings:
         raw = self._read_view_input()
         cfg = self._vm.build_config(raw)
         self._cfg = cfg
         return cfg
+
+
+    def _apply_coastal_theme(self) -> None:
+        """Apply Coastal Blues accent theme via ttk.Style.
+
+        B4 Step 8D — uses standard ttk.Style.configure/map only.
+        B4.1 Step 2 — active tab inversion: dark bg + white text for selected state.
+        Transcript background stays neutral for readability.
+        """
+        style = ttk.Style()
+        # Notebook tabs — B4.1: inverted active tab (dark bg, white text)
+        style.configure("TNotebook", background="#E1EEF5")
+        style.configure("TNotebook.Tab",
+            background="#C5D9E8", foreground="#012A4A", padding=[10, 4])
+        style.map("TNotebook.Tab",
+            background=[("selected", DEFAULT_TAB_COLORS["active_bg"]), ("active", "#A9D6E5")],
+            foreground=[("selected", DEFAULT_TAB_COLORS["active_fg"]), ("active", "#012A4A")])
+
+        # B4.1 Step 3: Provider-specific tab styles
+        for prov_name, colors in PROVIDER_COLORS.items():
+            style_name = f"{prov_name}.TNotebook.Tab"
+            style.configure(style_name,
+                background="#C5D9E8", foreground="#012A4A", padding=[10, 4])
+            style.map(style_name,
+                background=[("selected", colors["active_bg"]), ("active", "#A9D6E5")],
+                foreground=[("selected", colors["active_fg"]), ("active", "#012A4A")])
+        # Buttons
+        style.configure("TButton",
+            background="#468FAF", foreground="#012A4A", padding=[6, 3])
+        style.map("TButton",
+            background=[("active", "#2A6F97"), ("pressed", "#014F86")],
+            foreground=[("active", "#ffffff"), ("pressed", "#ffffff")])
+        # LabelFrames (control plane sections)
+        style.configure("TLabelframe", background="#f5f8fc")
+        style.configure("TLabelframe.Label",
+            background="#f5f8fc", foreground="#01497C",
+            font=("Segoe UI", 9, "bold"))
+        # Frames and labels
+        style.configure("TFrame", background="#f5f8fc")
+        style.configure("TLabel", background="#f5f8fc", foreground="#012A4A")
+        style.configure("TCheckbutton", background="#f5f8fc", foreground="#012A4A")
+        # Comboboxes
+        style.configure("TCombobox",
+            fieldbackground="#ffffff", foreground="#012A4A",
+            selectbackground="#89C2D9")
+        # Heading style for section titles
+        style.configure("Heading.TLabel",
+            foreground="#01497C", font=("Segoe UI", 11, "bold"),
+            background="#f5f8fc")
 
     def _build_ui(self) -> None:
         self.columnconfigure(1, weight=1)
@@ -553,6 +633,90 @@ class DualLLMWorkbench(tk.Tk):
         self._build_menu_bar()
         self._build_sidebar()
         self._build_main()
+        self._build_control_plane()
+
+
+    def _build_control_plane(self) -> None:
+        """Right-side vertical control panel — provider controls, diagnostics, setup."""
+        cp = ttk.Frame(self, padding=(4, 8, 8, 8), width=260)
+        cp.grid(row=0, column=2, sticky="nsew")
+        cp.grid_propagate(False)
+        cp.columnconfigure(0, weight=1)
+
+        # --- Provider Enable/Disable ---
+        prov_frame = ttk.LabelFrame(cp, text="Providers", padding=4)
+        prov_frame.grid(row=0, column=0, sticky="ew", pady=(0, 6))
+        for _prov, var, label in (
+            (ProviderName.OPENAI, self.openai_enabled_var, "OpenAI"),
+            (ProviderName.ANTHROPIC, self.anthropic_enabled_var, "Anthropic"),
+            (ProviderName.GEMINI, self.gemini_enabled_var, "Gemini"),
+            (ProviderName.OLLAMA, self.ollama_enabled_var, "Ollama (local)"),
+        ):
+            ttk.Checkbutton(
+                prov_frame, text=label, variable=var,
+                command=self._sync_provider_buttons,
+            ).pack(anchor="w")
+
+        # --- Active Models ---
+        model_frame = ttk.LabelFrame(cp, text="Active Models", padding=4)
+        model_frame.grid(row=1, column=0, sticky="ew", pady=(0, 6))
+        self._cp_model_labels: dict[str, ttk.Label] = {}
+        for prov, var in (
+            ("OpenAI", self.openai_model_var),
+            ("Anthropic", self.anthropic_model_var),
+            ("Gemini", self.gemini_model_var),
+            ("Ollama", self.ollama_model_var),
+        ):
+            row_f = ttk.Frame(model_frame)
+            row_f.pack(fill="x", pady=1)
+            ttk.Label(row_f, text=f"{prov}:", width=10, anchor="w").pack(side="left")
+            lbl = ttk.Label(row_f, textvariable=var, foreground="#555")
+            lbl.pack(side="left", fill="x", expand=True)
+            self._cp_model_labels[prov.lower()] = lbl
+
+        # --- Bridge Controls ---
+        bridge_frame = ttk.LabelFrame(cp, text="Bridge Mode", padding=4)
+        bridge_frame.grid(row=2, column=0, sticky="ew", pady=(0, 6))
+        bf_row1 = ttk.Frame(bridge_frame)
+        bf_row1.pack(fill="x")
+        ttk.Label(bf_row1, text="Policy:").pack(side="left")
+        ttk.Label(bf_row1, textvariable=self.turn_policy_var, foreground="#555").pack(side="left", padx=4)
+        bf_row2 = ttk.Frame(bridge_frame)
+        bf_row2.pack(fill="x", pady=2)
+        ttk.Label(bf_row2, text="Routing:").pack(side="left")
+        ttk.Label(bf_row2, textvariable=self.routing_mode_var, foreground="#555").pack(side="left", padx=4)
+        bf_row3 = ttk.Frame(bridge_frame)
+        bf_row3.pack(fill="x")
+        ttk.Label(bf_row3, text="Max turns:").pack(side="left")
+        ttk.Label(bf_row3, textvariable=self.auto_turns_var, foreground="#555").pack(side="left", padx=4)
+
+        # --- Session Diagnostics ---
+        diag_frame = ttk.LabelFrame(cp, text="Session", padding=4)
+        diag_frame.grid(row=3, column=0, sticky="ew", pady=(0, 6))
+        for label, var in (
+            ("Status:", self.status_var),
+            ("Tokens:", self.token_label if hasattr(self, "token_label") else None),
+            ("Cost:", self.cost_total_var),
+            ("Last turn:", self.cost_last_turn_var),
+        ):
+            row_f = ttk.Frame(diag_frame)
+            row_f.pack(fill="x", pady=1)
+            ttk.Label(row_f, text=label, width=10, anchor="w").pack(side="left")
+            if var is not None and isinstance(var, tk.StringVar):
+                ttk.Label(row_f, textvariable=var, foreground="#555").pack(side="left", fill="x", expand=True)
+
+        # --- Session Goal (display-only) ---
+        goal_frame = ttk.LabelFrame(cp, text="Session Goal", padding=4)
+        goal_frame.grid(row=4, column=0, sticky="nsew", pady=(0, 6))
+        cp.rowconfigure(4, weight=1)
+        self._cp_goal_text = tk.Text(goal_frame, wrap=tk.WORD, height=4, state=tk.DISABLED, bg="#f5f5f5")
+        self._cp_goal_text.pack(fill="both", expand=True)
+
+        # --- Conversation Setup Button ---
+        ttk.Button(
+            cp, text="Conversation Setup...",
+            command=self._open_dod_overlay,
+        ).grid(row=5, column=0, sticky="ew", pady=(0, 4))
 
     def _build_menu_bar(self) -> None:
         menubar = tk.Menu(self)
@@ -734,6 +898,7 @@ class DualLLMWorkbench(tk.Tk):
             ("→ OpenAI", self.send_to_openai),
             ("→ Claude", self.send_to_anthropic),
             ("→ Gemini", self.send_to_gemini),
+            ("→ Ollama", self.send_to_ollama),
             ("Bridge step", self.bridge_step),
             ("Bridge auto", self.bridge_auto),
         ]
@@ -746,13 +911,15 @@ class DualLLMWorkbench(tk.Tk):
                 self.send_anthropic_btn = btn
             elif label == "→ Gemini":
                 self.send_gemini_btn = btn
+            elif label == "→ Ollama":
+                self.send_ollama_btn = btn
             elif label == "Bridge step":
                 self.bridge_step_btn = btn
             elif label == "Bridge auto":
                 self.bridge_auto_btn = btn
 
         self.stop_btn = ttk.Button(btnf, text="■ Stop", command=self.stop_auto, state=tk.DISABLED)
-        self.stop_btn.grid(row=0, column=5, sticky="ew", padx=3)
+        self.stop_btn.grid(row=0, column=len(btns), sticky="ew", padx=3)
         ttk.Button(btnf, text="Run plugin", command=self._run_active_plugins).grid(row=0, column=6, sticky="ew", padx=3)
         ttk.Button(btnf, text="Clear Input", command=self._clear_input).grid(row=0, column=7, sticky="ew", padx=3)
         ttk.Button(btnf, text="📎 Attach", command=self._attach_file).grid(row=0, column=8, sticky="ew", padx=3)
@@ -851,7 +1018,24 @@ class DualLLMWorkbench(tk.Tk):
         sel: tuple[int, ...] = self.session_listbox.curselection()  # type: ignore[no-untyped-call]
         if not sel:
             return
-        session = self._vm.select_session_index(sel[0])
+
+        # B4: Same-session reload guard — don't overwrite live counters
+        session_index = sel[0]
+        if (self._vm.selected_session_index is not None
+                and self._vm.selected_session_index == session_index
+                and self._svc.session_id):
+            log.debug("Session reload guard: already on session index %d, skipping", session_index)
+            return
+
+        # B4: Auto-save current session config/usage before switching
+        if self._svc.session_id:
+            self.save_current_config()
+            log.debug(
+                "Session switch: auto-saved session %s, spend=%.4f, tokens=%d",
+                self._svc.session_id, self._vm.total_cost_usd, self._vm.total_tokens,
+            )
+
+        session = self._vm.select_session_index(session_index)
         if session is None:
             return
         turns = self._svc.load_session(session.id)
@@ -1093,7 +1277,7 @@ class DualLLMWorkbench(tk.Tk):
         # Send buttons: enabled only when idle
         btn_state = tk.NORMAL if idle else tk.DISABLED
         for attr in ("send_openai_btn", "send_anthropic_btn", "send_gemini_btn",
-                      "bridge_step_btn", "bridge_auto_btn"):
+                      "send_ollama_btn", "bridge_step_btn", "bridge_auto_btn"):
             btn = getattr(self, attr, None)
             if btn is not None:
                 btn.config(state=btn_state)
@@ -1226,7 +1410,7 @@ class DualLLMWorkbench(tk.Tk):
 
     # ── R3: Headless session send (D126) ─────────────────────────────────
 
-    def _start_session_send(self, provider: ProviderName, cfg: AppConfig) -> None:
+    def _start_session_send(self, provider: ProviderName, cfg: ProgramSettings) -> None:
         """Canonical send path: executes via WorkerSession (headless).
 
         The session runs in its daemon thread.  The parent polls
@@ -1389,6 +1573,7 @@ class DualLLMWorkbench(tk.Tk):
         # Terminal state without explicit event (defensive)
         if session.state in _TERMINAL_STATES and not terminal_handled:
             self._persist_session_usage()
+            self._set_status("Request ended unexpectedly.")
             self._finish_session_send()
             return
 
@@ -1461,12 +1646,18 @@ class DualLLMWorkbench(tk.Tk):
         self._svc.add_system_turn(f"[CMD] {result}")
         self._render_transcript()
 
-    def _validate_provider(self, provider: ProviderName, cfg: AppConfig) -> bool:
-        key = cfg.key_for(provider)
+    def _validate_provider(self, provider: ProviderName, cfg: ProgramSettings) -> bool:
         model = cfg.model_for(provider)
-        if not key:
-            messagebox.showwarning("Missing key", f"Enter the {provider.value} API key.")
-            return False
+        if provider == ProviderName.OLLAMA:
+            # Ollama is endpoint-based, not key-based
+            if not cfg.ollama_endpoint:
+                messagebox.showwarning("Missing endpoint", "Enter the Ollama daemon endpoint.")
+                return False
+        else:
+            key = cfg.key_for(provider)
+            if not key:
+                messagebox.showwarning("Missing key", f"Enter the {provider.value} API key.")
+                return False
         if not model:
             messagebox.showwarning("Missing model", f"Enter the {provider.value} model name.")
             return False
@@ -1485,6 +1676,8 @@ class DualLLMWorkbench(tk.Tk):
             self.send_anthropic_btn.config(state=tk.NORMAL if self.anthropic_enabled_var.get() else tk.DISABLED)
         if hasattr(self, "send_gemini_btn"):
             self.send_gemini_btn.config(state=tk.NORMAL if self.gemini_enabled_var.get() else tk.DISABLED)
+        if hasattr(self, "send_ollama_btn"):
+            self.send_ollama_btn.config(state=tk.NORMAL if self.ollama_enabled_var.get() else tk.DISABLED)
 
     def _populate_model_combo(
         self,
@@ -1988,7 +2181,18 @@ class DualLLMWorkbench(tk.Tk):
         self._vm.bridge_stop_providers.clear()
         self._start_session_send(ProviderName.GEMINI, cfg)
 
-    def _available_participants(self, cfg: AppConfig) -> list[ProviderName]:
+    def send_to_ollama(self) -> None:
+        if not self._require_idle():
+            return
+        cfg = self._gather_config()
+        if not self._validate_provider(ProviderName.OLLAMA, cfg):
+            return
+        if self._consume_input():
+            return
+        self._vm.bridge_stop_providers.clear()
+        self._start_session_send(ProviderName.OLLAMA, cfg)
+
+    def _available_participants(self, cfg: ProgramSettings) -> list[ProviderName]:
         participants = [
             provider
             for provider in ProviderName
@@ -2375,6 +2579,147 @@ class DualLLMWorkbench(tk.Tk):
         """Refresh compiled prompt in the preview window if it is open."""
         # Preview is opened on demand via button — nothing to do here unless open
 
+
+    def _open_dod_overlay(self) -> None:
+        """Open modal Conversation Setup / DoD overlay.
+
+        B4 Step 7 — transient + grab_set for modal behavior.
+        Contains DoD editor, base prompts, provider order, memory pack selector.
+        """
+        overlay = tk.Toplevel(self)
+        overlay.title("Conversation Setup — Definition of Done")
+        overlay.transient(self)
+        # B4.1 Step 1: Preferred 1200x850, min 900x650, clamped to screen
+        _PREF_W, _PREF_H, _MIN_W, _MIN_H, _MARGIN = 1200, 850, 900, 650, 40
+        _sw = self.winfo_screenwidth()
+        _sh = self.winfo_screenheight()
+        _cap_w = _sw - 2 * _MARGIN
+        _cap_h = _sh - 2 * _MARGIN
+        _ow = min(max(_MIN_W, _PREF_W), _cap_w)
+        _oh = min(max(_MIN_H, _PREF_H), _cap_h)
+        overlay.geometry(f"{_ow}x{_oh}")
+        overlay.minsize(_MIN_W, _MIN_H)
+        # Center on parent
+        overlay.update_idletasks()
+        px = self.winfo_x() + (self.winfo_width() - _ow) // 2
+        py = self.winfo_y() + (self.winfo_height() - _oh) // 2
+        overlay.geometry(f"+{max(0, px)}+{max(0, py)}")
+        overlay.grab_set()
+
+        nb = ttk.Notebook(overlay)
+        nb.pack(fill="both", expand=True, padx=8, pady=(8, 0))
+
+        # --- Tab 1: Session Goal / DoD ---
+        goal_frame = ttk.Frame(nb, padding=8)
+        nb.add(goal_frame, text="Session Goal")
+        goal_frame.columnconfigure(0, weight=1)
+        goal_frame.rowconfigure(1, weight=1)
+        ttk.Label(goal_frame, text="Definition of Done / Objective:",
+                  style="Heading.TLabel").grid(row=0, column=0, sticky="w", pady=(0, 4))
+        goal_text = scrolledtext.ScrolledText(goal_frame, wrap=tk.WORD, height=8)
+        goal_text.grid(row=1, column=0, sticky="nsew")
+        goal_text.insert("1.0", self.objective_var.get())
+
+        # --- Tab 2: Base Prompts ---
+        prompts_frame = ttk.Frame(nb, padding=8)
+        nb.add(prompts_frame, text="Base Prompts")
+        prompt_nb = ttk.Notebook(prompts_frame)
+        prompt_nb.pack(fill="both", expand=True)
+        prompt_widgets: dict[str, scrolledtext.ScrolledText] = {}
+        for prov_label, attr in (
+            ("OpenAI", "_base_prompt_openai"),
+            ("Anthropic", "_base_prompt_anthropic"),
+            ("Gemini", "_base_prompt_gemini"),
+            ("Ollama", "_base_prompt_ollama"),
+        ):
+            pf = ttk.Frame(prompt_nb, padding=4)
+            prompt_nb.add(pf, text=prov_label)
+            pf.columnconfigure(0, weight=1)
+            pf.rowconfigure(0, weight=1)
+            tw = scrolledtext.ScrolledText(pf, wrap=tk.WORD)
+            tw.grid(row=0, column=0, sticky="nsew")
+            tw.insert("1.0", getattr(self, attr, ""))
+            prompt_widgets[attr] = tw
+
+        # --- Tab 3: Provider Order ---
+        order_frame = ttk.Frame(nb, padding=8)
+        nb.add(order_frame, text="Provider Order")
+        order_frame.columnconfigure(0, weight=1)
+        order_frame.rowconfigure(0, weight=1)
+        order_lb = tk.Listbox(order_frame, height=6, font=("Consolas", 10))
+        order_lb.grid(row=0, column=0, sticky="nsew")
+        current_order = list(getattr(self._vm.config, "participant_order",
+                                     ["openai", "anthropic", "gemini", "ollama"]))
+        for item in current_order:
+            order_lb.insert(tk.END, item)
+        btn_frame = ttk.Frame(order_frame)
+        btn_frame.grid(row=0, column=1, sticky="ns", padx=(4, 0))
+        def _move_up() -> None:
+            sel = order_lb.curselection()
+            if not sel or sel[0] == 0:
+                return
+            idx = sel[0]
+            val = order_lb.get(idx)
+            order_lb.delete(idx)
+            order_lb.insert(idx - 1, val)
+            order_lb.selection_set(idx - 1)
+        def _move_down() -> None:
+            sel = order_lb.curselection()
+            if not sel or sel[0] >= order_lb.size() - 1:
+                return
+            idx = sel[0]
+            val = order_lb.get(idx)
+            order_lb.delete(idx)
+            order_lb.insert(idx + 1, val)
+            order_lb.selection_set(idx + 1)
+        ttk.Button(btn_frame, text="▲ Up", command=_move_up).pack(pady=2)
+        ttk.Button(btn_frame, text="▼ Down", command=_move_down).pack(pady=2)
+
+        # --- Tab 4: Memory Cells ---
+        cell_frame = ttk.Frame(nb, padding=8)
+        nb.add(cell_frame, text="Memory Pack")
+        ttk.Label(cell_frame, text="Active Pack:").pack(anchor="w", pady=(0, 4))
+        pack_combo = ttk.Combobox(cell_frame, textvariable=self.active_pack_var,
+                                  state="readonly", width=30)
+        pack_names = [p.name for p in self._vm.available_packs()]
+        pack_combo["values"] = pack_names
+        pack_combo.pack(anchor="w")
+
+        # --- Footer ---
+        footer = ttk.Frame(overlay)
+        footer.pack(fill="x", padx=8, pady=8)
+
+        def _apply() -> None:
+            self.objective_var.set(goal_text.get("1.0", tk.END).strip())
+            for attr, tw in prompt_widgets.items():
+                setattr(self, attr, tw.get("1.0", tk.END).strip())
+            new_order = [str(order_lb.get(i)) for i in range(order_lb.size())]
+            from dataclasses import replace as _replace
+            self._vm.config = _replace(self._vm.config,
+                                       participant_order=tuple(new_order))
+            # Update control plane goal display
+            if hasattr(self, "_cp_goal_text"):
+                self._cp_goal_text.config(state=tk.NORMAL)
+                self._cp_goal_text.delete("1.0", tk.END)
+                self._cp_goal_text.insert("1.0", self.objective_var.get())
+                self._cp_goal_text.config(state=tk.DISABLED)
+            self._save_config_debounced()
+
+        def _done() -> None:
+            _apply()
+            overlay.grab_release()
+            overlay.destroy()
+
+        def _cancel() -> None:
+            overlay.grab_release()
+            overlay.destroy()
+
+        ttk.Button(footer, text="Apply", command=_apply).pack(side="left", padx=4)
+        ttk.Button(footer, text="Done", command=_done).pack(side="left", padx=4)
+        ttk.Button(footer, text="Cancel", command=_cancel).pack(side="right", padx=4)
+
+        overlay.protocol("WM_DELETE_WINDOW", _cancel)
+
     def _open_settings(self) -> None:
         """Launch the Settings & Base Prompts dialog."""
         SettingsDialog(self)
@@ -2455,7 +2800,7 @@ class DualLLMWorkbench(tk.Tk):
     def export_profile_no_secrets(self) -> None:
         """Export current config as JSON with API keys stripped."""
         cfg = self._gather_config()
-        profile = config_to_storable_dict(cfg)
+        profile = settings_to_storable_dict(cfg)
         # Strip secrets — replace key values with empty strings
         for key_field in ("openai_key", "anthropic_key", "gemini_key"):
             profile[key_field] = ""
@@ -2498,7 +2843,7 @@ class DualLLMWorkbench(tk.Tk):
             if not raw.get(key_field):
                 raw[key_field] = current_key
 
-        imported_cfg = config_from_dict(raw)
+        imported_cfg = settings_from_dict(raw)
         self._apply_config(imported_cfg)
         self._set_status(f"Profile imported ← {Path(target).name}")
 
@@ -2613,11 +2958,13 @@ class DualLLMWorkbench(tk.Tk):
 
     def save_current_config(self) -> None:
         cfg = self._gather_config()
+        # B5: Commit through SettingsController for authoritative persistence
+        self._settings_ctrl.commit_draft(cfg)
         try:
             import warnings
             with warnings.catch_warnings(record=True) as caught:
                 warnings.simplefilter("always", InsecureStorageWarning)
-                path = save_config(cfg)
+                path = self._settings_ctrl.save()
             if caught:
                 messagebox.showwarning(
                     "Insecure Storage",
@@ -2875,7 +3222,7 @@ class DualLLMWorkbench(tk.Tk):
             box.insert("1.0", compiled.system_prompt)
             box.config(state=tk.DISABLED)
 
-    def _start_turn(self, provider: ProviderName, cfg: AppConfig) -> None:
+    def _start_turn(self, provider: ProviderName, cfg: ProgramSettings) -> None:
         self._vm.begin_request(provider)
         self._sync_stop_button()
         self._set_status(self._vm.status)

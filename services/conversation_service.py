@@ -20,9 +20,9 @@ from core.logging_config import get_logger
 from core.memory_cells import compile_system_prompt, get_cell_pack
 from core.trace_context import trace_fields
 from core.types import (
-    AppConfig,
     ErrorMessage,
     PluginResult,
+    ProgramSettings,
     ProviderName,
     ResultMessage,
     Role,
@@ -54,7 +54,7 @@ _CRITIQUE_PACK_ARCHITECT = "bridge_architect"
 
 
 def _resolve_cells_for_turn(
-    cfg: AppConfig,
+    cfg: ProgramSettings,
     provider: ProviderName,
     orch: OrchestratorConfig | None,
 ) -> list[str]:
@@ -243,7 +243,7 @@ class ConversationService:
     def request_turn(
         self,
         provider: ProviderName,
-        cfg: AppConfig,
+        cfg: ProgramSettings,
         result_queue: queue.Queue[WorkerMessage],
         orch: OrchestratorConfig | None = None,
         *,
@@ -301,7 +301,7 @@ class ConversationService:
     def _run_turn(
         self,
         provider: ProviderName,
-        cfg: AppConfig,
+        cfg: ProgramSettings,
         transcript: list[Turn],
         result_queue: queue.Queue[WorkerMessage],
         orch: OrchestratorConfig | None,

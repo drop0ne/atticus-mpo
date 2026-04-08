@@ -3,13 +3,13 @@ ui/settings_dialog.py
 ─────────────────────
 Configuration window for Atticus — models, sampling, runtime, keys, prompts.
 
-Design:
-- Widgets bind directly to the parent app's Tk variables (no draft state needed —
-  changes are live, matching the pre-extraction UX).
-- Widget references (model combos, sampling scales, source labels) are stored on
-  the parent app so helpers like _refresh_model_capability_state,
-  _apply_single_catalog_result, _on_model_selected work unchanged.
-- On close, widget dicts are cleared so parent helpers guard correctly.
+Design (B5 — Strict Draft Pattern):
+- Dialog opens with a snapshot of ProgramSettings.
+- All edits affect Tk variables only (UI draft state).
+- Cancel restores the snapshot — no authoritative state changes.
+- Apply/Save commits the draft through SettingsController.
+- Dialog does NOT mutate parent-owned internals directly.
+- Dialog does NOT persist directly.
 """
 from __future__ import annotations
 
@@ -26,7 +26,7 @@ from typing import Any
 from core.env_diagnostics import HardwareTier, get_env_report
 from core.logging_config import get_logger
 from core.memory_cells import list_cell_packs
-from core.types import APP_VERSION, AppConfig, ProviderName
+from core.types import APP_VERSION, ProgramSettings, ProviderName
 from providers.model_catalog import CatalogResult
 from services.orchestrator import TurnPolicy
 
@@ -34,7 +34,14 @@ log = get_logger("ui.settings_dialog")
 
 
 class SettingsDialog(tk.Toplevel):
-    """Non-modal settings window — providers, runtime, keys, and prompts."""
+    """Non-modal settings window — providers, runtime, keys, and prompts.
+
+    B5 Draft Pattern:
+    - Opens with a snapshot of authoritative ProgramSettings.
+    - Cancel restores snapshot to parent Tk vars.
+    - Apply/Done builds ProgramSettings from current vars and commits
+      through the parent's SettingsController.
+    """
 
     def __init__(self, parent: Any) -> None:
         super().__init__(parent)
@@ -45,19 +52,36 @@ class SettingsDialog(tk.Toplevel):
         self._parent = parent
         self._refresh_status_labels: dict[str, ttk.Label] = {}
         self._profile_dir = Path.home() / ".atticus" / "profiles"
+
+        # B5: Capture a snapshot of the current authoritative settings.
+        # On Cancel, we restore from this snapshot so no authoritative
+        # state is mutated by dialog edits.
+        self._snapshot: ProgramSettings = parent._settings_ctrl.create_draft()
+        self._snapshot_prompts = {
+            "openai": parent._base_prompt_openai,
+            "anthropic": parent._base_prompt_anthropic,
+            "gemini": parent._base_prompt_gemini,
+            "ollama": parent._base_prompt_ollama,
+        }
+
         self._build_ui()
         self._load_current_values()
         self._wire_provider_panel()
 
         # Center on screen
         self.update_idletasks()
-        w = max(self.winfo_reqwidth(), 950)
-        h = max(self.winfo_reqheight(), 750)
+        # B4.1 Step 1: Preferred 1280x900, min 900x650, clamped to screen
+        _PREF_W, _PREF_H, _MIN_W, _MIN_H, _MARGIN = 1280, 900, 900, 650, 40
         sw = self.winfo_screenwidth()
         sh = self.winfo_screenheight()
+        cap_w = sw - 2 * _MARGIN
+        cap_h = sh - 2 * _MARGIN
+        w = min(max(_MIN_W, _PREF_W), cap_w)
+        h = min(max(_MIN_H, _PREF_H), cap_h)
         x = max(0, (sw - w) // 2)
         y = max(0, (sh - h) // 2)
         self.geometry(f"{w}x{h}+{x}+{y}")
+        self.minsize(_MIN_W, _MIN_H)
 
         self.protocol("WM_DELETE_WINDOW", self._on_close)
 
@@ -109,6 +133,7 @@ class SettingsDialog(tk.Toplevel):
             ("OpenAI model", app.openai_model_var, ProviderName.OPENAI, app.openai_enabled_var),
             ("Anthropic model", app.anthropic_model_var, ProviderName.ANTHROPIC, app.anthropic_enabled_var),
             ("Gemini model", app.gemini_model_var, ProviderName.GEMINI, app.gemini_enabled_var),
+            ("Ollama model", app.ollama_model_var, ProviderName.OLLAMA, app.ollama_enabled_var),
         ]
         for i, (lbl, model_var, provider, enabled_var) in enumerate(model_rows):
             py = (0, 0) if i == 0 else (6, 0)
@@ -122,11 +147,14 @@ class SettingsDialog(tk.Toplevel):
             ).pack(side="left")
             ttk.Label(rowf, text=lbl).pack(side="left")
             combo = ttk.Combobox(parent)
-            combo.grid(row=row, column=1, sticky="ew", padx=(6, 0), pady=py)
+            combo.grid(row=row, column=1, sticky="w", padx=(6, 0), pady=py)
             app._model_combos[provider.value] = combo
             # Populate with fallback catalog
             fallback = app._catalog.get_fallback_models(provider)
             app._populate_model_combo(provider, fallback, combo, model_var)
+            # B4 Step 8B: Size combobox to longest model name + 33%, capped
+            _max_len = max((len(m.display_name) for m in fallback.models), default=20)
+            combo.configure(width=min(max(int(_max_len * 1.33), 20), 55))
             # Bind selection handler
             _prov = provider
             def _on_select(
@@ -151,6 +179,8 @@ class SettingsDialog(tk.Toplevel):
             (ProviderName.OPENAI, "top_p", "OpenAI sampling breadth", app.openai_topp_level_var, topp_values),
             (ProviderName.ANTHROPIC, "top_p", "Anthropic sampling breadth", app.anthropic_topp_level_var, topp_values),
             (ProviderName.GEMINI, "top_p", "Gemini sampling breadth", app.gemini_topp_level_var, topp_values),
+            (ProviderName.OLLAMA, "temperature", "Ollama creativity", app.ollama_heat_var, heat_values),
+            (ProviderName.OLLAMA, "top_p", "Ollama sampling breadth", app.ollama_topp_level_var, topp_values),
         ]
         slider_start_row = len(model_rows) * 2
         for offset, (provider, sampler, label, variable, values) in enumerate(combo_specs):
@@ -168,11 +198,13 @@ class SettingsDialog(tk.Toplevel):
                         ProviderName.OPENAI: app.openai_heat_var,
                         ProviderName.ANTHROPIC: app.anthropic_heat_var,
                         ProviderName.GEMINI: app.gemini_heat_var,
+                        ProviderName.OLLAMA: app.ollama_heat_var,
                     }
                     topp_var_map = {
                         ProviderName.OPENAI: app.openai_topp_level_var,
                         ProviderName.ANTHROPIC: app.anthropic_topp_level_var,
                         ProviderName.GEMINI: app.gemini_topp_level_var,
+                        ProviderName.OLLAMA: app.ollama_topp_level_var,
                     }
                     if heat_var_map[_prov].get() == "hot_safe":
                         topp_var_map[_prov].set("default_off")
@@ -231,7 +263,7 @@ class SettingsDialog(tk.Toplevel):
 
         # Row 0: Bridge starter + max tokens
         ttk.Label(parent, text="Bridge Starter").grid(row=0, column=0, sticky="w")
-        ttk.Combobox(parent, textvariable=app.starter_var, values=["openai", "anthropic", "gemini"], state="readonly").grid(row=0, column=1, sticky="ew", padx=(6, 12))
+        ttk.Combobox(parent, textvariable=app.starter_var, values=["openai", "anthropic", "gemini", "ollama"], state="readonly").grid(row=0, column=1, sticky="ew", padx=(6, 12))
         ttk.Label(parent, text="Max tokens").grid(row=0, column=2, sticky="w")
         ttk.Spinbox(parent, from_=128, to=max_tokens_limit, textvariable=app.max_tokens_var, increment=128).grid(row=0, column=3, sticky="ew", padx=(6, 0))
 
@@ -251,7 +283,7 @@ class SettingsDialog(tk.Toplevel):
         ttk.Combobox(
             parent,
             textvariable=app.fallback_provider_var,
-            values=["disabled", "openai", "anthropic", "gemini"],
+            values=["disabled", "openai", "anthropic", "gemini", "ollama"],
             state="readonly",
         ).grid(row=3, column=1, sticky="ew", padx=(6, 12), pady=(8, 0))
         ttk.Checkbutton(
@@ -327,17 +359,21 @@ class SettingsDialog(tk.Toplevel):
         parent.columnconfigure(1, weight=1)
         parent.columnconfigure(3, weight=1)
         rows = [
-            ("OpenAI API Key", "openai_key_var", ProviderName.OPENAI),
-            ("Anthropic API Key", "anthropic_key_var", ProviderName.ANTHROPIC),
-            ("Gemini API Key", "gemini_key_var", ProviderName.GEMINI),
+            ("OpenAI API Key", "openai_key_var", ProviderName.OPENAI, True),
+            ("Anthropic API Key", "anthropic_key_var", ProviderName.ANTHROPIC, True),
+            ("Gemini API Key", "gemini_key_var", ProviderName.GEMINI, True),
+            ("Ollama Endpoint", "ollama_endpoint_var", ProviderName.OLLAMA, False),
         ]
-        for i, (label, var_name, provider) in enumerate(rows):
+        for i, (label, var_name, provider, is_secret) in enumerate(rows):
             ttk.Label(parent, text=label, font=("", 9, "bold")).grid(
                 row=i, column=0, sticky="w", pady=(0, 12)
             )
-            ttk.Entry(
-                parent, textvariable=getattr(self._parent, var_name), show="*"
-            ).grid(row=i, column=1, sticky="ew", padx=(8, 8), pady=(0, 12))
+            entry_kwargs: dict[str, object] = {"textvariable": getattr(self._parent, var_name)}
+            if is_secret:
+                entry_kwargs["show"] = "*"
+            ttk.Entry(parent, **entry_kwargs).grid(
+                row=i, column=1, sticky="ew", padx=(8, 8), pady=(0, 12)
+            )
             ttk.Button(
                 parent,
                 text="Refresh Models",
@@ -362,7 +398,7 @@ class SettingsDialog(tk.Toplevel):
     # ── Prompts tab ──────────────────────────────────────────────────────
 
     def _build_prompts_tab(self, parent: ttk.Frame) -> None:
-        for col in range(3):
+        for col in range(4):
             parent.columnconfigure(col, weight=1)
         parent.rowconfigure(3, weight=1)
 
@@ -378,7 +414,7 @@ class SettingsDialog(tk.Toplevel):
             row=1, column=0, columnspan=3, sticky="ew", pady=(0, 10)
         )
 
-        headers = ["OpenAI Base Prompt", "Anthropic Base Prompt", "Gemini Base Prompt"]
+        headers = ["OpenAI Base Prompt", "Anthropic Base Prompt", "Gemini Base Prompt", "Ollama Base Prompt"]
         for col, text in enumerate(headers):
             ttk.Label(parent, text=text, font=("", 9, "bold")).grid(
                 row=2, column=col, sticky="w", pady=(0, 4)
@@ -391,7 +427,10 @@ class SettingsDialog(tk.Toplevel):
         self._txt_anthropic.grid(row=3, column=1, sticky="nsew", padx=4)
 
         self._txt_gemini = scrolledtext.ScrolledText(parent, wrap=tk.WORD)
-        self._txt_gemini.grid(row=3, column=2, sticky="nsew", padx=(4, 0))
+        self._txt_gemini.grid(row=3, column=2, sticky="nsew", padx=4)
+
+        self._txt_ollama = scrolledtext.ScrolledText(parent, wrap=tk.WORD)
+        self._txt_ollama.grid(row=3, column=3, sticky="nsew", padx=(4, 0))
 
         actions = ttk.Frame(parent)
         actions.grid(row=4, column=0, columnspan=3, sticky="ew", pady=(10, 0))
@@ -435,40 +474,68 @@ class SettingsDialog(tk.Toplevel):
         self._txt_openai.insert("1.0", self._parent._base_prompt_openai)
         self._txt_anthropic.insert("1.0", self._parent._base_prompt_anthropic)
         self._txt_gemini.insert("1.0", self._parent._base_prompt_gemini)
-        self._set_order_list(getattr(self._parent._vm.config, "participant_order", ["openai", "anthropic", "gemini"]))
+        self._txt_ollama.insert("1.0", self._parent._base_prompt_ollama)
+        self._set_order_list(getattr(self._parent._vm.config, "participant_order", ["openai", "anthropic", "gemini", "ollama"]))
 
     def _apply(self) -> None:
-        """Write edited values back to parent state and trigger config save.
+        """Commit draft settings through SettingsController.
 
-        Note: objective is live-bound — no copy-back needed.
-        Uses debounced save to prevent bursty writes.
+        B5 Draft Pattern:
+        - Reads current Tk var values + prompt text widgets
+        - Builds a ProgramSettings from the draft state
+        - Commits through SettingsController (validate, normalize, persist)
+        - Updates the snapshot so a subsequent Cancel doesn't revert this Apply
         """
+        # Copy prompt text from dialog widgets into parent's prompt holders
         self._parent._base_prompt_openai = self._txt_openai.get("1.0", tk.END).strip()
         self._parent._base_prompt_anthropic = self._txt_anthropic.get("1.0", tk.END).strip()
         self._parent._base_prompt_gemini = self._txt_gemini.get("1.0", tk.END).strip()
-        self._parent._vm.config = replace(
-            self._parent._vm.config,
-            participant_order=tuple(self._get_order_list()),
-        )
-        self._parent._save_config_debounced()
+        self._parent._base_prompt_ollama = self._txt_ollama.get("1.0", tk.END).strip()
+
+        # Build ProgramSettings from current UI state and commit through controller
+        cfg = self._parent._gather_config()
+        cfg = replace(cfg, participant_order=tuple(self._get_order_list()))
+        self._parent._settings_ctrl.commit_draft(cfg)
+        self._parent._settings_ctrl.save()
+
+        # Update the snapshot so Cancel after Apply doesn't revert
+        self._snapshot = self._parent._settings_ctrl.create_draft()
+        self._snapshot_prompts = {
+            "openai": self._parent._base_prompt_openai,
+            "anthropic": self._parent._base_prompt_anthropic,
+            "gemini": self._parent._base_prompt_gemini,
+            "ollama": self._parent._base_prompt_ollama,
+        }
+
+        # Sync ViewModel with new authoritative settings
+        self._parent._vm.apply_config(self._parent._settings_ctrl.settings)
 
     def _done(self) -> None:
         """Apply changes and close the dialog."""
         self._apply()
-        self._on_close()
+        self._cleanup_and_destroy()
 
     def _on_close(self) -> None:
-        """Clean up widget refs on the parent and destroy.
+        """Cancel: restore snapshot and close without saving.
 
-        Flushes any pending debounced save to ensure no edits are lost.
+        B5 Draft Pattern: discards all dialog edits by restoring
+        the snapshot that was captured when the dialog opened.
         """
-        self._parent._flush_pending_save()
+        # Restore parent state from the snapshot
+        self._parent._apply_config(self._snapshot)
+        self._parent._base_prompt_openai = self._snapshot_prompts["openai"]
+        self._parent._base_prompt_anthropic = self._snapshot_prompts["anthropic"]
+        self._parent._base_prompt_gemini = self._snapshot_prompts["gemini"]
+        self._parent._base_prompt_ollama = self._snapshot_prompts["ollama"]
+        self._cleanup_and_destroy()
+
+    def _cleanup_and_destroy(self) -> None:
+        """Clean up widget refs on the parent and destroy."""
         app = self._parent
         app._model_combos.clear()
         app._model_source_labels.clear()
         app._sampling_scales.clear()
         app._sampling_enable_checks.clear()
-        # Remove label refs that are children of this dialog
         with contextlib.suppress(AttributeError):
             del app._pack_label
         self.destroy()
@@ -544,8 +611,8 @@ class SettingsDialog(tk.Toplevel):
     def _set_order_list(self, items: list[str]) -> None:
         self._order_listbox.delete(0, tk.END)
         seen: set[str] = set()
-        for item in [*list(items), "openai", "anthropic", "gemini"]:
-            if item in {"openai", "anthropic", "gemini"} and item not in seen:
+        for item in [*list(items), "openai", "anthropic", "gemini", "ollama"]:
+            if item in {"openai", "anthropic", "gemini", "ollama"} and item not in seen:
                 self._order_listbox.insert(tk.END, item)
                 seen.add(item)
 
@@ -574,15 +641,16 @@ class SettingsDialog(tk.Toplevel):
         self._order_listbox.selection_set(idx + 1)
 
     def _clear_prompts(self) -> None:
-        for box in (self._txt_openai, self._txt_anthropic, self._txt_gemini):
+        for box in (self._txt_openai, self._txt_anthropic, self._txt_gemini, self._txt_ollama):
             box.delete("1.0", tk.END)
 
     def _restore_default_prompts(self) -> None:
-        defaults = AppConfig()
+        defaults = ProgramSettings()
         self._clear_prompts()
         self._txt_openai.insert("1.0", defaults.openai_system_prompt)
         self._txt_anthropic.insert("1.0", defaults.anthropic_system_prompt)
         self._txt_gemini.insert("1.0", defaults.gemini_system_prompt)
+        self._txt_ollama.insert("1.0", defaults.ollama_system_prompt)
 
     def _save_profile(self) -> None:
         self._profile_dir.mkdir(parents=True, exist_ok=True)
@@ -601,6 +669,7 @@ class SettingsDialog(tk.Toplevel):
             "openai_system_prompt": self._txt_openai.get("1.0", tk.END).strip(),
             "anthropic_system_prompt": self._txt_anthropic.get("1.0", tk.END).strip(),
             "gemini_system_prompt": self._txt_gemini.get("1.0", tk.END).strip(),
+            "ollama_system_prompt": self._txt_ollama.get("1.0", tk.END).strip(),
             "participant_order": self._get_order_list(),
         }
         Path(target).write_text(json.dumps(payload, indent=2, ensure_ascii=False), encoding="utf-8")
@@ -624,6 +693,7 @@ class SettingsDialog(tk.Toplevel):
         if not isinstance(raw, dict):
             messagebox.showerror("Load Failed", "Profile must be a JSON object.", parent=self)
             return
+        # Load profile into dialog draft fields (not directly into parent authority)
         self._parent.objective_var.set(str(raw.get("objective", "")))
         self._clear_prompts()
         self._txt_openai.insert("1.0", str(raw.get("openai_system_prompt", "")))
@@ -632,7 +702,7 @@ class SettingsDialog(tk.Toplevel):
         order = raw.get("participant_order", ["openai", "anthropic", "gemini"])
         if isinstance(order, list):
             self._set_order_list([str(item) for item in order])
-        messagebox.showinfo("Profile Loaded", f"Profile loaded from:\n{target}", parent=self)
+        messagebox.showinfo("Profile Loaded", "Profile loaded.\nClick Apply to save changes.", parent=self)
 
     def _refresh_provider_models(self, provider: ProviderName) -> None:
         """Refresh one provider's model catalog from the settings dialog."""
@@ -640,18 +710,24 @@ class SettingsDialog(tk.Toplevel):
             ProviderName.OPENAI: self._parent.openai_key_var,
             ProviderName.ANTHROPIC: self._parent.anthropic_key_var,
             ProviderName.GEMINI: self._parent.gemini_key_var,
+            ProviderName.OLLAMA: self._parent.ollama_endpoint_var,
         }
         model_var_map = {
             ProviderName.OPENAI: self._parent.openai_model_var,
             ProviderName.ANTHROPIC: self._parent.anthropic_model_var,
             ProviderName.GEMINI: self._parent.gemini_model_var,
+            ProviderName.OLLAMA: self._parent.ollama_model_var,
         }
         key = key_var_map[provider].get().strip()
         previous_selection = model_var_map[provider].get().strip()
         status_label = self._refresh_status_labels[provider.value]
         status_label.config(text="Refreshing...")
 
-        if not key:
+        # Ollama uses an endpoint, not an API key
+        if provider is ProviderName.OLLAMA:
+            if not key:
+                key = "http://localhost:11434"
+        elif not key:
             result = self._parent._catalog.get_fallback_models(provider)
             self._apply_refresh_result(provider, result, previous_selection)
             status_label.config(text=f"{len(result.models)} models [{result.source.value}] - no key")

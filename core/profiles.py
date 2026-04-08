@@ -4,7 +4,7 @@ core/profiles.py
 Immutable mission-profile snapshot for the Worker Session architecture.
 
 Phase 1 (D122): MissionProfile stores only extracted primitive/snapshot
-values.  It does NOT hold a live AppConfig reference — the parent
+values.  It does NOT hold a live ProgramSettings reference — the parent
 control plane extracts the needed values at construction time and
 passes them as primitives.
 
@@ -22,7 +22,7 @@ from dataclasses import dataclass, field
 class MissionProfile:
     """Immutable execution profile for a WorkerSession.
 
-    IMPORTANT: This must NOT store a live AppConfig or any mutable
+    IMPORTANT: This must NOT store a live ProgramSettings or any mutable
     reference to parent state.  All values are extracted primitives
     or immutable collections at construction time.
 

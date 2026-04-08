@@ -67,7 +67,10 @@
       "Bash(SPRINT_OLLAMA_GEMMA_B2.md:*)",
       "Bash(sed -n '96,123p' core/provider_contract.py)",
       "Bash(sed -n '125,157p' core/provider_contract.py)",
-      "Bash(python -m pytest tests/ -v --tb=short)"
+      "Bash(python -m pytest tests/ -v --tb=short)",
+      "Bash(python:*)",
+      "Bash(xargs grep:*)",
+      "Bash(grep -n \"class ViewConfigInput\" core/*.py ui/*.py services/*.py)"
     ]
   }
 }

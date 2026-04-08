@@ -25,7 +25,7 @@ from core.logging_config import get_logger
 
 if TYPE_CHECKING:
     from core.memory_cells import MemoryCellRegistry
-    from core.types import AppConfig, Turn
+    from core.types import ProgramSettings, Turn
 
 log = get_logger("command_dispatch")
 
@@ -40,7 +40,7 @@ class CommandContext:
     """Runtime context passed to every command handler."""
     raw_input: str                        # full input including /command
     args: tuple[str, ...]                 # arguments after the command name
-    config: AppConfig | None = None       # current app config if available
+    config: ProgramSettings | None = None       # current app config if available
     cell_registry: MemoryCellRegistry | None = None  # memory cell registry
     transcript: tuple[Turn, ...] | None = None       # current transcript snapshot
     session_id: str | None = None         # current session id if available
@@ -78,7 +78,7 @@ def is_command(text: str) -> bool:
     return cmd_name in _COMMANDS
 
 
-def dispatch(text: str, *, config: AppConfig | None = None,
+def dispatch(text: str, *, config: ProgramSettings | None = None,
              cell_registry: MemoryCellRegistry | None = None,
              transcript: tuple[Turn, ...] | None = None,
              session_id: str | None = None) -> str:

@@ -209,12 +209,12 @@ class ProviderConfig:
 
 
 @dataclass(frozen=True, slots=True)
-class AppConfig:
+class ProgramSettings:
     """
     Application configuration — frozen to prevent accidental mutation.
 
     API keys are SecretStr — never leaked in repr or logs.
-    config_to_storable_dict() is the single call site for persistence.
+    settings_to_storable_dict() is the single call site for persistence.
 
     DEBT-05 resolved: all collection fields are now tuples for full
     deep-immutability on this frozen dataclass.
@@ -340,6 +340,77 @@ class WorkerConfigOverride:
     top_p_level: str | None = None      # TopPLevel string value
 
 
+@dataclass(slots=True)
+class ProgramState:
+    """Authoritative runtime state for the application process.
+
+    Lifecycle:
+    - Created ONCE at app boot.
+    - Persists for the full process lifetime.
+    - Session changes mutate fields inside this instance.
+    - Never recreated per session.
+
+    This class owns all transient runtime state that does NOT belong in
+    ProgramSettings (which owns persisted configuration).
+    """
+
+    # ── Session identity ─────────────────────────────────────────────
+    selected_session_id: str | None = None
+
+    # ── Run state ────────────────────────────────────────────────────
+    request_in_flight: bool = False
+    stop_requested: bool = False
+    auto_running: bool = False
+    auto_remaining: int = 0
+    last_provider: ProviderName | None = None
+
+    # ── Counters ─────────────────────────────────────────────────────
+    total_tokens: int = 0
+    total_input_tokens: int = 0
+    total_output_tokens: int = 0
+    total_cost_usd: float = 0.0
+    total_tts_input_tokens: int = 0
+    total_tts_cost_usd: float = 0.0
+
+    # ── Status ───────────────────────────────────────────────────────
+    status: str = "Idle"
+
+    # ── Dirty / pending indicators ───────────────────────────────────
+    settings_dirty: bool = False
+    pending_save: bool = False
+
+    # ── Bridge consensus tracking ────────────────────────────────────
+    bridge_stop_providers: set[str] = field(default_factory=set)
+
+    def reset_for_new_session(self) -> None:
+        """Reset counters and run state for a new or loaded session."""
+        self.total_tokens = 0
+        self.total_input_tokens = 0
+        self.total_output_tokens = 0
+        self.total_cost_usd = 0.0
+        self.total_tts_input_tokens = 0
+        self.total_tts_cost_usd = 0.0
+        self.bridge_stop_providers.clear()
+        self.request_in_flight = False
+        self.stop_requested = False
+        self.auto_running = False
+        self.auto_remaining = 0
+
+    def on_stop_requested(self) -> None:
+        """Mark that a stop has been requested."""
+        self.auto_running = False
+        self.auto_remaining = 0
+        self.stop_requested = True
+        self.status = "Stopped."
+
+    def mark_idle(self) -> None:
+        """Clear request-in-flight and stop flags."""
+        self.request_in_flight = False
+        self.stop_requested = False
+        if self.status.startswith("Requesting "):
+            self.status = "Idle"
+
+
 @dataclass(frozen=True, slots=True)
 class SessionInfo:
     id: str
@@ -390,8 +461,8 @@ def speaker_for_provider(provider: ProviderName) -> Speaker:
     return Speaker.GEMINI
 
 
-def config_to_storable_dict(cfg: AppConfig) -> dict[str, object]:
-    """Serialize AppConfig for JSON persistence. The only place raw key values are extracted."""
+def settings_to_storable_dict(cfg: ProgramSettings) -> dict[str, object]:
+    """Serialize ProgramSettings for JSON persistence. The only place raw key values are extracted."""
     return {
         "openai_key": cfg.openai_key.get_secret(),
         "anthropic_key": cfg.anthropic_key.get_secret(),
@@ -451,8 +522,8 @@ def parse_optional_nonnegative_float(raw: object) -> float | None:
     return parsed
 
 
-def config_from_dict(raw: dict[str, Any]) -> AppConfig:
-    """Deserialize AppConfig from stored dict. Never raises on missing keys."""
+def settings_from_dict(raw: dict[str, Any]) -> ProgramSettings:
+    """Deserialize ProgramSettings from stored dict. Never raises on missing keys."""
 
     def _str(key: str, default: str = "") -> str:
         v = raw.get(key, default)
@@ -499,7 +570,7 @@ def config_from_dict(raw: dict[str, Any]) -> AppConfig:
     except (TypeError, ValueError):
         max_spend = None
 
-    return AppConfig(
+    return ProgramSettings(
         openai_key=SecretStr(_str("openai_key")),
         anthropic_key=SecretStr(_str("anthropic_key")),
         gemini_key=SecretStr(_str("gemini_key")),

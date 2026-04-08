@@ -13,7 +13,7 @@ from pathlib import Path
 
 import pytest
 
-from core.types import AppConfig, SecretStr
+from core.types import ProgramSettings, SecretStr
 from persistence.config_store import (
     InsecureStorageWarning,
     SecretStorageUnavailableError,
@@ -100,7 +100,7 @@ class TestLoadConfig:
 
 class TestSaveConfig:
     def test_raises_when_no_storage_available_and_key_present(self) -> None:
-        cfg = AppConfig(openai_key=SecretStr("sk-mykey"))
+        cfg = ProgramSettings(openai_key=SecretStr("sk-mykey"))
         with pytest.raises(SecretStorageUnavailableError) as exc_info:
             save_config(cfg)
         assert "sk-mykey" not in str(exc_info.value)
@@ -108,7 +108,7 @@ class TestSaveConfig:
 
     def test_saves_non_key_fields_even_when_key_storage_unavailable(self) -> None:
         import persistence.config_store as cs
-        cfg = AppConfig(openai_key=SecretStr("sk-mykey"), openai_model="custom-model")
+        cfg = ProgramSettings(openai_key=SecretStr("sk-mykey"), openai_model="custom-model")
         import contextlib
         with contextlib.suppress(SecretStorageUnavailableError):
             save_config(cfg)
@@ -122,7 +122,7 @@ class TestSaveConfig:
     ) -> None:
         import persistence.config_store as cs
         monkeypatch.setenv("WORKBENCH_INSECURE_PLAINTEXT", "1")
-        cfg = AppConfig(openai_key=SecretStr("sk-insecure"))
+        cfg = ProgramSettings(openai_key=SecretStr("sk-insecure"))
 
         with warnings.catch_warnings(record=True) as caught:
             warnings.simplefilter("always")
@@ -143,7 +143,7 @@ class TestSaveConfig:
 
         import persistence.config_store as cs
         monkeypatch.setenv("WORKBENCH_INSECURE_PLAINTEXT", "1")
-        cfg = AppConfig(openai_key=SecretStr("sk-perm-test"))
+        cfg = ProgramSettings(openai_key=SecretStr("sk-perm-test"))
 
         with warnings.catch_warnings(record=True):
             warnings.simplefilter("always")
@@ -155,12 +155,12 @@ class TestSaveConfig:
 
     def test_no_key_no_error_when_keys_are_empty(self) -> None:
         """save_config does not raise when no keys are present."""
-        cfg = AppConfig()  # empty keys
+        cfg = ProgramSettings()  # empty keys
         path = save_config(cfg)
         assert path.exists()
 
     def test_error_message_never_contains_key(self) -> None:
-        cfg = AppConfig(openai_key=SecretStr("sk-supersecret"))
+        cfg = ProgramSettings(openai_key=SecretStr("sk-supersecret"))
         try:
             save_config(cfg)
         except SecretStorageUnavailableError as exc:

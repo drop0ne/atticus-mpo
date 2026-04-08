@@ -12,7 +12,7 @@ from pathlib import Path
 from core.errors import WorkbenchError
 from core.logging_config import get_logger
 from core.trace_context import trace_fields
-from core.types import AppConfig, SecretStr, config_from_dict, config_to_storable_dict
+from core.types import ProgramSettings, SecretStr, settings_from_dict, settings_to_storable_dict
 
 log = get_logger("config_store")
 
@@ -76,7 +76,7 @@ def _env_value(name: str) -> str:
 
 
 
-def load_config() -> AppConfig:
+def load_config() -> ProgramSettings:
     APP_DIR.mkdir(parents=True, exist_ok=True)
     raw: dict[str, object] = {}
     insecure_opted_in = _insecure_plaintext_opted_in()
@@ -88,7 +88,7 @@ def load_config() -> AppConfig:
             log.warning("Failed to read config file, using defaults: %s", exc)
             raw = {}
 
-    cfg = config_from_dict(raw)
+    cfg = settings_from_dict(raw)
 
     for env_name, key_name, attr_name, label in (
         ("ATTICUS_OPENAI_KEY", "openai_key", "openai_key", "OpenAI"),
@@ -130,9 +130,9 @@ def load_config() -> AppConfig:
 
 
 
-def save_config(cfg: AppConfig) -> Path:
+def save_config(cfg: ProgramSettings) -> Path:
     APP_DIR.mkdir(parents=True, exist_ok=True)
-    storable = config_to_storable_dict(cfg)
+    storable = settings_to_storable_dict(cfg)
 
     openai_from_env = bool(_env_value("ATTICUS_OPENAI_KEY"))
     anthropic_from_env = bool(_env_value("ATTICUS_ANTHROPIC_KEY"))
@@ -220,11 +220,11 @@ def _set_restrictive_permissions(path: Path) -> None:
 
 
 def _replace_key(
-    cfg: AppConfig,
+    cfg: ProgramSettings,
     openai: SecretStr | None = None,
     anthropic: SecretStr | None = None,
     gemini: SecretStr | None = None,
-) -> AppConfig:
+) -> ProgramSettings:
     from dataclasses import replace as dc_replace
 
     # Use explicit keyword args instead of **dict to satisfy mypy strict

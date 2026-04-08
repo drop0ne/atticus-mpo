@@ -9,7 +9,7 @@ filesystem, and network access. It is provided as a developer convenience
 tool with explicit deny-by-default posture.
 
 EXECUTION GATES (both must be satisfied to execute):
-  1. AppConfig.code_runner_enabled must be True
+  1. ProgramSettings.code_runner_enabled must be True
      (set via the UI checkbox — explicit per-session consent)
   2. ATTICUS_ENABLE_CODE_RUNNER=1 (or legacy WORKBENCH_ENABLE_CODE_RUNNER=1)
      environment variable must be set

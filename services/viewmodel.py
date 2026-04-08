@@ -5,7 +5,7 @@ UI-facing state model for Atticus.
 
 Purpose:
 - hold UI-observable state without any Tkinter dependency
-- translate raw widget values into typed AppConfig
+- translate raw widget values into typed ProgramSettings
 - own session-selection state and auto-bridge state transitions
 """
 from __future__ import annotations
@@ -23,7 +23,7 @@ from core.memory_cells import (
     list_memory_cells,
 )
 from core.types import (
-    AppConfig,
+    ProgramSettings,
     ProviderConfig,
     ProviderName,
     SecretStr,
@@ -108,7 +108,7 @@ class AutoBridgeDecision:
 
 @dataclass(slots=True)
 class WorkbenchViewModel:
-    config: AppConfig = field(default_factory=AppConfig)
+    config: ProgramSettings = field(default_factory=ProgramSettings)
     sessions: list[SessionInfo] = field(default_factory=list)
     selected_session_index: int | None = None
     selected_session_id: str | None = None
@@ -129,10 +129,10 @@ class WorkbenchViewModel:
     compiled_prompts: dict[str, str] = field(default_factory=dict)  # provider -> system_prompt
     max_bridge_turns: int = 6
 
-    def apply_config(self, cfg: AppConfig) -> None:
+    def apply_config(self, cfg: ProgramSettings) -> None:
         self.config = cfg
 
-    def build_config(self, raw: ViewConfigInput) -> AppConfig:
+    def build_config(self, raw: ViewConfigInput) -> ProgramSettings:
         try:
             starter = ProviderName(raw.starter_provider)
         except ValueError:
@@ -143,7 +143,7 @@ class WorkbenchViewModel:
             with contextlib.suppress(ValueError):
                 fallback_provider = ProviderName(raw.fallback_provider)
 
-        cfg = AppConfig(
+        cfg = ProgramSettings(
             openai_key=SecretStr(raw.openai_key.strip()),
             anthropic_key=SecretStr(raw.anthropic_key.strip()),
             gemini_key=SecretStr(raw.gemini_key.strip()),

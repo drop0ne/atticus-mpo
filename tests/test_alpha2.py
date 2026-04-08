@@ -15,10 +15,10 @@ import pytest
 from core.session import SessionState
 from core.types import (
     APP_VERSION,
-    AppConfig,
+    ProgramSettings,
     WorkerConfigOverride,
-    config_from_dict,
-    config_to_storable_dict,
+    settings_from_dict,
+    settings_to_storable_dict,
     parse_optional_nonnegative_float,
 )
 
@@ -31,47 +31,47 @@ class TestMaxSpendUsdConfig:
     """max_spend_usd must round-trip through config dict serialization."""
 
     def test_default_is_none(self) -> None:
-        cfg = AppConfig()
+        cfg = ProgramSettings()
         assert cfg.max_spend_usd is None
 
     def test_storable_dict_includes_max_spend(self) -> None:
-        cfg = AppConfig(max_spend_usd=10.50)
-        d = config_to_storable_dict(cfg)
+        cfg = ProgramSettings(max_spend_usd=10.50)
+        d = settings_to_storable_dict(cfg)
         assert d["max_spend_usd"] == 10.50
 
     def test_storable_dict_none_value(self) -> None:
-        cfg = AppConfig()
-        d = config_to_storable_dict(cfg)
+        cfg = ProgramSettings()
+        d = settings_to_storable_dict(cfg)
         assert d["max_spend_usd"] is None
 
     def test_roundtrip_with_value(self) -> None:
-        cfg = AppConfig(max_spend_usd=25.0)
-        d = config_to_storable_dict(cfg)
-        cfg2 = config_from_dict(d)
+        cfg = ProgramSettings(max_spend_usd=25.0)
+        d = settings_to_storable_dict(cfg)
+        cfg2 = settings_from_dict(d)
         assert cfg2.max_spend_usd == pytest.approx(25.0)
 
     def test_roundtrip_with_none(self) -> None:
-        cfg = AppConfig()
-        d = config_to_storable_dict(cfg)
-        cfg2 = config_from_dict(d)
+        cfg = ProgramSettings()
+        d = settings_to_storable_dict(cfg)
+        cfg2 = settings_from_dict(d)
         assert cfg2.max_spend_usd is None
 
     def test_from_dict_missing_key(self) -> None:
         """Missing max_spend_usd defaults to None."""
-        cfg = config_from_dict({})
+        cfg = settings_from_dict({})
         assert cfg.max_spend_usd is None
 
     def test_from_dict_empty_string(self) -> None:
-        cfg = config_from_dict({"max_spend_usd": ""})
+        cfg = settings_from_dict({"max_spend_usd": ""})
         assert cfg.max_spend_usd is None
 
     def test_from_dict_negative_ignored(self) -> None:
         """Negative values are invalid; parser should return None via safety."""
-        cfg = config_from_dict({"max_spend_usd": -5.0})
+        cfg = settings_from_dict({"max_spend_usd": -5.0})
         assert cfg.max_spend_usd is None
 
     def test_from_dict_zero_is_valid(self) -> None:
-        cfg = config_from_dict({"max_spend_usd": 0.0})
+        cfg = settings_from_dict({"max_spend_usd": 0.0})
         assert cfg.max_spend_usd == 0.0
 
 

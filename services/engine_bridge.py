@@ -10,8 +10,8 @@ from core.execution_plan import StopReason
 from core.logging_config import get_logger
 from core.templating import resolve_prompt_variables
 from core.types import (
-    AppConfig,
     ErrorMessage,
+    ProgramSettings,
     ProviderName,
     ResultMessage,
     StreamChunkMessage,
@@ -40,11 +40,11 @@ class UsageSnapshot:
 
 
 def resolve_prompt_config_for_request(
-    cfg: AppConfig,
+    cfg: ProgramSettings,
     provider_name: ProviderName,
     *,
     clipboard_text: str | None = None,
-) -> AppConfig:
+) -> ProgramSettings:
     """Return a per-request config snapshot with dynamic variables resolved.
 
     The underlying UI state remains unchanged. Only the request-bound config
@@ -78,7 +78,7 @@ class EngineTurnExecutor:
     def __init__(
         self,
         conversation_service: ConversationService,
-        config_getter: Callable[[], AppConfig],
+        config_getter: Callable[[], ProgramSettings],
         orchestrator_config_getter: Callable[[], OrchestratorConfig],
         cancel_requested: Callable[[], bool] | None = None,
         consensus_tracker: Callable[[str, bool], bool] | None = None,

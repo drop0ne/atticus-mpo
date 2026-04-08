@@ -18,12 +18,12 @@ from core.trace_context import bind_trace, current_trace, trace_fields
 from core.types import (
     APP_VERSION,
     SCHEMA_VERSION,
-    AppConfig,
+    ProgramSettings,
     Role,
     Speaker,
     Turn,
-    config_from_dict,
-    config_to_storable_dict,
+    settings_from_dict,
+    settings_to_storable_dict,
 )
 from persistence.migrations import CURRENT_VERSION, run_migrations
 from persistence.sqlite_store import SqliteStore
@@ -120,37 +120,37 @@ class TestTurnCostUsdAlignment:
 
 
 class TestDebt05TupleFields:
-    """DEBT-05: AppConfig collection fields must be tuples, not lists."""
+    """DEBT-05: ProgramSettings collection fields must be tuples, not lists."""
 
     def test_appconfig_fields_are_tuples(self) -> None:
-        cfg = AppConfig()
+        cfg = ProgramSettings()
         assert isinstance(cfg.active_plugins, tuple)
         assert isinstance(cfg.active_memory_cells, tuple)
         assert isinstance(cfg.enabled_providers, tuple)
         assert isinstance(cfg.participant_order, tuple)
 
-    def test_config_from_dict_returns_tuples(self) -> None:
+    def test_settings_from_dict_returns_tuples(self) -> None:
         raw = {
             "active_plugins": ["echo"],
             "active_memory_cells": ["atticus_identity_v1"],
             "enabled_providers": ["openai", "gemini"],
             "participant_order": ["gemini", "openai"],
         }
-        cfg = config_from_dict(raw)
+        cfg = settings_from_dict(raw)
         assert isinstance(cfg.active_plugins, tuple)
         assert cfg.active_plugins == ("echo",)
         assert isinstance(cfg.enabled_providers, tuple)
         assert cfg.enabled_providers == ("openai", "gemini")
 
-    def test_config_to_storable_dict_returns_lists(self) -> None:
+    def test_settings_to_storable_dict_returns_lists(self) -> None:
         """JSON serialization needs lists, not tuples."""
-        cfg = AppConfig()
-        d = config_to_storable_dict(cfg)
+        cfg = ProgramSettings()
+        d = settings_to_storable_dict(cfg)
         assert isinstance(d["active_plugins"], list)
         assert isinstance(d["enabled_providers"], list)
 
     def test_frozen_tuple_fields_reject_mutation(self) -> None:
-        cfg = AppConfig()
+        cfg = ProgramSettings()
         with pytest.raises(AttributeError):
             cfg.active_plugins = ("changed",)  # type: ignore[misc]
 
