@@ -236,13 +236,30 @@ class OpenAIBaseProvider(BaseProvider):
         self._last_input_tokens = final_input_tokens
         self._last_finish_reason = finish_reason
 
-        # P0-2: Log stream completion metadata for audit trail
+        # B4 Hotfix (P2/P3): Log stream completion with full diagnostic detail
         if cancelled:
-            log.info("OpenAI stream completed (cancelled): %d tokens, finish_reason=%s", token_count, finish_reason)
+            log.info(
+                "OpenAI stream cancelled: model=%s, tokens=%d, finish_reason=%s, text_len=%d",
+                model, token_count, finish_reason, len(full_text),
+            )
         elif finish_reason == "length":
-            log.warning("OpenAI stream truncated by token limit: %d tokens", token_count)
+            log.warning(
+                "OpenAI stream truncated by token limit: model=%s, tokens=%d, text_len=%d",
+                model, token_count, len(full_text),
+            )
+        elif finish_reason is None:
+            # B4 Hotfix (P2): finish_reason=None is suspicious — the provider
+            # should always report a stop reason for non-cancelled streams.
+            log.warning(
+                "OpenAI stream ended with finish_reason=None: model=%s, tokens=%d, "
+                "text_len=%d, input_tokens=%s — may indicate incomplete terminal signal",
+                model, token_count, len(full_text), final_input_tokens,
+            )
         else:
-            log.debug("OpenAI stream done: %d tokens, finish_reason=%s", token_count, finish_reason)
+            log.info(
+                "OpenAI stream done: model=%s, tokens=%d, finish_reason=%s, text_len=%d",
+                model, token_count, finish_reason, len(full_text),
+            )
 
         on_done(full_text, token_count)
 

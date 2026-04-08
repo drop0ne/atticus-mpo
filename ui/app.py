@@ -1100,9 +1100,24 @@ class DualLLMWorkbench(tk.Tk):
 
         After rendering, the ``committed_end`` Tk mark is moved so that
         ``_render_active_tail()`` knows where the stable region ends.
+
+        B4 Hotfix (P0): This method must NEVER be called while a stream
+        is actively pending.  If it is, the prior pattern of calling
+        cancel_stream() would kill the live stream mid-flight, causing
+        the duplication bug where preview fragments get tattooed into
+        the committed transcript.
         """
-        # Ensure pending stream state is clear — committed turns are canonical.
-        self._transcript_mgr.cancel_stream()
+        # B4 Hotfix (P0): Guard against render-during-stream.
+        # If a stream is active, do NOT cancel it — that kills live data.
+        # Instead, log a warning and return without touching the transcript.
+        if self._transcript_mgr.is_streaming:
+            log.warning(
+                "P0 guard: _render_transcript() called during active stream "
+                "(provider=%s, pending_len=%d) — skipping to prevent duplication",
+                self._transcript_mgr.active_provider,
+                len(self._transcript_mgr.pending_text),
+            )
+            return
         turns = self._svc.get_transcript()
 
         # A1.2: Remove stale preview content left by _render_active_tail()
@@ -1575,7 +1590,31 @@ class DualLLMWorkbench(tk.Tk):
         # Terminal state without explicit event (defensive)
         if session.state in _TERMINAL_STATES and not terminal_handled:
             self._persist_session_usage()
-            self._set_status("Request ended unexpectedly.")
+            # B4 Hotfix (P2): Replace generic message with diagnostic detail.
+            result = session.get_result()
+            if result is not None:
+                detail_parts = [
+                    f"provider={result.provider}",
+                    f"model={result.model_id}",
+                    f"finish_reason={result.finish_reason}",
+                    f"text_len={len(result.text)}",
+                    f"state={session.state.value}",
+                ]
+                if result.error:
+                    detail_parts.append(f"error={result.error}")
+                detail = ", ".join(detail_parts)
+                if result.text.strip() and not result.error:
+                    status_msg = (
+                        f"⚠ {result.provider} completed without explicit COMPLETED event "
+                        f"({detail})"
+                    )
+                else:
+                    status_msg = f"⚠ Request failed: {detail}"
+                log.warning("P2 terminal-without-event: %s", detail)
+            else:
+                status_msg = f"⚠ Request ended without result (state={session.state.value})"
+                log.warning("P2 terminal-without-event: no result, state=%s", session.state.value)
+            self._set_status(status_msg)
             self._finish_session_send()
             return
 
@@ -1591,16 +1630,19 @@ class DualLLMWorkbench(tk.Tk):
         self._active_session = None
         self._set_run_state(AppRunState.IDLE)
 
-        # A1.4: Retain partial text on manual stop.
-        # If a pending stream has non-empty text, finalize it into the
-        # transcript before _render_transcript() calls cancel_stream().
-        # If the pending text is empty (stop before first chunk), let
-        # _render_transcript() discard it — no empty assistant turn.
+        # A1.4 + B4 Hotfix (P0/P1): Clean up pending stream state.
+        # If a pending stream has non-empty text, finalize it so partial
+        # content is preserved.  If empty, cancel to prevent ghost entries.
         if self._transcript_mgr.is_streaming:
             partial = self._transcript_mgr.pending_text
             if partial.strip():
+                log.info(
+                    "P0: finalizing partial stream text (%d chars) in _finish_session_send",
+                    len(partial),
+                )
                 self._transcript_mgr.finalize_stream(token_count=0)
             else:
+                log.info("P0: cancelling empty pending stream in _finish_session_send")
                 self._transcript_mgr.cancel_stream()
 
         self._render_transcript()
@@ -3279,7 +3321,18 @@ class DualLLMWorkbench(tk.Tk):
             token_count = payload["token_count"]
 
             if msg_type == "stream_done":
-                self._svc.finalize_stream_turn(provider, text, token_count)
+                # B4 Hotfix (P0): Route through TranscriptManager to clear
+                # pending state.  Direct _svc.finalize_stream_turn() bypassed
+                # TranscriptManager, leaving stale pending preview.
+                if self._transcript_mgr.is_streaming:
+                    self._transcript_mgr.finalize_stream(token_count)
+                else:
+                    log.warning(
+                        "P0: stream_done received but no pending stream "
+                        "(provider=%s, text_len=%d) — committing directly",
+                        provider.value, len(text),
+                    )
+                    self._svc.finalize_stream_turn(provider, text, token_count)
             else:
                 self._svc.commit_result_turn(provider, text, token_count)
 

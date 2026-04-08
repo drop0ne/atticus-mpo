@@ -23,7 +23,12 @@ from providers.base import BaseProvider
 
 log = logging.getLogger(__name__)
 
-_DEFAULT_TIMEOUT = 120.0  # seconds
+# B4 Hotfix (P1): Dual timeout configuration for Ollama.
+# Connection/model-load can take 3-5 minutes for 20-27B models (cold load).
+# Mid-stream chunk stall should fail faster.
+_CONNECT_TIMEOUT = 360.0   # seconds — connection + model cold-load
+_STREAM_READ_TIMEOUT = 120.0  # seconds — max wait between stream chunks
+_SYNC_TIMEOUT = 360.0  # seconds — full sync request (includes model load)
 
 
 class OllamaProvider(BaseProvider):
@@ -97,7 +102,7 @@ class OllamaProvider(BaseProvider):
 
         url = f"{self._endpoint}/api/chat"
         try:
-            resp = httpx.post(url, json=payload, timeout=_DEFAULT_TIMEOUT)
+            resp = httpx.post(url, json=payload, timeout=_SYNC_TIMEOUT)
             resp.raise_for_status()
         except httpx.ConnectError as exc:
             raise ProviderError(
@@ -108,7 +113,10 @@ class OllamaProvider(BaseProvider):
                 f"Ollama returned HTTP {exc.response.status_code}: {exc.response.text[:200]}"
             ) from exc
         except httpx.TimeoutException as exc:
-            raise ProviderError(f"Ollama request timed out: {exc}") from exc
+            raise ProviderError(
+                f"Ollama timeout after {_SYNC_TIMEOUT:.0f}s (sync) for model={model} "
+                f"at {self._endpoint}: {exc}"
+            ) from exc
 
         data = resp.json()
         content = data.get("message", {}).get("content", "")
@@ -160,9 +168,18 @@ class OllamaProvider(BaseProvider):
         full_text = ""
         token_count = 0
 
+        # B4 Hotfix (P1): Dual timeout — generous connect for cold model load,
+        # shorter read timeout for mid-stream stalls.
+        timeout = httpx.Timeout(
+            connect=_CONNECT_TIMEOUT,
+            read=_STREAM_READ_TIMEOUT,
+            write=30.0,
+            pool=30.0,
+        )
+        stream_started = False
         try:
             with httpx.stream(
-                "POST", url, json=payload, timeout=_DEFAULT_TIMEOUT
+                "POST", url, json=payload, timeout=timeout,
             ) as resp:
                 resp.raise_for_status()
                 for line in resp.iter_lines():
@@ -180,6 +197,7 @@ class OllamaProvider(BaseProvider):
                     msg = chunk.get("message", {})
                     text = msg.get("content", "")
                     if text:
+                        stream_started = True
                         full_text += text
                         on_token(text)
 
@@ -198,7 +216,13 @@ class OllamaProvider(BaseProvider):
                 f"Ollama returned HTTP {exc.response.status_code}"
             ) from exc
         except httpx.TimeoutException as exc:
-            raise ProviderError(f"Ollama stream timed out: {exc}") from exc
+            # B4 Hotfix (P1): Detailed timeout with phase info
+            phase = "mid-stream" if stream_started else "connection/model-load"
+            timeout_val = _STREAM_READ_TIMEOUT if stream_started else _CONNECT_TIMEOUT
+            raise ProviderError(
+                f"Ollama timeout after {timeout_val:.0f}s ({phase}) "
+                f"for model={model} at {self._endpoint}: {exc}"
+            ) from exc
 
         if not token_count:
             log.warning("Ollama did not return token counts for model=%s", model)
