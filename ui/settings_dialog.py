@@ -130,7 +130,7 @@ class SettingsDialog(tk.Toplevel):
         self._draft_starter_var = tk.StringVar(value=cfg.starter_provider.value)
         self._draft_max_tokens_var = tk.IntVar(value=cfg.max_output_tokens)
         self._draft_context_turns_var = tk.IntVar(value=cfg.context_turns)
-        self._draft_auto_turns_var = tk.IntVar(value=getattr(cfg, "auto_turns", 6))
+        self._draft_auto_turns_var = tk.IntVar(value=cfg.max_bridge_turns)
         self._draft_stop_phrase_var = tk.StringVar(value=cfg.stop_phrase)
         self._draft_stream_var = tk.BooleanVar(value=cfg.stream)
         self._draft_fallback_provider_var = tk.StringVar(
@@ -775,6 +775,7 @@ class SettingsDialog(tk.Toplevel):
             starter_provider=ProviderName(self._draft_starter_var.get()),
             max_output_tokens=max(1, self._draft_max_tokens_var.get()),
             context_turns=max(1, self._draft_context_turns_var.get()),
+            max_bridge_turns=max(1, self._draft_auto_turns_var.get()),
             stop_phrase=self._draft_stop_phrase_var.get(),
             stream=self._draft_stream_var.get(),
             turn_policy=self._draft_turn_policy_var.get(),
@@ -791,18 +792,8 @@ class SettingsDialog(tk.Toplevel):
             ollama_pcfg=ollama_pcfg,
         )
 
-        # Hand off: persist + update ViewModel.
-        # auto_turns is ViewModel-only (not in ProgramSettings) — routed
-        # through the parent handoff boundary rather than mutated directly.
-        self._parent._apply_and_save_new_config(
-            new_cfg,
-            auto_turns=max(1, self._draft_auto_turns_var.get()),
-        )
-
-        # Sync parent Tk vars + UI from the new authoritative config.
-        # _apply_config handles all parent var syncing, policy/provider
-        # button state, and capability refresh — no duplicate calls needed.
-        self._parent._apply_config(new_cfg)
+        # Hand off: persist + sync all parent state in one call.
+        self._parent._apply_and_save_new_config(new_cfg)
 
         # Update snapshot so Cancel after Apply doesn't revert
         self._snapshot = self._parent._settings_ctrl.create_draft()

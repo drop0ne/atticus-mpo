@@ -461,6 +461,8 @@ class DualLLMWorkbench(tk.Tk):
         self.starter_var.set(cfg.starter_provider.value)
         self.max_tokens_var.set(cfg.max_output_tokens)
         self.context_turns_var.set(cfg.context_turns)
+        self.auto_turns_var.set(cfg.max_bridge_turns)
+        self._vm.max_bridge_turns = cfg.max_bridge_turns
         self.stop_phrase_var.set(cfg.stop_phrase)
         self.turn_policy_var.set(cfg.turn_policy)
         self.routing_mode_var.set(cfg.routing_mode)
@@ -588,27 +590,16 @@ class DualLLMWorkbench(tk.Tk):
         self._cfg = cfg
         return cfg
 
-    def _apply_and_save_new_config(
-        self,
-        new_cfg: ProgramSettings,
-        *,
-        auto_turns: int | None = None,
-    ) -> None:
+    def _apply_and_save_new_config(self, new_cfg: ProgramSettings) -> None:
         """Single handoff path for applying + persisting a new config.
 
         Used by SettingsDialog and DoD overlay to commit their draft state
         into the authoritative parent state in one explicit step.
         Calls _apply_config to fully sync all parent Tk vars and UI.
-
-        auto_turns is ViewModel-only (not in ProgramSettings).  When
-        provided, the parent updates its own Tk var and VM field.
         """
         self._settings_ctrl.commit_draft(new_cfg)
         self._settings_ctrl.save()
         self._apply_config(new_cfg)
-        if auto_turns is not None:
-            self.auto_turns_var.set(auto_turns)
-            self._vm.max_bridge_turns = auto_turns
 
     def _apply_coastal_theme(self) -> None:
         """Apply Coastal Blues accent theme via ttk.Style.
