@@ -231,7 +231,7 @@ class ConversationService:
             return starter
         with self._lock:
             for turn in reversed(self._transcript):
-                if turn.speaker in (Speaker.OPENAI, Speaker.ANTHROPIC, Speaker.GEMINI):
+                if turn.speaker in (Speaker.OPENAI, Speaker.ANTHROPIC, Speaker.GEMINI, Speaker.OLLAMA):
                     current = ProviderName(turn.speaker.value)
                     if current in active:
                         idx = active.index(current)
@@ -401,7 +401,7 @@ class ConversationService:
         with self._lock:
             snapshot = list(self._transcript)
         for turn in reversed(snapshot):
-            if turn.speaker in (Speaker.OPENAI, Speaker.ANTHROPIC, Speaker.GEMINI):
+            if turn.speaker in (Speaker.OPENAI, Speaker.ANTHROPIC, Speaker.GEMINI, Speaker.OLLAMA):
                 last_text = turn.text
                 break
 
