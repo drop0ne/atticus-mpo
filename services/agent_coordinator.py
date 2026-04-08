@@ -36,7 +36,7 @@ from collections.abc import Callable
 from core.logging_config import get_logger
 from core.session import SessionState, WorkerSession
 from core.trace_context import trace_fields
-from core.types import AppConfig, WorkerConfigOverride
+from core.types import ProgramSettings, WorkerConfigOverride
 from persistence.sqlite_store import SqliteStore
 from services.context_injection import fetch_and_format_context
 from services.distillation_service import DistillationService
@@ -65,7 +65,7 @@ class AgentCoordinator:
         store: SqliteStore,
         factory: WorkerFactory,
         registry: WorkerRegistry,
-        config_getter: Callable[[], AppConfig],
+        config_getter: Callable[[], ProgramSettings],
     ) -> None:
         self._store = store
         self._factory = factory

@@ -8,7 +8,7 @@ from pathlib import Path
 
 import pytest
 
-from core.types import AppConfig, ProviderName, SecretStr
+from core.types import ProgramSettings, ProviderName, SecretStr
 from persistence.sqlite_store import SqliteStore
 from services.conversation_service import ConversationService
 from services.viewmodel import WorkbenchViewModel
@@ -45,8 +45,8 @@ def _await_terminal_message(result_queue: queue.Queue[object], timeout: float = 
     return terminal
 
 
-def _make_config(*, stream: bool = False) -> AppConfig:
-    return AppConfig(
+def _make_config(*, stream: bool = False) -> ProgramSettings:
+    return ProgramSettings(
         openai_key=SecretStr("openai-key"),
         anthropic_key=SecretStr("anthropic-key"),
         stream=stream,

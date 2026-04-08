@@ -8,7 +8,7 @@ from unittest.mock import Mock
 import pytest
 
 from core.execution_plan import StopReason
-from core.types import AppConfig, ProviderName, SecretStr, WorkerMessage
+from core.types import ProgramSettings, ProviderName, SecretStr, WorkerMessage
 from services.engine_bridge import EngineTurnExecutor, resolve_prompt_config_for_request
 from services.loop_engine import TurnRequest
 from services.orchestrator import OrchestratorConfig, TurnPolicy
@@ -19,12 +19,12 @@ class FakeConversationService:
         self._producer = producer
         self.finalized: list[tuple[ProviderName, str, int]] = []
         self.committed: list[tuple[ProviderName, str, int]] = []
-        self.calls: list[tuple[ProviderName, AppConfig, OrchestratorConfig | None, bool, str]] = []
+        self.calls: list[tuple[ProviderName, ProgramSettings, OrchestratorConfig | None, bool, str]] = []
 
     def request_turn(
         self,
         provider: ProviderName,
-        cfg: AppConfig,
+        cfg: ProgramSettings,
         result_queue: queue.Queue[WorkerMessage],
         orch: OrchestratorConfig | None = None,
         *,
@@ -41,8 +41,8 @@ class FakeConversationService:
         self.committed.append((provider, text, token_count))
 
 
-def _cfg() -> AppConfig:
-    return AppConfig(openai_key=SecretStr("sk-test"), stop_phrase="[[STOP]]")
+def _cfg() -> ProgramSettings:
+    return ProgramSettings(openai_key=SecretStr("sk-test"), stop_phrase="[[STOP]]")
 
 
 def _orch() -> OrchestratorConfig:
@@ -354,7 +354,7 @@ class TestTelemetryExpansion:
 
 class TestDynamicPromptResolution:
     def test_request_config_resolves_provider_prompt_and_objective_without_mutating_source(self) -> None:
-        cfg = AppConfig(
+        cfg = ProgramSettings(
             openai_key=SecretStr("sk-test"),
             objective="Today is {{date}} on {{os}}.",
             openai_system_prompt="Clipboard: {{clipboard}}",
@@ -387,7 +387,7 @@ class TestDynamicPromptResolution:
                 "token_count": 1,
             })
 
-        cfg = AppConfig(
+        cfg = ProgramSettings(
             openai_key=SecretStr("sk-test"),
             objective="Objective {{clipboard}}",
             openai_system_prompt="System {{clipboard}}",

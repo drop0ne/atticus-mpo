@@ -1,7 +1,7 @@
 """tests/test_command_dispatch.py — operator command dispatch."""
 from __future__ import annotations
 
-from core.types import AppConfig, Role, Speaker, Turn
+from core.types import ProgramSettings, Role, Speaker, Turn
 from services.command_dispatch import (
     CommandContext,
     dispatch,
@@ -97,13 +97,13 @@ class TestDispatch:
         assert "not available" in result
 
     def test_knobs_with_config(self) -> None:
-        cfg = AppConfig()
+        cfg = ProgramSettings()
         result = dispatch("/knobs", config=cfg)
         assert "SAFEGUARD Knobs" in result
         assert "Turn policy:" in result
 
     def test_quantize_outputs_json(self) -> None:
-        cfg = AppConfig()
+        cfg = ProgramSettings()
         turns = (
             Turn(speaker=Speaker.USER, role=Role.USER, text="alpha"),
             Turn(speaker=Speaker.OPENAI, role=Role.ASSISTANT, text="beta"),
@@ -114,7 +114,7 @@ class TestDispatch:
         assert '"session_id": "sess-1"' in result
 
     def test_quantize_excludes_secrets(self) -> None:
-        cfg = AppConfig()
+        cfg = ProgramSettings()
         result = dispatch("/quantize", config=cfg)
         assert "openai_key" not in result
         assert "anthropic_key" not in result
@@ -158,7 +158,7 @@ class TestDispatch:
         assert "Context window utilization: unknown" in result
 
     def test_context_occam_reports_turn_count(self) -> None:
-        cfg = AppConfig(context_turns=10)
+        cfg = ProgramSettings(context_turns=10)
         turns = tuple(
             Turn(
                 speaker=Speaker.USER if i % 2 == 0 else Speaker.OPENAI,

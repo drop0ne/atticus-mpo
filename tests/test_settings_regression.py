@@ -1,7 +1,7 @@
 """Regression tests for v4.6.15a SettingsDialog hotfix (D124).
 
 Tests the two root-cause fixes without requiring a full Tkinter display:
-1. Frozen AppConfig participant_order must be updated via replace(), not direct assignment
+1. Frozen ProgramSettings participant_order must be updated via replace(), not direct assignment
 2. Routing-mode trace callback must accept Tk trace arguments (*args)
 """
 from __future__ import annotations
@@ -10,19 +10,19 @@ from dataclasses import FrozenInstanceError, replace
 
 import pytest
 
-from core.types import AppConfig
+from core.types import ProgramSettings
 
 
 class TestFrozenConfigParticipantOrder:
-    """D124 Fix 1: AppConfig.participant_order cannot be mutated directly."""
+    """D124 Fix 1: ProgramSettings.participant_order cannot be mutated directly."""
 
     def test_direct_assignment_raises_frozen_error(self) -> None:
-        cfg = AppConfig()
+        cfg = ProgramSettings()
         with pytest.raises(FrozenInstanceError):
             cfg.participant_order = ["gemini", "openai", "anthropic"]  # type: ignore[misc]
 
     def test_replace_updates_participant_order(self) -> None:
-        cfg = AppConfig()
+        cfg = ProgramSettings()
         new_order = ["gemini", "openai", "anthropic"]
         updated = replace(cfg, participant_order=new_order)
         assert updated.participant_order == new_order
@@ -30,7 +30,7 @@ class TestFrozenConfigParticipantOrder:
         assert cfg.participant_order == ("openai", "anthropic", "gemini")
 
     def test_replace_preserves_other_fields(self) -> None:
-        cfg = AppConfig(objective="Test objective", routing_mode="manual")
+        cfg = ProgramSettings(objective="Test objective", routing_mode="manual")
         updated = replace(cfg, participant_order=["anthropic"])
         assert updated.objective == "Test objective"
         assert updated.routing_mode == "manual"

@@ -58,8 +58,8 @@ from core.session import _TERMINAL_STATES, WorkerSession
 from core.types import (
     APP_VERSION,
     FRAMEWORK_VERSION,
-    AppConfig,
     ErrorMessage,
+    ProgramSettings,
     ProviderName,
     ResultMessage,
     SessionInfo,
@@ -68,16 +68,14 @@ from core.types import (
     StreamDoneMessage,
     Turn,
     WorkerMessage,
-    config_from_dict,
-    config_to_storable_dict,
+    settings_from_dict,
+    settings_to_storable_dict,
 )
 from core.work_chunk import WorkChunk
 from persistence.config_store import (
     InsecureStorageWarning,
     SecretStorageUnavailableError,
     key_storage_status,
-    load_config,
-    save_config,
 )
 from persistence.path_migration import ensure_atticus_dir
 from persistence.sqlite_store import SqliteStore
@@ -218,7 +216,14 @@ class DualLLMWorkbench(tk.Tk):
 
         if self._boot_ctrl:
             self._boot_ctrl.step(BootState.CONFIG_LOAD_START, "Loading provider configuration...")
-        self._cfg: AppConfig = load_config()
+        # B5: Controllers — concrete classes, no inheritance hierarchy
+        from services.catalog_controller import CatalogController
+        from services.settings_controller import SettingsController
+        from services.state_controller import StateController
+        self._settings_ctrl = SettingsController()
+        self._state_ctrl = StateController()
+        self._catalog_ctrl = CatalogController()
+        self._cfg: ProgramSettings = self._settings_ctrl.load()
         self._vm = WorkbenchViewModel(config=self._cfg)
         self._catalog = ModelCatalogService()
         if self._boot_ctrl:
@@ -409,7 +414,7 @@ class DualLLMWorkbench(tk.Tk):
         self._pack_ids: list[str] = []
         self._policy_desc_var = tk.StringVar()
 
-    def _apply_config(self, cfg: AppConfig) -> None:
+    def _apply_config(self, cfg: ProgramSettings) -> None:
         self._vm.apply_config(cfg)
         self.openai_key_var.set(cfg.openai_key.get_secret())
         self.anthropic_key_var.set(cfg.anthropic_key.get_secret())
@@ -550,7 +555,7 @@ class DualLLMWorkbench(tk.Tk):
             max_spend_usd=self.max_spend_var.get(),
         )
 
-    def _gather_config(self) -> AppConfig:
+    def _gather_config(self) -> ProgramSettings:
         raw = self._read_view_input()
         cfg = self._vm.build_config(raw)
         self._cfg = cfg
@@ -1378,7 +1383,7 @@ class DualLLMWorkbench(tk.Tk):
 
     # ── R3: Headless session send (D126) ─────────────────────────────────
 
-    def _start_session_send(self, provider: ProviderName, cfg: AppConfig) -> None:
+    def _start_session_send(self, provider: ProviderName, cfg: ProgramSettings) -> None:
         """Canonical send path: executes via WorkerSession (headless).
 
         The session runs in its daemon thread.  The parent polls
@@ -1614,7 +1619,7 @@ class DualLLMWorkbench(tk.Tk):
         self._svc.add_system_turn(f"[CMD] {result}")
         self._render_transcript()
 
-    def _validate_provider(self, provider: ProviderName, cfg: AppConfig) -> bool:
+    def _validate_provider(self, provider: ProviderName, cfg: ProgramSettings) -> bool:
         model = cfg.model_for(provider)
         if provider == ProviderName.OLLAMA:
             # Ollama is endpoint-based, not key-based
@@ -2160,7 +2165,7 @@ class DualLLMWorkbench(tk.Tk):
         self._vm.bridge_stop_providers.clear()
         self._start_session_send(ProviderName.OLLAMA, cfg)
 
-    def _available_participants(self, cfg: AppConfig) -> list[ProviderName]:
+    def _available_participants(self, cfg: ProgramSettings) -> list[ProviderName]:
         participants = [
             provider
             for provider in ProviderName
@@ -2759,7 +2764,7 @@ class DualLLMWorkbench(tk.Tk):
     def export_profile_no_secrets(self) -> None:
         """Export current config as JSON with API keys stripped."""
         cfg = self._gather_config()
-        profile = config_to_storable_dict(cfg)
+        profile = settings_to_storable_dict(cfg)
         # Strip secrets — replace key values with empty strings
         for key_field in ("openai_key", "anthropic_key", "gemini_key"):
             profile[key_field] = ""
@@ -2802,7 +2807,7 @@ class DualLLMWorkbench(tk.Tk):
             if not raw.get(key_field):
                 raw[key_field] = current_key
 
-        imported_cfg = config_from_dict(raw)
+        imported_cfg = settings_from_dict(raw)
         self._apply_config(imported_cfg)
         self._set_status(f"Profile imported ← {Path(target).name}")
 
@@ -2917,11 +2922,13 @@ class DualLLMWorkbench(tk.Tk):
 
     def save_current_config(self) -> None:
         cfg = self._gather_config()
+        # B5: Commit through SettingsController for authoritative persistence
+        self._settings_ctrl.commit_draft(cfg)
         try:
             import warnings
             with warnings.catch_warnings(record=True) as caught:
                 warnings.simplefilter("always", InsecureStorageWarning)
-                path = save_config(cfg)
+                path = self._settings_ctrl.save()
             if caught:
                 messagebox.showwarning(
                     "Insecure Storage",
@@ -3179,7 +3186,7 @@ class DualLLMWorkbench(tk.Tk):
             box.insert("1.0", compiled.system_prompt)
             box.config(state=tk.DISABLED)
 
-    def _start_turn(self, provider: ProviderName, cfg: AppConfig) -> None:
+    def _start_turn(self, provider: ProviderName, cfg: ProgramSettings) -> None:
         self._vm.begin_request(provider)
         self._sync_stop_button()
         self._set_status(self._vm.status)

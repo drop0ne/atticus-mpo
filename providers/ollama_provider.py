@@ -30,7 +30,7 @@ class OllamaProvider(BaseProvider):
     """Native Ollama provider adapter.
 
     The ``api_key`` parameter receives the Ollama endpoint URL
-    (e.g. ``http://localhost:11434``) via ``AppConfig.key_for(OLLAMA)``.
+    (e.g. ``http://localhost:11434``) via ``ProgramSettings.key_for(OLLAMA)``.
     """
 
     def __init__(self, api_key: str) -> None:

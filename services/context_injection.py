@@ -7,7 +7,7 @@ Fetches StoredMemoryCells linked to a session and formats them
 for injection into the parent's effective prompt context.
 
 Rules:
-- Does NOT mutate frozen MissionProfile or AppConfig.
+- Does NOT mutate frozen MissionProfile or ProgramSettings.
 - Returns a formatted string to be appended to the per-turn context.
 - Returns empty string when no memory cells exist (preserving baseline).
 - Format is stable and machine-auditable.
