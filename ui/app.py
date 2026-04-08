@@ -24,7 +24,7 @@ import queue
 import threading
 import tkinter as tk
 import uuid as _uuid
-from dataclasses import dataclass
+from dataclasses import dataclass, replace
 from enum import StrEnum
 from pathlib import Path
 from tkinter import filedialog, messagebox, scrolledtext, simpledialog, ttk
@@ -578,6 +578,27 @@ class DualLLMWorkbench(tk.Tk):
         self._cfg = cfg
         return cfg
 
+    def _apply_and_save_new_config(self, new_cfg: ProgramSettings) -> None:
+        """Single handoff path for applying + persisting a new config.
+
+        Used by SettingsDialog and DoD overlay to commit their draft state
+        into the authoritative parent state in one explicit step.
+        """
+        self._settings_ctrl.commit_draft(new_cfg)
+        self._settings_ctrl.save()
+        self._vm.apply_config(new_cfg)
+        # Sync the control-plane goal display if present
+        if hasattr(self, "_cp_goal_text"):
+            self._cp_goal_text.config(state=tk.NORMAL)
+            self._cp_goal_text.delete("1.0", tk.END)
+            self._cp_goal_text.insert("1.0", new_cfg.objective)
+            self._cp_goal_text.config(state=tk.DISABLED)
+        # Sync main-window objective text widget if present
+        if hasattr(self, "_objective_text"):
+            current = self._objective_text.get("1.0", "end-1c").strip()
+            if current != new_cfg.objective:
+                self._objective_text.delete("1.0", tk.END)
+                self._objective_text.insert("1.0", new_cfg.objective)
 
     def _apply_coastal_theme(self) -> None:
         """Apply Coastal Blues accent theme via ttk.Style.
@@ -2632,13 +2653,15 @@ class DualLLMWorkbench(tk.Tk):
     def _open_dod_overlay(self) -> None:
         """Open modal Conversation Setup / DoD overlay.
 
-        B4 Step 7 — transient + grab_set for modal behavior.
-        Contains DoD editor, base prompts, provider order, memory pack selector.
+        Strict Draft Pattern: all edits happen in local text widgets and a
+        local pack var.  Nothing is written to authoritative parent state
+        until Apply/Done calls _apply_and_save_new_config().
+        Cancel/close destroys the overlay without mutation.
         """
         overlay = tk.Toplevel(self)
         overlay.title("Conversation Setup — Definition of Done")
         overlay.transient(self)
-        # B4.1 Step 1: Preferred 1200x850, min 900x650, clamped to screen
+        # Preferred 1200x850, min 900x650, clamped to screen
         _PREF_W, _PREF_H, _MIN_W, _MIN_H, _MARGIN = 1200, 850, 900, 650, 40
         _sw = self.winfo_screenwidth()
         _sh = self.winfo_screenheight()
@@ -2654,6 +2677,9 @@ class DualLLMWorkbench(tk.Tk):
         py = self.winfo_y() + (self.winfo_height() - _oh) // 2
         overlay.geometry(f"+{max(0, px)}+{max(0, py)}")
         overlay.grab_set()
+
+        # Local draft var for memory pack (not bound to parent)
+        draft_pack_var = tk.StringVar(value=self.active_pack_var.get())
 
         nb = ttk.Notebook(overlay)
         nb.pack(fill="both", expand=True, padx=8, pady=(8, 0))
@@ -2724,11 +2750,11 @@ class DualLLMWorkbench(tk.Tk):
         ttk.Button(btn_frame, text="▲ Up", command=_move_up).pack(pady=2)
         ttk.Button(btn_frame, text="▼ Down", command=_move_down).pack(pady=2)
 
-        # --- Tab 4: Memory Cells ---
+        # --- Tab 4: Memory Cells (local draft var) ---
         cell_frame = ttk.Frame(nb, padding=8)
         nb.add(cell_frame, text="Memory Pack")
         ttk.Label(cell_frame, text="Active Pack:").pack(anchor="w", pady=(0, 4))
-        pack_combo = ttk.Combobox(cell_frame, textvariable=self.active_pack_var,
+        pack_combo = ttk.Combobox(cell_frame, textvariable=draft_pack_var,
                                   state="readonly", width=30)
         pack_names = [p.name for p in self._vm.available_packs()]
         pack_combo["values"] = pack_names
@@ -2739,20 +2765,16 @@ class DualLLMWorkbench(tk.Tk):
         footer.pack(fill="x", padx=8, pady=8)
 
         def _apply() -> None:
+            # Transfer draft state → parent in one step
             self.objective_var.set(goal_text.get("1.0", tk.END).strip())
             for attr, tw in prompt_widgets.items():
                 setattr(self, attr, tw.get("1.0", tk.END).strip())
+            self.active_pack_var.set(draft_pack_var.get())
             new_order = [str(order_lb.get(i)) for i in range(order_lb.size())]
-            from dataclasses import replace as _replace
-            self._vm.config = _replace(self._vm.config,
-                                       participant_order=tuple(new_order))
-            # Update control plane goal display
-            if hasattr(self, "_cp_goal_text"):
-                self._cp_goal_text.config(state=tk.NORMAL)
-                self._cp_goal_text.delete("1.0", tk.END)
-                self._cp_goal_text.insert("1.0", self.objective_var.get())
-                self._cp_goal_text.config(state=tk.DISABLED)
-            self._save_config_debounced()
+            # Build config and hand off through single parent path
+            cfg = self._gather_config()
+            cfg = replace(cfg, participant_order=tuple(new_order))
+            self._apply_and_save_new_config(cfg)
 
         def _done() -> None:
             _apply()
