@@ -583,25 +583,32 @@ class DualLLMWorkbench(tk.Tk):
         """Apply Coastal Blues accent theme via ttk.Style.
 
         B4 Step 8D — uses standard ttk.Style.configure/map only.
-        B4.1 Step 2 — active tab inversion: dark bg + white text for selected state.
-        Transcript background stays neutral for readability.
+        B4.1 Corrective — theme_use("clam") MUST be called before any widgets.
+        The Vista/Win32 theme ignores style.map() background overrides.
         """
         style = ttk.Style()
-        # Notebook tabs — B4.1: inverted active tab (dark bg, white text)
+        # CRITICAL: Set theme baseline before custom styling.
+        # Vista theme swallows style.map() background overrides for tabs.
+        try:
+            style.theme_use("clam")
+        except tk.TclError:
+            style.theme_use("default")
+
+        # Notebook tabs — inverted active: dark bg + white text for selected
         style.configure("TNotebook", background="#E1EEF5")
         style.configure("TNotebook.Tab",
-            background="#C5D9E8", foreground="#012A4A", padding=[10, 4])
+            background="#C5D9E8", foreground="#012A4A", padding=[10, 5])
         style.map("TNotebook.Tab",
-            background=[("selected", DEFAULT_TAB_COLORS["active_bg"]), ("active", "#A9D6E5")],
+            background=[("selected", DEFAULT_TAB_COLORS["active_bg"]), ("active", "#B8D4E8")],
             foreground=[("selected", DEFAULT_TAB_COLORS["active_fg"]), ("active", "#012A4A")])
 
-        # B4.1 Step 3: Provider-specific tab styles
+        # Provider-specific tab styles (for inner provider notebooks)
         for prov_name, colors in PROVIDER_COLORS.items():
             style_name = f"{prov_name}.TNotebook.Tab"
             style.configure(style_name,
-                background="#C5D9E8", foreground="#012A4A", padding=[10, 4])
+                background="#C5D9E8", foreground="#012A4A", padding=[10, 5])
             style.map(style_name,
-                background=[("selected", colors["active_bg"]), ("active", "#A9D6E5")],
+                background=[("selected", colors["active_bg"]), ("active", "#B8D4E8")],
                 foreground=[("selected", colors["active_fg"]), ("active", "#012A4A")])
         # Buttons
         style.configure("TButton",
