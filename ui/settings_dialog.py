@@ -605,6 +605,7 @@ class SettingsDialog(tk.Toplevel):
         self._txt_openai.insert("1.0", defaults.openai_system_prompt)
         self._txt_anthropic.insert("1.0", defaults.anthropic_system_prompt)
         self._txt_gemini.insert("1.0", defaults.gemini_system_prompt)
+        self._txt_ollama.insert("1.0", defaults.ollama_system_prompt)
 
     def _save_profile(self) -> None:
         self._profile_dir.mkdir(parents=True, exist_ok=True)
