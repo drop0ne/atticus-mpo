@@ -25,11 +25,12 @@ class TestSettingsSizing:
         assert "max(self.winfo_reqwidth(), 950)" not in src
         assert "max(self.winfo_reqheight(), 750)" not in src
 
-    def test_preferred_800x600(self) -> None:
+    def test_preferred_dialog_sizing(self) -> None:
         with open("ui/settings_dialog.py", "r", encoding="utf-8") as f:
             src = f.read()
-        assert "800" in src
-        assert "600" in src
+        # B4.1: upgraded to 1280x900 preferred, 900x650 min
+        assert "1280" in src
+        assert "900" in src
 
     def test_combo_sticky_w(self) -> None:
         with open("ui/settings_dialog.py", "r", encoding="utf-8") as f:
@@ -55,7 +56,8 @@ class TestCoastalBluesTheme:
     def test_uses_palette_colors(self) -> None:
         with open("ui/app.py", "r", encoding="utf-8") as f:
             src = f.read()
-        for color in ["#012A4A", "#2C7DA0", "#468FAF", "#89C2D9", "#A9D6E5"]:
+        # B4.1: updated palette — dark accent + inverted active tabs
+        for color in ["#012A4A", "#014F86", "#468FAF", "#C5D9E8", "#E1EEF5"]:
             assert color in src, f"Missing palette color {color}"
 
 

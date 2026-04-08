@@ -70,15 +70,18 @@ class SettingsDialog(tk.Toplevel):
 
         # Center on screen
         self.update_idletasks()
-        # B4 Step 8A: Preferred 800x600, clamped to screen bounds minus margin
-        _PREF_W, _PREF_H, _MARGIN = 800, 600, 40
+        # B4.1 Step 1: Preferred 1280x900, min 900x650, clamped to screen
+        _PREF_W, _PREF_H, _MIN_W, _MIN_H, _MARGIN = 1280, 900, 900, 650, 40
         sw = self.winfo_screenwidth()
         sh = self.winfo_screenheight()
-        w = min(_PREF_W, sw - 2 * _MARGIN)
-        h = min(_PREF_H, sh - 2 * _MARGIN)
+        cap_w = sw - 2 * _MARGIN
+        cap_h = sh - 2 * _MARGIN
+        w = min(max(_MIN_W, _PREF_W), cap_w)
+        h = min(max(_MIN_H, _PREF_H), cap_h)
         x = max(0, (sw - w) // 2)
         y = max(0, (sh - h) // 2)
         self.geometry(f"{w}x{h}+{x}+{y}")
+        self.minsize(_MIN_W, _MIN_H)
 
         self.protocol("WM_DELETE_WINDOW", self._on_close)
 
@@ -647,6 +650,7 @@ class SettingsDialog(tk.Toplevel):
         self._txt_openai.insert("1.0", defaults.openai_system_prompt)
         self._txt_anthropic.insert("1.0", defaults.anthropic_system_prompt)
         self._txt_gemini.insert("1.0", defaults.gemini_system_prompt)
+        self._txt_ollama.insert("1.0", defaults.ollama_system_prompt)
 
     def _save_profile(self) -> None:
         self._profile_dir.mkdir(parents=True, exist_ok=True)
