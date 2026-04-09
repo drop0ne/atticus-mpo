@@ -134,8 +134,8 @@ class TestOllamaTimeout:
 
     def test_timeout_values_increased(self) -> None:
         """Timeout constants must be >= 300s for connection/model-load."""
-        from providers.ollama_provider import _CONNECT_TIMEOUT, _STREAM_READ_TIMEOUT
-        assert _CONNECT_TIMEOUT >= 300
+        from providers.ollama_provider import _DEFAULT_TIMEOUT, _STREAM_READ_TIMEOUT
+        assert _DEFAULT_TIMEOUT >= 300
         assert _STREAM_READ_TIMEOUT >= 60
 
     def test_timeout_error_includes_model_and_endpoint(self) -> None:

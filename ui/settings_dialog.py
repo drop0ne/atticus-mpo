@@ -158,8 +158,11 @@ class SettingsDialog(tk.Toplevel):
         self._draft_gemini_key_var = tk.StringVar(value=cfg.gemini_key.get_secret())
         self._draft_ollama_endpoint_var = tk.StringVar(value=cfg.ollama_endpoint)
 
-        # Objective
-        self._draft_objective_var = tk.StringVar(value=cfg.objective)
+        # Objective — stored as plain string (text widget, not Tk var)
+        self._draft_objective: str = cfg.objective
+
+        # Ollama runtime timeout
+        self._draft_ollama_timeout_var = tk.StringVar(value=str(cfg.ollama_timeout_seconds))
 
         # Prompts — stored as plain strings (text widgets, not Tk vars)
         self._draft_prompt_openai: str = cfg.openai_system_prompt
@@ -533,6 +536,20 @@ class SettingsDialog(tk.Toplevel):
 
         self._draft_routing_mode_var.trace_add("write", _on_routing_selected)
 
+        # Row 11: Ollama runtime timeout
+        ttk.Label(parent, text="Ollama timeout (s)").grid(
+            row=11, column=0, sticky="w", pady=(8, 0),
+        )
+        ttk.Spinbox(
+            parent, from_=30, to=1800, increment=30,
+            textvariable=self._draft_ollama_timeout_var,
+        ).grid(row=11, column=1, sticky="ew", padx=(6, 12), pady=(8, 0))
+        ttk.Label(
+            parent,
+            text="Sync + connect/model-load timeout (default 360)",
+            foreground="#666", font=("", 8),
+        ).grid(row=11, column=2, columnspan=2, sticky="w", pady=(8, 0))
+
     # ── Local runtime helpers ────────────────────────────────────────
 
     def _on_pack_selected(self, _event: object = None) -> None:
@@ -619,18 +636,22 @@ class SettingsDialog(tk.Toplevel):
     def _build_prompts_tab(self, parent: ttk.Frame) -> None:
         for col in range(4):
             parent.columnconfigure(col, weight=1)
-        parent.rowconfigure(3, weight=1)
+        parent.rowconfigure(1, weight=1)  # objective text area
+        parent.rowconfigure(3, weight=3)  # base prompts (larger)
 
-        ttk.Label(parent, text="Objective", font=("", 9, "bold")).grid(
-            row=0, column=0, sticky="w", pady=(0, 4)
+        ttk.Label(parent, text="Session Goal / Objective", font=("", 9, "bold")).grid(
+            row=0, column=0, columnspan=2, sticky="w", pady=(0, 4)
         )
         ttk.Button(
             parent, text="[?] Supported Variables", width=22,
             command=self._show_variables_help,
         ).grid(row=0, column=2, sticky="e", pady=(0, 4))
-        # Bind to LOCAL draft objective var
-        ttk.Entry(parent, textvariable=self._draft_objective_var).grid(
-            row=1, column=0, columnspan=3, sticky="ew", pady=(0, 10)
+        # Multi-line objective editor (replaces former overlay Session Goal tab)
+        self._txt_objective = scrolledtext.ScrolledText(
+            parent, wrap=tk.WORD, height=4,
+        )
+        self._txt_objective.grid(
+            row=1, column=0, columnspan=4, sticky="nsew", pady=(0, 10),
         )
 
         headers = ["OpenAI Base Prompt", "Anthropic Base Prompt", "Gemini Base Prompt", "Ollama Base Prompt"]
@@ -685,7 +706,8 @@ class SettingsDialog(tk.Toplevel):
     # ── State sync ───────────────────────────────────────────────────
 
     def _load_current_values(self) -> None:
-        """Copy draft prompt values into text widgets."""
+        """Copy draft prompt / objective values into text widgets."""
+        self._txt_objective.insert("1.0", self._draft_objective)
         self._txt_openai.insert("1.0", self._draft_prompt_openai)
         self._txt_anthropic.insert("1.0", self._draft_prompt_anthropic)
         self._txt_gemini.insert("1.0", self._draft_prompt_gemini)
@@ -767,7 +789,8 @@ class SettingsDialog(tk.Toplevel):
             gemini_model=self._draft_gemini_model_var.get().strip(),
             ollama_model=self._draft_ollama_model_var.get().strip(),
             ollama_endpoint=self._draft_ollama_endpoint_var.get().strip() or "http://localhost:11434",
-            objective=self._draft_objective_var.get().strip(),
+            ollama_timeout_seconds=max(30.0, float(self._draft_ollama_timeout_var.get() or "360")),
+            objective=self._txt_objective.get("1.0", tk.END).strip(),
             openai_system_prompt=self._txt_openai.get("1.0", tk.END).strip(),
             anthropic_system_prompt=self._txt_anthropic.get("1.0", tk.END).strip(),
             gemini_system_prompt=self._txt_gemini.get("1.0", tk.END).strip(),
@@ -935,7 +958,7 @@ class SettingsDialog(tk.Toplevel):
         if not target:
             return
         payload = {
-            "objective": self._draft_objective_var.get().strip(),
+            "objective": self._txt_objective.get("1.0", tk.END).strip(),
             "openai_system_prompt": self._txt_openai.get("1.0", tk.END).strip(),
             "anthropic_system_prompt": self._txt_anthropic.get("1.0", tk.END).strip(),
             "gemini_system_prompt": self._txt_gemini.get("1.0", tk.END).strip(),
@@ -964,7 +987,8 @@ class SettingsDialog(tk.Toplevel):
             messagebox.showerror("Load Failed", "Profile must be a JSON object.", parent=self)
             return
         # Load profile into dialog draft fields (not parent authority)
-        self._draft_objective_var.set(str(raw.get("objective", "")))
+        self._txt_objective.delete("1.0", tk.END)
+        self._txt_objective.insert("1.0", str(raw.get("objective", "")))
         self._clear_prompts()
         self._txt_openai.insert("1.0", str(raw.get("openai_system_prompt", "")))
         self._txt_anthropic.insert("1.0", str(raw.get("anthropic_system_prompt", "")))

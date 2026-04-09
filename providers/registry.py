@@ -39,7 +39,12 @@ PROVIDER_CAPABILITIES: dict[ProviderName, ProviderCapabilities] = {
 _CATALOG = ModelCatalogService()
 
 
-def create_provider(api_key: SecretStr, model_option: ModelOption) -> BaseProvider:
+def create_provider(
+    api_key: SecretStr,
+    model_option: ModelOption,
+    *,
+    ollama_timeout_seconds: float = 360.0,
+) -> BaseProvider:
     log.debug(
         "create_provider: provider=%s model=%s thinking=%s exclusive_samplers=%s  %s",
         model_option.provider.value, model_option.model_id,
@@ -66,7 +71,7 @@ def create_provider(api_key: SecretStr, model_option: ModelOption) -> BaseProvid
         return GeminiStandardProvider(raw_key)
 
     if model_option.provider == ProviderName.OLLAMA:
-        return OllamaProvider(raw_key)
+        return OllamaProvider(raw_key, timeout_seconds=ollama_timeout_seconds)
 
     raise ProviderError(f"Unknown provider routing requested: {model_option.provider.value}")
 
@@ -75,6 +80,8 @@ def get_provider(
     name: ProviderName,
     api_key: str,
     model_id: str | None = None,
+    *,
+    ollama_timeout_seconds: float = 360.0,
 ) -> BaseProvider:
     """Backward-compatible factory wrapper.
 
@@ -84,7 +91,10 @@ def get_provider(
 
     resolved_model_id = model_id or ""
     model_option = _CATALOG.get_model_option(name, resolved_model_id)
-    return create_provider(SecretStr(api_key), model_option)
+    return create_provider(
+        SecretStr(api_key), model_option,
+        ollama_timeout_seconds=ollama_timeout_seconds,
+    )
 
 
 def get_capabilities(name: ProviderName) -> ProviderCapabilities:

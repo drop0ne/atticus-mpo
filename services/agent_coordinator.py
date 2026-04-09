@@ -234,6 +234,7 @@ class AgentCoordinator:
             context_turns=cfg.context_turns,
             stream=False,  # no streaming for distillation
             cell_ids=tuple(cfg.active_memory_cells),
+            ollama_timeout_seconds=cfg.ollama_timeout_seconds,
         )
 
     def _update_parent_cost(
