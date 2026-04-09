@@ -71,6 +71,7 @@ class ProviderTurnAdapter:
         context_turns: int,
         stream: bool,
         cell_ids: tuple[str, ...] = (),
+        ollama_timeout_seconds: float = 360.0,
     ) -> None:
         self._provider_name = provider_name
         self._api_key = api_key
@@ -80,6 +81,7 @@ class ProviderTurnAdapter:
         self._context_turns = context_turns
         self._stream = stream
         self._cell_ids = cell_ids
+        self._ollama_timeout_seconds = ollama_timeout_seconds
         self._model_option: ModelOption = _CATALOG.get_model_option(
             provider_name, model_id,
         )
@@ -141,7 +143,10 @@ class ProviderTurnAdapter:
             self._provider_name.value, self._model_id, self._stream, trace_fields(),
         )
         try:
-            client = create_provider(self._api_key, self._model_option)
+            client = create_provider(
+                self._api_key, self._model_option,
+                ollama_timeout_seconds=self._ollama_timeout_seconds,
+            )
 
             # beta.1.3: Resolve sampling through the mandatory envelope
             dispatch_config = self._resolve_dispatch_config()

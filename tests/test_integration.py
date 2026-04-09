@@ -66,7 +66,7 @@ def test_auto_bridge_alternates_providers(monkeypatch: pytest.MonkeyPatch, svc: 
     }
     monkeypatch.setattr(
         "services.conversation_service.create_provider",
-        lambda _api_key, model_option: provider_map[model_option.provider],
+        lambda _api_key, model_option, **_kw: provider_map[model_option.provider],
     )
 
     result_queue: queue.Queue[object] = queue.Queue()
@@ -106,7 +106,7 @@ def test_auto_bridge_stops_on_phrase(monkeypatch: pytest.MonkeyPatch, svc: Conve
     }
     monkeypatch.setattr(
         "services.conversation_service.create_provider",
-        lambda _api_key, model_option: provider_map[model_option.provider],
+        lambda _api_key, model_option, **_kw: provider_map[model_option.provider],
     )
 
     result_queue: queue.Queue[object] = queue.Queue()
@@ -142,7 +142,7 @@ def test_cancellation_mid_bridge(monkeypatch: pytest.MonkeyPatch, svc: Conversat
     }
     monkeypatch.setattr(
         "services.conversation_service.create_provider",
-        lambda _api_key, model_option: provider_map[model_option.provider],
+        lambda _api_key, model_option, **_kw: provider_map[model_option.provider],
     )
 
     result_queue: queue.Queue[object] = queue.Queue()

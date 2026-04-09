@@ -322,7 +322,10 @@ class ConversationService:
         try:
             model = cfg.model_for(provider)
             model_option = _MODEL_CATALOG.get_model_option(provider, model)
-            client = create_provider(cfg.key_for(provider), model_option)
+            client = create_provider(
+                cfg.key_for(provider), model_option,
+                ollama_timeout_seconds=cfg.ollama_timeout_seconds,
+            )
             p_cfg = cfg.pcfg_for(provider)
 
             # Resolve cell list (policy-aware)

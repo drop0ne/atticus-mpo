@@ -24,7 +24,7 @@ import queue
 import threading
 import tkinter as tk
 import uuid as _uuid
-from dataclasses import dataclass, replace
+from dataclasses import dataclass
 from enum import StrEnum
 from pathlib import Path
 from tkinter import filedialog, messagebox, scrolledtext, simpledialog, ttk
@@ -594,8 +594,8 @@ class DualLLMWorkbench(tk.Tk):
     def _apply_and_save_new_config(self, new_cfg: ProgramSettings) -> None:
         """Single handoff path for applying + persisting a new config.
 
-        Used by SettingsDialog and DoD overlay to commit their draft state
-        into the authoritative parent state in one explicit step.
+        Used by SettingsDialog to commit draft state into the authoritative
+        parent state in one explicit step.
         Calls _apply_config to fully sync all parent Tk vars and UI.
         """
         self._settings_ctrl.commit_draft(new_cfg)
@@ -742,10 +742,10 @@ class DualLLMWorkbench(tk.Tk):
         self._cp_goal_text = tk.Text(goal_frame, wrap=tk.WORD, height=4, state=tk.DISABLED, bg="#f5f5f5")
         self._cp_goal_text.pack(fill="both", expand=True)
 
-        # --- Conversation Setup Button ---
+        # --- Conversation Setup Button (opens canonical Settings dialog) ---
         ttk.Button(
             cp, text="Conversation Setup...",
-            command=self._open_dod_overlay,
+            command=self._open_settings,
         ).grid(row=5, column=0, sticky="ew", pady=(0, 4))
 
     def _build_menu_bar(self) -> None:
@@ -1501,6 +1501,7 @@ class DualLLMWorkbench(tk.Tk):
                 context_turns=cfg.context_turns,
                 stream=cfg.stream,
                 cell_ids=tuple(cfg.active_memory_cells),
+                ollama_timeout_seconds=cfg.ollama_timeout_seconds,
             )
 
             session = WorkerSession(chunk, profile, executor=adapter)
@@ -2391,6 +2392,7 @@ class DualLLMWorkbench(tk.Tk):
                 context_turns=cfg_snapshot.context_turns,
                 stream=cfg_snapshot.stream,
                 cell_ids=tuple(cfg_snapshot.active_memory_cells),
+                ollama_timeout_seconds=cfg_snapshot.ollama_timeout_seconds,
             )
 
         session = WorkerSession(
@@ -2487,6 +2489,7 @@ class DualLLMWorkbench(tk.Tk):
             context_turns=cfg.context_turns,
             stream=cfg.stream,
             cell_ids=tuple(cfg.active_memory_cells),
+            ollama_timeout_seconds=cfg.ollama_timeout_seconds,
         )
 
         session = WorkerSession(chunk, profile, executor=adapter)
@@ -2659,147 +2662,6 @@ class DualLLMWorkbench(tk.Tk):
         """Refresh compiled prompt in the preview window if it is open."""
         # Preview is opened on demand via button — nothing to do here unless open
 
-
-    def _open_dod_overlay(self) -> None:
-        """Open modal Conversation Setup / DoD overlay.
-
-        Strict Draft Pattern: all edits happen in local text widgets and a
-        local pack var.  Nothing is written to authoritative parent state
-        until Apply/Done calls _apply_and_save_new_config().
-        Cancel/close destroys the overlay without mutation.
-        """
-        overlay = tk.Toplevel(self)
-        overlay.title("Conversation Setup — Definition of Done")
-        overlay.transient(self)
-        # Preferred 1200x850, min 900x650, clamped to screen
-        _PREF_W, _PREF_H, _MIN_W, _MIN_H, _MARGIN = 1200, 850, 900, 650, 40
-        _sw = self.winfo_screenwidth()
-        _sh = self.winfo_screenheight()
-        _cap_w = _sw - 2 * _MARGIN
-        _cap_h = _sh - 2 * _MARGIN
-        _ow = min(max(_MIN_W, _PREF_W), _cap_w)
-        _oh = min(max(_MIN_H, _PREF_H), _cap_h)
-        overlay.geometry(f"{_ow}x{_oh}")
-        overlay.minsize(_MIN_W, _MIN_H)
-        # Center on parent
-        overlay.update_idletasks()
-        px = self.winfo_x() + (self.winfo_width() - _ow) // 2
-        py = self.winfo_y() + (self.winfo_height() - _oh) // 2
-        overlay.geometry(f"+{max(0, px)}+{max(0, py)}")
-        overlay.grab_set()
-
-        # Local draft var for memory pack (not bound to parent)
-        draft_pack_var = tk.StringVar(value=self.active_pack_var.get())
-
-        nb = ttk.Notebook(overlay)
-        nb.pack(fill="both", expand=True, padx=8, pady=(8, 0))
-
-        # --- Tab 1: Session Goal / DoD ---
-        goal_frame = ttk.Frame(nb, padding=8)
-        nb.add(goal_frame, text="Session Goal")
-        goal_frame.columnconfigure(0, weight=1)
-        goal_frame.rowconfigure(1, weight=1)
-        ttk.Label(goal_frame, text="Definition of Done / Objective:",
-                  style="Heading.TLabel").grid(row=0, column=0, sticky="w", pady=(0, 4))
-        goal_text = scrolledtext.ScrolledText(goal_frame, wrap=tk.WORD, height=8)
-        goal_text.grid(row=1, column=0, sticky="nsew")
-        goal_text.insert("1.0", self.objective_var.get())
-
-        # --- Tab 2: Base Prompts ---
-        prompts_frame = ttk.Frame(nb, padding=8)
-        nb.add(prompts_frame, text="Base Prompts")
-        prompt_nb = ttk.Notebook(prompts_frame)
-        prompt_nb.pack(fill="both", expand=True)
-        prompt_widgets: dict[str, scrolledtext.ScrolledText] = {}
-        for prov_label, attr in (
-            ("OpenAI", "_base_prompt_openai"),
-            ("Anthropic", "_base_prompt_anthropic"),
-            ("Gemini", "_base_prompt_gemini"),
-            ("Ollama", "_base_prompt_ollama"),
-        ):
-            pf = ttk.Frame(prompt_nb, padding=4)
-            prompt_nb.add(pf, text=prov_label)
-            pf.columnconfigure(0, weight=1)
-            pf.rowconfigure(0, weight=1)
-            tw = scrolledtext.ScrolledText(pf, wrap=tk.WORD)
-            tw.grid(row=0, column=0, sticky="nsew")
-            tw.insert("1.0", getattr(self, attr, ""))
-            prompt_widgets[attr] = tw
-
-        # --- Tab 3: Provider Order ---
-        order_frame = ttk.Frame(nb, padding=8)
-        nb.add(order_frame, text="Provider Order")
-        order_frame.columnconfigure(0, weight=1)
-        order_frame.rowconfigure(0, weight=1)
-        order_lb = tk.Listbox(order_frame, height=6, font=("Consolas", 10))
-        order_lb.grid(row=0, column=0, sticky="nsew")
-        current_order = list(getattr(self._vm.config, "participant_order",
-                                     ["openai", "anthropic", "gemini", "ollama"]))
-        for item in current_order:
-            order_lb.insert(tk.END, item)
-        btn_frame = ttk.Frame(order_frame)
-        btn_frame.grid(row=0, column=1, sticky="ns", padx=(4, 0))
-        def _move_up() -> None:
-            sel = order_lb.curselection()
-            if not sel or sel[0] == 0:
-                return
-            idx = sel[0]
-            val = order_lb.get(idx)
-            order_lb.delete(idx)
-            order_lb.insert(idx - 1, val)
-            order_lb.selection_set(idx - 1)
-        def _move_down() -> None:
-            sel = order_lb.curselection()
-            if not sel or sel[0] >= order_lb.size() - 1:
-                return
-            idx = sel[0]
-            val = order_lb.get(idx)
-            order_lb.delete(idx)
-            order_lb.insert(idx + 1, val)
-            order_lb.selection_set(idx + 1)
-        ttk.Button(btn_frame, text="▲ Up", command=_move_up).pack(pady=2)
-        ttk.Button(btn_frame, text="▼ Down", command=_move_down).pack(pady=2)
-
-        # --- Tab 4: Memory Cells (local draft var) ---
-        cell_frame = ttk.Frame(nb, padding=8)
-        nb.add(cell_frame, text="Memory Pack")
-        ttk.Label(cell_frame, text="Active Pack:").pack(anchor="w", pady=(0, 4))
-        pack_combo = ttk.Combobox(cell_frame, textvariable=draft_pack_var,
-                                  state="readonly", width=30)
-        pack_names = [p.name for p in self._vm.available_packs()]
-        pack_combo["values"] = pack_names
-        pack_combo.pack(anchor="w")
-
-        # --- Footer ---
-        footer = ttk.Frame(overlay)
-        footer.pack(fill="x", padx=8, pady=8)
-
-        def _apply() -> None:
-            # Transfer draft state → parent in one step
-            self.objective_var.set(goal_text.get("1.0", tk.END).strip())
-            for attr, tw in prompt_widgets.items():
-                setattr(self, attr, tw.get("1.0", tk.END).strip())
-            self.active_pack_var.set(draft_pack_var.get())
-            new_order = [str(order_lb.get(i)) for i in range(order_lb.size())]
-            # Build config and hand off through single parent path
-            cfg = self._gather_config()
-            cfg = replace(cfg, participant_order=tuple(new_order))
-            self._apply_and_save_new_config(cfg)
-
-        def _done() -> None:
-            _apply()
-            overlay.grab_release()
-            overlay.destroy()
-
-        def _cancel() -> None:
-            overlay.grab_release()
-            overlay.destroy()
-
-        ttk.Button(footer, text="Apply", command=_apply).pack(side="left", padx=4)
-        ttk.Button(footer, text="Done", command=_done).pack(side="left", padx=4)
-        ttk.Button(footer, text="Cancel", command=_cancel).pack(side="right", padx=4)
-
-        overlay.protocol("WM_DELETE_WINDOW", _cancel)
 
     def _open_settings(self) -> None:
         """Launch the Settings & Base Prompts dialog."""

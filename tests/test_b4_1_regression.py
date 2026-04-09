@@ -312,7 +312,7 @@ class TestSettingsMigrationChecklist:
 
     # Prompts and objective
     def test_objective(self) -> None:
-        assert "objective_var" in self.src
+        assert "_txt_objective" in self.src or "_draft_objective" in self.src
 
     def test_base_prompts(self) -> None:
         for txt in ("_txt_openai", "_txt_anthropic", "_txt_gemini", "_txt_ollama"):

@@ -132,6 +132,7 @@ class WorkerFactory:
                 context_turns=cfg.context_turns,
                 stream=cfg.stream,
                 cell_ids=tuple(cfg.active_memory_cells),
+                ollama_timeout_seconds=cfg.ollama_timeout_seconds,
             )
 
         # Build work chunk
