@@ -1233,9 +1233,14 @@ class DualLLMWorkbench(tk.Tk):
         path as committed turns.  The mark is stable across insertions
         (LEFT gravity), so rapid chunk arrivals cannot cause index drift
         or duplicate headers.
+
+        Epoch guard: captures the stream epoch before rendering and verifies
+        it is still current afterward.  A stale epoch means the stream was
+        finalized or a new stream started — the render is discarded.
         """
         if not self._transcript_mgr.is_streaming:
             return
+        epoch = self._transcript_mgr.stream_epoch
         pending_turn = self._transcript_mgr.get_renderable_turns()[-1]
         pending_idx = len(self._transcript_turn_ranges)
 
@@ -1243,6 +1248,10 @@ class DualLLMWorkbench(tk.Tk):
         # Delete from committed boundary to end of content (not tk.END,
         # which can include the implicit trailing newline).
         self.transcript_text.delete(self._committed_end_mark, "end-1c")
+        # Epoch check: if stream state changed, discard this render.
+        if self._transcript_mgr.stream_epoch != epoch:
+            self.transcript_text.config(state=tk.DISABLED)
+            return
         # Render through the canonical path — same formatting as DB turns.
         saved = list(self._transcript_turn_ranges)
         self._render_single_turn(pending_turn, pending_idx)
@@ -1533,6 +1542,9 @@ class DualLLMWorkbench(tk.Tk):
         session = self._active_session
         events = session.drain_events()
         terminal_handled = False
+        # Epoch snapshot: detect if another handler already finalized the
+        # stream during this poll cycle (prevents double-commit).
+        _epoch_at_poll_start = self._transcript_mgr.stream_epoch
 
         for event in events:
             etype = event.event_type
@@ -1565,10 +1577,22 @@ class DualLLMWorkbench(tk.Tk):
                     # Commit the turn — route through TranscriptManager
                     # if a pending stream is active, otherwise fall through
                     # to ConversationService directly (non-streamed turns).
+                    _epoch_now = self._transcript_mgr.stream_epoch
                     if self._transcript_mgr.is_streaming:
                         self._transcript_mgr.finalize_stream(output_tokens)
-                    else:
+                    elif _epoch_now == _epoch_at_poll_start:
+                        # No stream state change this cycle — safe direct commit
                         self._svc.finalize_stream_turn(provider_name, text, output_tokens)
+                    else:
+                        # Stream already finalized by another handler (e.g.
+                        # COMPLETED/_finish_session_send) — skip to prevent
+                        # double-commit duplication artifact.
+                        log.info(
+                            "TURN_COMPLETED: skipping commit — stream already "
+                            "finalized (epoch %d→%d, provider=%s, turn=%d)",
+                            _epoch_at_poll_start, _epoch_now,
+                            provider_str, turn_num,
+                        )
 
                     # Cost tracking
                     turn_cost = self._apply_cost_metrics(

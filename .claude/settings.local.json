@@ -71,7 +71,8 @@
       "Bash(python:*)",
       "Bash(xargs grep:*)",
       "Bash(grep -n \"class ViewConfigInput\" core/*.py ui/*.py services/*.py)",
-      "Bash(findstr /C:\"passed\" /C:\"failed\" /C:\"FAILED\")"
+      "Bash(findstr /C:\"passed\" /C:\"failed\" /C:\"FAILED\")",
+      "Bash(find . -path \"./.venv\" -prune -o -type f -name \"*.py\" -exec grep -l \"on_token\\\\|generate_stream\" {} \\\\;)"
     ]
   }
 }
