@@ -3,6 +3,7 @@ from __future__ import annotations
 
 from core.errors import ProviderError
 from core.logging_config import get_logger
+from core.trace_context import trace_fields
 from core.types import ProviderCapabilities, ProviderName, SecretStr
 from providers.anthropic_provider import AnthropicGuardedProvider, AnthropicLegacyProvider
 from providers.base import BaseProvider
@@ -39,6 +40,12 @@ _CATALOG = ModelCatalogService()
 
 
 def create_provider(api_key: SecretStr, model_option: ModelOption) -> BaseProvider:
+    log.debug(
+        "create_provider: provider=%s model=%s thinking=%s exclusive_samplers=%s  %s",
+        model_option.provider.value, model_option.model_id,
+        model_option.thinking_support, model_option.requires_mutually_exclusive_samplers,
+        trace_fields(),
+    )
     raw_key = api_key.get_secret()
     if not raw_key:
         raise ProviderError(f"API key missing for provider: {model_option.provider.value}")

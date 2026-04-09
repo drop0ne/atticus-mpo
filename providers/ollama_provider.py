@@ -11,17 +11,18 @@ Does NOT use the OpenAI-compatible shim.
 from __future__ import annotations
 
 import json
-import logging
 import threading
 from collections.abc import Callable
 
 import httpx
 
 from core.errors import ProviderError
+from core.logging_config import get_logger
+from core.trace_context import trace_fields
 from core.types import ProviderConfig, Turn
 from providers.base import BaseProvider
 
-log = logging.getLogger(__name__)
+log = get_logger("ollama_provider")
 
 # B4 Hotfix (P1): Dual timeout configuration for Ollama.
 # Connection/model-load can take 3-5 minutes for 20-27B models (cold load).
@@ -85,6 +86,7 @@ class OllamaProvider(BaseProvider):
         provider_config: ProviderConfig,
     ) -> tuple[str, int]:
         """Synchronous generation via POST /api/chat (stream=false)."""
+        log.debug("generate: model=%s context_turns=%d max_tokens=%d  %s", model, context_turns, max_output_tokens, trace_fields())
         if not model:
             raise ProviderError("Ollama model not configured")
 
@@ -128,7 +130,7 @@ class OllamaProvider(BaseProvider):
 
         token_count = eval_count if eval_count else 0
         if not token_count:
-            log.warning("Ollama did not return token counts for model=%s", model)
+            log.warning("Ollama did not return token counts for model=%s  %s", model, trace_fields())
 
         return content, token_count
 
@@ -149,6 +151,7 @@ class OllamaProvider(BaseProvider):
         stop_event: threading.Event,
     ) -> None:
         """Streaming generation via POST /api/chat with NDJSON lines."""
+        log.debug("generate_stream: model=%s context_turns=%d  %s", model, context_turns, trace_fields())
         if not model:
             raise ProviderError("Ollama model not configured")
 
@@ -225,6 +228,6 @@ class OllamaProvider(BaseProvider):
             ) from exc
 
         if not token_count:
-            log.warning("Ollama did not return token counts for model=%s", model)
+            log.warning("Ollama did not return token counts for model=%s  %s", model, trace_fields())
 
         on_done(full_text, token_count)
