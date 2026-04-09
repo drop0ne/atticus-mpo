@@ -4,6 +4,7 @@ import zipfile
 from pathlib import Path
 
 from core.logging_config import get_logger
+from core.trace_context import trace_fields
 
 log = get_logger("file_utils")
 
@@ -14,7 +15,7 @@ def safe_extract_zip(zip_path: Path, extract_to: Path) -> list[Path]:
     extract_to.mkdir(parents=True, exist_ok=True)
     extracted_files: list[Path] = []
 
-    log.debug("Extracting zip: %s → %s", zip_path, extract_to)
+    log.debug("Extracting zip: %s → %s  %s", zip_path.name, extract_to.name, trace_fields())
     with zipfile.ZipFile(zip_path, "r") as zf:
         for member in zf.infolist():
             member_path = (extract_to / member.filename).resolve()
@@ -30,4 +31,5 @@ def safe_extract_zip(zip_path: Path, extract_to: Path) -> list[Path]:
                 target.write(source.read())
             extracted_files.append(member_path)
 
+    log.info("Extracted %d files from %s  %s", len(extracted_files), zip_path.name, trace_fields())
     return extracted_files

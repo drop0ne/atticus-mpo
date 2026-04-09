@@ -29,7 +29,7 @@ import sqlite3
 from typing import Any
 
 from core.logging_config import get_logger
-from core.trace_context import current_trace
+from core.trace_context import current_trace, trace_fields
 from core.types import now_iso
 
 log = get_logger("audit_service")
@@ -40,6 +40,7 @@ class AuditService:
 
     def __init__(self, conn: sqlite3.Connection) -> None:
         self._conn = conn
+        log.info("AuditService initialized  %s", trace_fields())
 
     def record(
         self,
@@ -99,6 +100,7 @@ class AuditService:
         limit: int = 100,
     ) -> list[dict[str, Any]]:
         """Query audit records with optional filters."""
+        log.debug("query: action=%s session_id=%s limit=%d  %s", action, session_id, limit, trace_fields())
         clauses: list[str] = []
         params: list[str | int] = []
         if action is not None:

@@ -7,6 +7,7 @@ from collections.abc import Callable
 from typing import Any
 
 from core.logging_config import get_logger
+from core.trace_context import trace_fields
 
 log = get_logger("templating")
 
@@ -33,6 +34,8 @@ def resolve_prompt_variables(
     """
     if not text or "{{" not in text:
         return text
+    tags_found = _TAG_PATTERN.findall(text)
+    log.debug("resolve_prompt_variables: tags=%s  %s", [t.strip().lower() for t in tags_found], trace_fields())
 
     def get_clipboard() -> str:
         if clipboard_text is not None:
@@ -42,7 +45,7 @@ def resolve_prompt_variables(
         try:
             value = root_window.clipboard_get()
         except Exception:  # Tkinter clipboard — TclError or OS-level; must not crash template expansion (DEBT-02: Tkinter boundary)
-            log.debug("Clipboard access failed in template expansion", exc_info=True)
+            log.debug("Clipboard access failed in template expansion  %s", trace_fields(), exc_info=True)
             return "[Clipboard Empty]"
         if not isinstance(value, str) or not value:
             return "[Clipboard Empty]"
@@ -63,7 +66,7 @@ def resolve_prompt_variables(
         try:
             return str(resolver())
         except Exception:  # resolver is plugin-like — must not crash template expansion (DEBT-02: callback boundary)
-            log.debug("Template resolver failed for tag '%s'", tag, exc_info=True)
+            log.debug("Template resolver failed for tag '%s'  %s", tag, trace_fields(), exc_info=True)
             return f"[Error resolving {{ {tag} }}]"
 
     return _TAG_PATTERN.sub(match_replacer, text)

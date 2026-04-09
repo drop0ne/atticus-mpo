@@ -11,6 +11,7 @@ from __future__ import annotations
 
 from core.errors import PluginError
 from core.logging_config import get_logger
+from core.trace_context import trace_fields
 from core.types import PluginInfo
 from plugins.base import BasePlugin
 from plugins.builtins.code_runner_plugin import CodeRunnerPlugin
@@ -27,6 +28,7 @@ PLUGIN_REGISTRY: dict[str, type[BasePlugin]] = {
 
 
 def get_plugin(name: str) -> BasePlugin:
+    log.debug("get_plugin: name=%s  %s", name, trace_fields())
     cls = PLUGIN_REGISTRY.get(name)
     if cls is None:
         raise PluginError(f"Unknown plugin: {name!r}. Known: {sorted(PLUGIN_REGISTRY)}")
