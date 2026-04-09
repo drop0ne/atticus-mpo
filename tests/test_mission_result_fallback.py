@@ -9,27 +9,40 @@ from __future__ import annotations
 
 from core.results import MissionResult
 
+_SENTINEL = object()
+
 
 def _make_result(
     *,
     success: bool = True,
     discarded: bool = False,
     final_state: str = "completed",
-    report: str = "",
-    errors: tuple[str, ...] = (),
-    metrics: dict[str, object] | None = None,
+    report: object = _SENTINEL,
+    errors: object = _SENTINEL,
+    metrics: object = _SENTINEL,
 ) -> MissionResult:
-    return MissionResult(
-        session_id="test-sess",
-        chunk_id="test-chunk",
-        goal="test goal",
-        final_state=final_state,
-        success=success,
-        discarded=discarded,
-        report=report,
-        errors=errors,
-        metrics=metrics or {},
-    )
+    """Build a MissionResult with explicit control over None/missing fields.
+
+    Uses a sentinel default so callers can pass report=None, metrics=None,
+    or errors=None to test the absolute-minimum edge case.
+    """
+    kwargs: dict[str, object] = {
+        "session_id": "test-sess",
+        "chunk_id": "test-chunk",
+        "goal": "test goal",
+        "final_state": final_state,
+        "success": success,
+        "discarded": discarded,
+    }
+    if report is not _SENTINEL:
+        kwargs["report"] = report
+    if errors is not _SENTINEL:
+        kwargs["errors"] = errors
+    if metrics is not _SENTINEL:
+        kwargs["metrics"] = metrics
+    else:
+        kwargs["metrics"] = {}
+    return MissionResult(**kwargs)  # type: ignore[arg-type]
 
 
 # ── 1. Attribute contract: MissionResult must NOT have STR attributes ──────
@@ -99,11 +112,14 @@ class TestFallbackSourceRegression:
             src = f.read()
         assert "result.final_state" in src
 
-    def test_uses_metrics_get(self) -> None:
+    def test_uses_guarded_metrics_get(self) -> None:
+        """Metrics access must be guarded against None."""
         with open("ui/app.py", encoding="utf-8") as f:
             src = f.read()
-        assert 'result.metrics.get("provider"' in src
-        assert 'result.metrics.get("model_id"' in src
+        # The fallback path must guard metrics with `if _metrics`
+        assert '_metrics.get("provider"' in src
+        assert '_metrics.get("model_id"' in src
+        assert "if _metrics" in src
 
 
 # ── 3. Behavioral: safe handling of sparse MissionResult objects ───────────
@@ -168,3 +184,76 @@ class TestSparseMissionResultHandling:
         assert str(r.metrics.get("provider", "unknown")) == "ollama"
         assert str(r.metrics.get("model_id", "unknown")) == "gemma3:27b"
         assert r.final_state == "completed"
+
+
+# ── 4. Type-safety: None guards for Optional fields ───────────────────
+
+
+class TestNoneGuardTypeSafety:
+    """The fallback mapping must survive None values in Optional fields."""
+
+    def _run_mapping(self, result: MissionResult) -> dict[str, str]:
+        """Execute the exact attribute mapping lock from the fallback path.
+
+        This mirrors the code in _poll_active_session exactly.
+        Any TypeError/AttributeError here would crash the Tkinter callback.
+        """
+        _metrics = result.metrics
+        _provider = str(_metrics.get("provider", "unknown")) if _metrics else "unknown"
+        _model = str(_metrics.get("model_id", "unknown")) if _metrics else "unknown"
+        _report = result.report or ""
+        _errors = "; ".join(result.errors) if result.errors else ""
+        return {
+            "provider": _provider,
+            "model": _model,
+            "report": _report,
+            "errors": _errors,
+            "text_len": str(len(_report)),
+            "final_state": result.final_state,
+        }
+
+    def test_absolute_minimum_object(self) -> None:
+        """MANDATORY EDGE CASE: report=None, metrics=None, errors=[] simultaneously."""
+        r = _make_result(report=None, metrics=None, errors=())
+        m = self._run_mapping(r)
+        assert m["provider"] == "unknown"
+        assert m["model"] == "unknown"
+        assert m["report"] == ""
+        assert m["errors"] == ""
+        assert m["text_len"] == "0"
+
+    def test_metrics_none(self) -> None:
+        r = _make_result(metrics=None, report="some text")
+        m = self._run_mapping(r)
+        assert m["provider"] == "unknown"
+        assert m["model"] == "unknown"
+        assert m["text_len"] == "9"
+
+    def test_report_none(self) -> None:
+        r = _make_result(report=None)
+        m = self._run_mapping(r)
+        assert m["report"] == ""
+        assert m["text_len"] == "0"
+
+    def test_errors_none(self) -> None:
+        r = _make_result(errors=None)
+        m = self._run_mapping(r)
+        assert m["errors"] == ""
+
+    def test_all_none_simultaneously(self) -> None:
+        """Absolute worst case: every optional field is None."""
+        r = _make_result(report=None, metrics=None, errors=None)
+        m = self._run_mapping(r)
+        assert m["provider"] == "unknown"
+        assert m["model"] == "unknown"
+        assert m["report"] == ""
+        assert m["errors"] == ""
+        assert m["text_len"] == "0"
+        assert m["final_state"] == "completed"
+
+    def test_warning_log_source_check(self) -> None:
+        """Fallback path must emit warning-level anomaly log."""
+        with open("ui/app.py", encoding="utf-8") as f:
+            src = f.read()
+        assert "terminal-without-event anomaly" in src
+        assert "log.warning" in src

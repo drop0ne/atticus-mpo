@@ -1631,8 +1631,9 @@ class DualLLMWorkbench(tk.Tk):
                 # signal only — no additional turn commit needed.
                 result = session.get_result()
                 if result is not None and result.success:
-                    turns_completed = result.metrics.get("turns_completed", 0)
-                    total_out = result.metrics.get("output_tokens", 0)
+                    _m = result.metrics
+                    turns_completed = _m.get("turns_completed", 0) if _m else 0
+                    total_out = _m.get("output_tokens", 0) if _m else 0
                     log.info(
                         "Autonomous run COMPLETED: session_id=%s turns=%s tokens=%s",
                         self._svc.session_id, turns_completed, total_out,
@@ -1651,35 +1652,48 @@ class DualLLMWorkbench(tk.Tk):
         # Terminal state without explicit event (defensive)
         if session.state in _TERMINAL_STATES and not terminal_handled:
             self._persist_session_usage()
-            # B4 Hotfix (P2): Replace generic message with diagnostic detail.
-            # result is MissionResult — use its actual fields, not
-            # SessionTurnResult attributes (provider/model_id/text/error).
+            # P2 fallback: session reached a terminal state without an
+            # explicit COMPLETED/ERROR_RAISED event.  This is a lifecycle
+            # anomaly — log at WARNING level for diagnostics.
+            #
+            # result is MissionResult.  Use ONLY guaranteed fields and
+            # guard all Optional access (metrics, report, errors can be
+            # None in edge cases despite dataclass defaults).
             result = session.get_result()
             if result is not None:
-                _provider = str(result.metrics.get("provider", "unknown"))
-                _model = str(result.metrics.get("model_id", "unknown"))
+                _metrics = result.metrics
+                _provider = str(_metrics.get("provider", "unknown")) if _metrics else "unknown"
+                _model = str(_metrics.get("model_id", "unknown")) if _metrics else "unknown"
+                _report = result.report or ""
                 _errors = "; ".join(result.errors) if result.errors else ""
                 detail_parts = [
                     f"provider={_provider}",
                     f"model={_model}",
                     f"finish_reason={result.final_state}",
-                    f"text_len={len(result.report)}",
+                    f"text_len={len(_report)}",
                     f"state={session.state.value}",
                 ]
                 if _errors:
                     detail_parts.append(f"error={_errors}")
                 detail = ", ".join(detail_parts)
-                if result.report.strip() and not _errors:
+                if _report.strip() and not _errors:
                     status_msg = (
                         f"⚠ {_provider} completed without explicit COMPLETED event "
                         f"({detail})"
                     )
                 else:
                     status_msg = f"⚠ Request failed: {detail}"
-                log.warning("P2 terminal-without-event: %s", detail)
+                log.warning(
+                    "P2 terminal-without-event anomaly: %s  "
+                    "(expected TURN_COMPLETED did not arrive before terminal state)",
+                    detail,
+                )
             else:
                 status_msg = f"⚠ Request ended without result (state={session.state.value})"
-                log.warning("P2 terminal-without-event: no result, state=%s", session.state.value)
+                log.warning(
+                    "P2 terminal-without-event anomaly: no result, state=%s",
+                    session.state.value,
+                )
             self._set_status(status_msg)
             self._finish_session_send()
             return
