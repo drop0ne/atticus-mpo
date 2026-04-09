@@ -158,8 +158,8 @@ class ProviderTurnAdapter:
             # Reconstruct transcript as Turn objects for the provider
             transcript = _context_to_turns(transcript_context)
             log.debug(
-                "Dispatching to %s with %d context messages",
-                self._provider_name.value, len(transcript),
+                "Dispatching to %s with %d context messages  %s",
+                self._provider_name.value, len(transcript), trace_fields(),
             )
 
             if self._stream:

@@ -9,6 +9,7 @@ from typing import cast
 from core.execution_plan import StopReason
 from core.logging_config import get_logger
 from core.templating import resolve_prompt_variables
+from core.trace_context import trace_fields
 from core.types import (
     ErrorMessage,
     ProgramSettings,
@@ -51,6 +52,7 @@ def resolve_prompt_config_for_request(
     copy is modified so substitutions happen immediately before provider
     execution.
     """
+    log.debug("resolve_prompt_config: provider=%s objective_len=%d  %s", provider_name.value, len(cfg.objective), trace_fields())
     resolved_objective = resolve_prompt_variables(
         cfg.objective,
         clipboard_text=clipboard_text,
@@ -99,6 +101,7 @@ class EngineTurnExecutor:
         self._stream_callback = callback
 
     def __call__(self, request: TurnRequest) -> TurnExecutionResult:
+        log.debug("execute_turn: provider=%s turn=%d background=%s  %s", request.provider, request.turn_number, request.background_turn, trace_fields())
         started_at = time.monotonic()
         result_queue: queue.Queue[WorkerMessage] = queue.Queue()
         provider = request.provider
