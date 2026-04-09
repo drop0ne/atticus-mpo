@@ -26,6 +26,7 @@ else:
 
 from core.errors import ProviderAuthError, ProviderError, ProviderRateLimitError
 from core.logging_config import get_logger
+from core.trace_context import trace_fields
 from core.types import ProviderConfig, Role, Speaker, Turn
 from providers.base import MAX_CONTEXT_TURNS, BaseProvider
 
@@ -133,6 +134,7 @@ class GeminiBaseProvider(BaseProvider):
         context_turns: int,
         provider_config: ProviderConfig,
     ) -> tuple[str, int]:
+        log.debug("generate: model=%s max_tokens=%d  %s", model, max_output_tokens, trace_fields())
         resolved_model = _resolved_model(model)
         contents = _build_gemini_contents(transcript, objective, context_turns)
         try:
@@ -170,6 +172,7 @@ class GeminiBaseProvider(BaseProvider):
         on_done: Callable[[str, int], None],
         stop_event: threading.Event,
     ) -> None:
+        log.debug("generate_stream: model=%s  %s", model, trace_fields())
         resolved_model = _resolved_model(model)
         contents = _build_gemini_contents(transcript, objective, context_turns)
         try:
