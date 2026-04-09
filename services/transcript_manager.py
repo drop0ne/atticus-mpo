@@ -68,6 +68,7 @@ class TranscriptManager:
     def __init__(self, svc: ConversationService) -> None:
         self._svc = svc
         self._pending: PendingTurn | None = None
+        self._stream_epoch: int = 0
 
     # ── Stream lifecycle ─────────────────────────────────────────────
 
@@ -85,8 +86,9 @@ class TranscriptManager:
                 self._pending.provider.value,
             )
             self._pending = None
+        self._stream_epoch += 1
         self._pending = PendingTurn(provider=provider)
-        log.debug("begin_stream: %s  %s", provider.value, trace_fields())
+        log.debug("begin_stream: %s epoch=%d  %s", provider.value, self._stream_epoch, trace_fields())
 
     def append_chunk(self, chunk: str) -> None:
         """Append a streaming text chunk to the active pending turn."""
@@ -110,6 +112,7 @@ class TranscriptManager:
             log.error(msg)
             raise RuntimeError(msg)
         self._pending = None
+        self._stream_epoch += 1
 
         # B4 Hotfix (P0): Warn if finalizing with empty text
         if not pending.text.strip():
@@ -138,6 +141,7 @@ class TranscriptManager:
         if self._pending is not None:
             log.debug("cancel_stream: discarding %s  %s", self._pending.provider.value, trace_fields())
         self._pending = None
+        self._stream_epoch += 1
 
     # ── Unified read interface ───────────────────────────────────────
 
@@ -161,6 +165,15 @@ class TranscriptManager:
         if self._pending is None:
             return ""
         return self._pending.text
+
+    @property
+    def stream_epoch(self) -> int:
+        """Monotonic counter incremented on every stream state transition.
+
+        Used by callers to detect stale renders / double commits when
+        event processing order is ambiguous.
+        """
+        return self._stream_epoch
 
     @property
     def active_provider(self) -> ProviderName | None:
