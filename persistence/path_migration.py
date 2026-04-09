@@ -6,6 +6,7 @@ import shutil
 from pathlib import Path
 
 from core.logging_config import get_logger
+from core.trace_context import trace_fields
 
 log = get_logger("path_migration")
 
@@ -44,6 +45,8 @@ def ensure_atticus_dir() -> Path:
     atticus_dir = _canonical_dir()
     legacy_dir = _legacy_dir()
     marker_path = _marker_path()
+
+    log.debug("ensure_atticus_dir: checking existing=%s legacy=%s  %s", atticus_dir.exists(), legacy_dir.exists(), trace_fields())
 
     if atticus_dir.exists():
         with contextlib.suppress(OSError):
