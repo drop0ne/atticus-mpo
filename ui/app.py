@@ -1180,7 +1180,12 @@ class DualLLMWorkbench(tk.Tk):
             for idx in range(already, len(visible_turns)):
                 turn = visible_turns[idx]
                 self._render_single_turn(turn, idx)
-            self.transcript_text.mark_set(self._committed_end_mark, tk.END)
+            # Place mark at last actual character, not past it.
+            # tk.END lands one position past the implicit trailing newline,
+            # which makes the next delete(mark, "end-1c") a backwards no-op.
+            # "end-1c" keeps the mark AT the last character so cleanup is
+            # always a valid forward range or a same-position no-op.
+            self.transcript_text.mark_set(self._committed_end_mark, "end-1c")
             self.transcript_text.config(state=tk.DISABLED)
             self.transcript_text.see(tk.END)
             return
@@ -1191,7 +1196,8 @@ class DualLLMWorkbench(tk.Tk):
         self.transcript_text.delete("1.0", tk.END)
         for idx, turn in enumerate(visible_turns):
             self._render_single_turn(turn, idx)
-        self.transcript_text.mark_set(self._committed_end_mark, tk.END)
+        # Same invariant: mark at last actual character, not past it.
+        self.transcript_text.mark_set(self._committed_end_mark, "end-1c")
         self.transcript_text.config(state=tk.DISABLED)
         self.transcript_text.see(tk.END)
 
