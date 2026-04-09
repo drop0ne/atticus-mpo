@@ -136,3 +136,58 @@ class TestTranscriptManagerWithTrace:
         with bind_trace(session_id="smoke"):
             turns = mgr.get_renderable_turns()
             assert isinstance(turns, list)
+
+
+class TestWorkerTraceEnrichment:
+    """Verify worker thread trace is enriched with worker_id."""
+
+    def test_enriched_trace_includes_worker_id(self) -> None:
+        """Simulate the WorkerSession pattern: caller trace enriched with worker_id."""
+        from dataclasses import replace as _dc_replace
+
+        with bind_trace(session_id="parent-session", actor="operator") as caller_ctx:
+            enriched = _dc_replace(caller_ctx, worker_id="worker-abc123")
+            token = set_trace(enriched)
+            try:
+                fields = trace_fields()
+                assert fields["worker_id"] == "worker-abc123"
+                assert fields["session_id"] == "parent-session"
+                assert fields["actor"] == "operator"
+                assert fields["correlation_id"] == caller_ctx.correlation_id
+            finally:
+                reset_trace(token)
+
+    def test_enriched_trace_across_thread_boundary(self) -> None:
+        """Full thread-boundary simulation with worker_id enrichment."""
+        from dataclasses import replace as _dc_replace
+
+        captured: list[dict[str, str | None]] = []
+
+        with bind_trace(session_id="s1", actor="operator") as caller_ctx:
+            enriched = _dc_replace(caller_ctx, worker_id="w42")
+
+            def child() -> None:
+                token = set_trace(enriched)
+                try:
+                    captured.append(trace_fields())
+                finally:
+                    reset_trace(token)
+
+            t = threading.Thread(target=child)
+            t.start()
+            t.join()
+
+        assert len(captured) == 1
+        assert captured[0]["worker_id"] == "w42"
+        assert captured[0]["session_id"] == "s1"
+
+    def test_bind_trace_scope_covers_service_calls(self) -> None:
+        """Verify trace stays active through the entire with block body."""
+        result_inside: list[str | None] = []
+
+        with bind_trace(session_id="scoped"):
+            # Simulate service calls that run inside the with block
+            result_inside.append(current_trace().session_id)
+            result_inside.append(current_trace().session_id)
+
+        assert result_inside == ["scoped", "scoped"]

@@ -40,6 +40,7 @@ import threading
 import time
 import uuid
 from collections.abc import Callable
+from dataclasses import replace as _dc_replace
 from enum import StrEnum
 
 from core.events import (
@@ -266,8 +267,12 @@ class WorkerSession:
         Dispatches to _run_real() when an executor is available,
         or _run_stub() for the Phase 1 simulation loop.
         """
-        # Restore caller's trace context in the daemon thread
-        _trace_token = set_trace(self._caller_trace)
+        # Restore caller's trace context enriched with worker identity
+        _enriched_trace = _dc_replace(
+            self._caller_trace,
+            worker_id=self._session_id,
+        )
+        _trace_token = set_trace(_enriched_trace)
         try:
             self._set_state(SessionState.RUNNING)
             self._emit_status_changed(SessionState.RUNNING)
