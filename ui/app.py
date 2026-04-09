@@ -24,7 +24,7 @@ import queue
 import threading
 import tkinter as tk
 import uuid as _uuid
-from dataclasses import dataclass, replace
+from dataclasses import dataclass
 from enum import StrEnum
 from pathlib import Path
 from tkinter import filedialog, messagebox, scrolledtext, simpledialog, ttk
@@ -55,6 +55,7 @@ from core.memory_cells import (
 from core.profiles import MissionProfile
 from core.results import MissionResult
 from core.session import _TERMINAL_STATES, WorkerSession
+from core.trace_context import bind_trace
 from core.types import (
     APP_VERSION,
     FRAMEWORK_VERSION,
@@ -461,6 +462,8 @@ class DualLLMWorkbench(tk.Tk):
         self.starter_var.set(cfg.starter_provider.value)
         self.max_tokens_var.set(cfg.max_output_tokens)
         self.context_turns_var.set(cfg.context_turns)
+        self.auto_turns_var.set(cfg.max_bridge_turns)
+        self._vm.max_bridge_turns = cfg.max_bridge_turns
         self.stop_phrase_var.set(cfg.stop_phrase)
         self.turn_policy_var.set(cfg.turn_policy)
         self.routing_mode_var.set(cfg.routing_mode)
@@ -588,27 +591,16 @@ class DualLLMWorkbench(tk.Tk):
         self._cfg = cfg
         return cfg
 
-    def _apply_and_save_new_config(
-        self,
-        new_cfg: ProgramSettings,
-        *,
-        auto_turns: int | None = None,
-    ) -> None:
+    def _apply_and_save_new_config(self, new_cfg: ProgramSettings) -> None:
         """Single handoff path for applying + persisting a new config.
 
-        Used by SettingsDialog and DoD overlay to commit their draft state
-        into the authoritative parent state in one explicit step.
+        Used by SettingsDialog to commit draft state into the authoritative
+        parent state in one explicit step.
         Calls _apply_config to fully sync all parent Tk vars and UI.
-
-        auto_turns is ViewModel-only (not in ProgramSettings).  When
-        provided, the parent updates its own Tk var and VM field.
         """
         self._settings_ctrl.commit_draft(new_cfg)
         self._settings_ctrl.save()
         self._apply_config(new_cfg)
-        if auto_turns is not None:
-            self.auto_turns_var.set(auto_turns)
-            self._vm.max_bridge_turns = auto_turns
 
     def _apply_coastal_theme(self) -> None:
         """Apply Coastal Blues accent theme via ttk.Style.
@@ -750,10 +742,10 @@ class DualLLMWorkbench(tk.Tk):
         self._cp_goal_text = tk.Text(goal_frame, wrap=tk.WORD, height=4, state=tk.DISABLED, bg="#f5f5f5")
         self._cp_goal_text.pack(fill="both", expand=True)
 
-        # --- Conversation Setup Button ---
+        # --- Conversation Setup Button (opens canonical Settings dialog) ---
         ttk.Button(
             cp, text="Conversation Setup...",
-            command=self._open_dod_overlay,
+            command=self._open_settings,
         ).grid(row=5, column=0, sticky="ew", pady=(0, 4))
 
     def _build_menu_bar(self) -> None:
@@ -929,7 +921,7 @@ class DualLLMWorkbench(tk.Tk):
 
         btnf = ttk.Frame(inf)
         btnf.grid(row=1, column=0, sticky="ew", pady=(8, 0))
-        for i in range(9):
+        for i in range(10):
             btnf.columnconfigure(i, weight=1)
 
         btns = [
@@ -958,9 +950,9 @@ class DualLLMWorkbench(tk.Tk):
 
         self.stop_btn = ttk.Button(btnf, text="■ Stop", command=self.stop_auto, state=tk.DISABLED)
         self.stop_btn.grid(row=0, column=len(btns), sticky="ew", padx=3)
-        ttk.Button(btnf, text="Run plugin", command=self._run_active_plugins).grid(row=0, column=6, sticky="ew", padx=3)
-        ttk.Button(btnf, text="Clear Input", command=self._clear_input).grid(row=0, column=7, sticky="ew", padx=3)
-        ttk.Button(btnf, text="📎 Attach", command=self._attach_file).grid(row=0, column=8, sticky="ew", padx=3)
+        ttk.Button(btnf, text="Run plugin", command=self._run_active_plugins).grid(row=0, column=len(btns) + 1, sticky="ew", padx=3)
+        ttk.Button(btnf, text="Clear Input", command=self._clear_input).grid(row=0, column=len(btns) + 2, sticky="ew", padx=3)
+        ttk.Button(btnf, text="📎 Attach", command=self._attach_file).grid(row=0, column=len(btns) + 3, sticky="ew", padx=3)
 
         plugf = ttk.LabelFrame(bot, text="Plugins", padding=6)
         plugf.grid(row=2, column=0, sticky="ew", pady=(6, 0))
@@ -1035,12 +1027,14 @@ class DualLLMWorkbench(tk.Tk):
         name = simpledialog.askstring("New session", "Session name:", parent=self)
         if not name:
             return
-        sid = self._svc.new_session(name, self.objective_var.get())
-        # Persist the currently selected memory pack for this session
-        pack_id = self._get_active_pack_id()
-        if pack_id:
-            self._store.update_session_pack_id(sid, pack_id)
-        session = self._store.get_session(sid)
+        with bind_trace(actor="operator"):
+            log.info("New session requested: %r", name)
+            sid = self._svc.new_session(name, self.objective_var.get())
+            # Persist the currently selected memory pack for this session
+            pack_id = self._get_active_pack_id()
+            if pack_id:
+                self._store.update_session_pack_id(sid, pack_id)
+            session = self._store.get_session(sid)
         if session is None:
             self._set_status("Failed to create session.")
             return
@@ -1076,7 +1070,9 @@ class DualLLMWorkbench(tk.Tk):
         session = self._vm.select_session_index(session_index)
         if session is None:
             return
-        turns = self._svc.load_session(session.id)
+        with bind_trace(session_id=session.id, actor="operator"):
+            log.info("Loading session: %s", session.id)
+            turns = self._svc.load_session(session.id)
         self._vm.on_session_loaded(session, turns)
         self._restore_cost_state()
         self.objective_var.set(self._vm.config.objective)
@@ -1184,7 +1180,12 @@ class DualLLMWorkbench(tk.Tk):
             for idx in range(already, len(visible_turns)):
                 turn = visible_turns[idx]
                 self._render_single_turn(turn, idx)
-            self.transcript_text.mark_set(self._committed_end_mark, tk.END)
+            # Place mark at last actual character, not past it.
+            # tk.END lands one position past the implicit trailing newline,
+            # which makes the next delete(mark, "end-1c") a backwards no-op.
+            # "end-1c" keeps the mark AT the last character so cleanup is
+            # always a valid forward range or a same-position no-op.
+            self.transcript_text.mark_set(self._committed_end_mark, "end-1c")
             self.transcript_text.config(state=tk.DISABLED)
             self.transcript_text.see(tk.END)
             return
@@ -1195,7 +1196,8 @@ class DualLLMWorkbench(tk.Tk):
         self.transcript_text.delete("1.0", tk.END)
         for idx, turn in enumerate(visible_turns):
             self._render_single_turn(turn, idx)
-        self.transcript_text.mark_set(self._committed_end_mark, tk.END)
+        # Same invariant: mark at last actual character, not past it.
+        self.transcript_text.mark_set(self._committed_end_mark, "end-1c")
         self.transcript_text.config(state=tk.DISABLED)
         self.transcript_text.see(tk.END)
 
@@ -1237,9 +1239,14 @@ class DualLLMWorkbench(tk.Tk):
         path as committed turns.  The mark is stable across insertions
         (LEFT gravity), so rapid chunk arrivals cannot cause index drift
         or duplicate headers.
+
+        Epoch guard: captures the stream epoch before rendering and verifies
+        it is still current afterward.  A stale epoch means the stream was
+        finalized or a new stream started — the render is discarded.
         """
         if not self._transcript_mgr.is_streaming:
             return
+        epoch = self._transcript_mgr.stream_epoch
         pending_turn = self._transcript_mgr.get_renderable_turns()[-1]
         pending_idx = len(self._transcript_turn_ranges)
 
@@ -1247,6 +1254,10 @@ class DualLLMWorkbench(tk.Tk):
         # Delete from committed boundary to end of content (not tk.END,
         # which can include the implicit trailing newline).
         self.transcript_text.delete(self._committed_end_mark, "end-1c")
+        # Epoch check: if stream state changed, discard this render.
+        if self._transcript_mgr.stream_epoch != epoch:
+            self.transcript_text.config(state=tk.DISABLED)
+            return
         # Render through the canonical path — same formatting as DB turns.
         saved = list(self._transcript_turn_ranges)
         self._render_single_turn(pending_turn, pending_idx)
@@ -1471,52 +1482,57 @@ class DualLLMWorkbench(tk.Tk):
         main transcript.  On completion, the response is committed
         to ConversationService as a standard turn.
         """
-        chunk = WorkChunk(
-            chunk_id=_uuid.uuid4().hex[:12],
-            parent_job_id="manual-send",
-            title=f"Send: {provider.value}",
-            objective=cfg.objective,
-            context="",
-        )
+        # Trace context for this send — captured by WorkerSession.start()
+        # and propagated to the daemon thread.
+        with bind_trace(session_id=self._svc.session_id, actor="operator"):
+            chunk = WorkChunk(
+                chunk_id=_uuid.uuid4().hex[:12],
+                parent_job_id="manual-send",
+                title=f"Send: {provider.value}",
+                objective=cfg.objective,
+                context="",
+            )
 
-        profile = MissionProfile(
-            profile_id=_uuid.uuid4().hex[:12],
-            goal=cfg.objective,
-            provider=provider.value,
-            model=cfg.model_for(provider),
-            system_prompt=cfg.system_prompt_for(provider),
-            operator_seed_instructions="",
-            settings={
-                "max_output_tokens": cfg.max_output_tokens,
-                "context_turns": cfg.context_turns,
-                "stream": cfg.stream,
-            },
-        )
+            profile = MissionProfile(
+                profile_id=_uuid.uuid4().hex[:12],
+                goal=cfg.objective,
+                provider=provider.value,
+                model=cfg.model_for(provider),
+                system_prompt=cfg.system_prompt_for(provider),
+                operator_seed_instructions="",
+                settings={
+                    "max_output_tokens": cfg.max_output_tokens,
+                    "context_turns": cfg.context_turns,
+                    "stream": cfg.stream,
+                },
+            )
 
-        adapter = ProviderTurnAdapter(
-            provider_name=provider,
-            api_key=cfg.key_for(provider),
-            model_id=cfg.model_for(provider),
-            provider_config=cfg.pcfg_for(provider),
-            max_output_tokens=cfg.max_output_tokens,
-            context_turns=cfg.context_turns,
-            stream=cfg.stream,
-            cell_ids=tuple(cfg.active_memory_cells),
-        )
+            adapter = ProviderTurnAdapter(
+                provider_name=provider,
+                api_key=cfg.key_for(provider),
+                model_id=cfg.model_for(provider),
+                provider_config=cfg.pcfg_for(provider),
+                max_output_tokens=cfg.max_output_tokens,
+                context_turns=cfg.context_turns,
+                stream=cfg.stream,
+                cell_ids=tuple(cfg.active_memory_cells),
+                ollama_timeout_seconds=cfg.ollama_timeout_seconds,
+            )
 
-        session = WorkerSession(chunk, profile, executor=adapter)
+            session = WorkerSession(chunk, profile, executor=adapter)
 
-        self._set_run_state(AppRunState.WORKER_RUNNING)
-        self._active_session = session
-        self._last_run_mode = "manual_provider"
-        self._vm.begin_request(provider)
-        self._set_status(f"Sending to {provider.value}…")
+            self._set_run_state(AppRunState.WORKER_RUNNING)
+            self._active_session = session
+            self._last_run_mode = "manual_provider"
+            self._vm.begin_request(provider)
+            self._set_status(f"Sending to {provider.value}…")
 
-        if cfg.stream:
-            self._transcript_mgr.begin_stream(provider)
-            self._render_active_tail()
+            if cfg.stream:
+                self._transcript_mgr.begin_stream(provider)
+                self._render_active_tail()
 
-        session.start()
+            session.start()
+
         self._poll_active_session()
 
     def _poll_active_session(self) -> None:
@@ -1532,6 +1548,9 @@ class DualLLMWorkbench(tk.Tk):
         session = self._active_session
         events = session.drain_events()
         terminal_handled = False
+        # Epoch snapshot: detect if another handler already finalized the
+        # stream during this poll cycle (prevents double-commit).
+        _epoch_at_poll_start = self._transcript_mgr.stream_epoch
 
         for event in events:
             etype = event.event_type
@@ -1564,10 +1583,22 @@ class DualLLMWorkbench(tk.Tk):
                     # Commit the turn — route through TranscriptManager
                     # if a pending stream is active, otherwise fall through
                     # to ConversationService directly (non-streamed turns).
+                    _epoch_now = self._transcript_mgr.stream_epoch
                     if self._transcript_mgr.is_streaming:
                         self._transcript_mgr.finalize_stream(output_tokens)
-                    else:
+                    elif _epoch_now == _epoch_at_poll_start:
+                        # No stream state change this cycle — safe direct commit
                         self._svc.finalize_stream_turn(provider_name, text, output_tokens)
+                    else:
+                        # Stream already finalized by another handler (e.g.
+                        # COMPLETED/_finish_session_send) — skip to prevent
+                        # double-commit duplication artifact.
+                        log.info(
+                            "TURN_COMPLETED: skipping commit — stream already "
+                            "finalized (epoch %d→%d, provider=%s, turn=%d)",
+                            _epoch_at_poll_start, _epoch_now,
+                            provider_str, turn_num,
+                        )
 
                     # Cost tracking
                     turn_cost = self._apply_cost_metrics(
@@ -1626,30 +1657,55 @@ class DualLLMWorkbench(tk.Tk):
         # Terminal state without explicit event (defensive)
         if session.state in _TERMINAL_STATES and not terminal_handled:
             self._persist_session_usage()
-            # B4 Hotfix (P2): Replace generic message with diagnostic detail.
+            # P2 fallback: session reached a terminal state without an
+            # explicit COMPLETED/ERROR_RAISED event.  This is a lifecycle
+            # anomaly — log at WARNING so it is visible in diagnostics.
+            #
+            # result is MissionResult.  Guard metrics (may not be dict),
+            # report (may be None), and errors (may be None/empty) to
+            # ensure this Tk after() callback cannot raise.
             result = session.get_result()
             if result is not None:
+                _m = result.metrics
+                _provider = (
+                    str(_m.get("provider", "unknown"))
+                    if isinstance(_m, dict) else "unknown"
+                )
+                _model = (
+                    str(_m.get("model_id", "unknown"))
+                    if isinstance(_m, dict) else "unknown"
+                )
+                _report = result.report or ""
+                _errors = "; ".join(result.errors) if result.errors else ""
                 detail_parts = [
-                    f"provider={result.provider}",
-                    f"model={result.model_id}",
-                    f"finish_reason={result.finish_reason}",
-                    f"text_len={len(result.text)}",
+                    f"provider={_provider}",
+                    f"model={_model}",
+                    f"finish_reason={result.final_state}",
+                    f"text_len={len(_report)}",
                     f"state={session.state.value}",
                 ]
-                if result.error:
-                    detail_parts.append(f"error={result.error}")
+                if _errors:
+                    detail_parts.append(f"error={_errors}")
                 detail = ", ".join(detail_parts)
-                if result.text.strip() and not result.error:
+                if _report.strip() and not _errors:
                     status_msg = (
-                        f"⚠ {result.provider} completed without explicit COMPLETED event "
+                        f"⚠ {_provider} completed without explicit COMPLETED event "
                         f"({detail})"
                     )
                 else:
                     status_msg = f"⚠ Request failed: {detail}"
-                log.warning("P2 terminal-without-event: %s", detail)
+                log.warning(
+                    "P2 terminal-without-event anomaly: %s  "
+                    "(expected TURN_COMPLETED did not arrive before terminal state)",
+                    detail,
+                )
             else:
                 status_msg = f"⚠ Request ended without result (state={session.state.value})"
-                log.warning("P2 terminal-without-event: no result, state=%s", session.state.value)
+                log.warning(
+                    "P2 terminal-without-event anomaly: no result, state=%s  "
+                    "(session entered terminal state with no MissionResult)",
+                    session.state.value,
+                )
             self._set_status(status_msg)
             self._finish_session_send()
             return
@@ -2391,6 +2447,7 @@ class DualLLMWorkbench(tk.Tk):
                 context_turns=cfg_snapshot.context_turns,
                 stream=cfg_snapshot.stream,
                 cell_ids=tuple(cfg_snapshot.active_memory_cells),
+                ollama_timeout_seconds=cfg_snapshot.ollama_timeout_seconds,
             )
 
         session = WorkerSession(
@@ -2487,6 +2544,7 @@ class DualLLMWorkbench(tk.Tk):
             context_turns=cfg.context_turns,
             stream=cfg.stream,
             cell_ids=tuple(cfg.active_memory_cells),
+            ollama_timeout_seconds=cfg.ollama_timeout_seconds,
         )
 
         session = WorkerSession(chunk, profile, executor=adapter)
@@ -2659,147 +2717,6 @@ class DualLLMWorkbench(tk.Tk):
         """Refresh compiled prompt in the preview window if it is open."""
         # Preview is opened on demand via button — nothing to do here unless open
 
-
-    def _open_dod_overlay(self) -> None:
-        """Open modal Conversation Setup / DoD overlay.
-
-        Strict Draft Pattern: all edits happen in local text widgets and a
-        local pack var.  Nothing is written to authoritative parent state
-        until Apply/Done calls _apply_and_save_new_config().
-        Cancel/close destroys the overlay without mutation.
-        """
-        overlay = tk.Toplevel(self)
-        overlay.title("Conversation Setup — Definition of Done")
-        overlay.transient(self)
-        # Preferred 1200x850, min 900x650, clamped to screen
-        _PREF_W, _PREF_H, _MIN_W, _MIN_H, _MARGIN = 1200, 850, 900, 650, 40
-        _sw = self.winfo_screenwidth()
-        _sh = self.winfo_screenheight()
-        _cap_w = _sw - 2 * _MARGIN
-        _cap_h = _sh - 2 * _MARGIN
-        _ow = min(max(_MIN_W, _PREF_W), _cap_w)
-        _oh = min(max(_MIN_H, _PREF_H), _cap_h)
-        overlay.geometry(f"{_ow}x{_oh}")
-        overlay.minsize(_MIN_W, _MIN_H)
-        # Center on parent
-        overlay.update_idletasks()
-        px = self.winfo_x() + (self.winfo_width() - _ow) // 2
-        py = self.winfo_y() + (self.winfo_height() - _oh) // 2
-        overlay.geometry(f"+{max(0, px)}+{max(0, py)}")
-        overlay.grab_set()
-
-        # Local draft var for memory pack (not bound to parent)
-        draft_pack_var = tk.StringVar(value=self.active_pack_var.get())
-
-        nb = ttk.Notebook(overlay)
-        nb.pack(fill="both", expand=True, padx=8, pady=(8, 0))
-
-        # --- Tab 1: Session Goal / DoD ---
-        goal_frame = ttk.Frame(nb, padding=8)
-        nb.add(goal_frame, text="Session Goal")
-        goal_frame.columnconfigure(0, weight=1)
-        goal_frame.rowconfigure(1, weight=1)
-        ttk.Label(goal_frame, text="Definition of Done / Objective:",
-                  style="Heading.TLabel").grid(row=0, column=0, sticky="w", pady=(0, 4))
-        goal_text = scrolledtext.ScrolledText(goal_frame, wrap=tk.WORD, height=8)
-        goal_text.grid(row=1, column=0, sticky="nsew")
-        goal_text.insert("1.0", self.objective_var.get())
-
-        # --- Tab 2: Base Prompts ---
-        prompts_frame = ttk.Frame(nb, padding=8)
-        nb.add(prompts_frame, text="Base Prompts")
-        prompt_nb = ttk.Notebook(prompts_frame)
-        prompt_nb.pack(fill="both", expand=True)
-        prompt_widgets: dict[str, scrolledtext.ScrolledText] = {}
-        for prov_label, attr in (
-            ("OpenAI", "_base_prompt_openai"),
-            ("Anthropic", "_base_prompt_anthropic"),
-            ("Gemini", "_base_prompt_gemini"),
-            ("Ollama", "_base_prompt_ollama"),
-        ):
-            pf = ttk.Frame(prompt_nb, padding=4)
-            prompt_nb.add(pf, text=prov_label)
-            pf.columnconfigure(0, weight=1)
-            pf.rowconfigure(0, weight=1)
-            tw = scrolledtext.ScrolledText(pf, wrap=tk.WORD)
-            tw.grid(row=0, column=0, sticky="nsew")
-            tw.insert("1.0", getattr(self, attr, ""))
-            prompt_widgets[attr] = tw
-
-        # --- Tab 3: Provider Order ---
-        order_frame = ttk.Frame(nb, padding=8)
-        nb.add(order_frame, text="Provider Order")
-        order_frame.columnconfigure(0, weight=1)
-        order_frame.rowconfigure(0, weight=1)
-        order_lb = tk.Listbox(order_frame, height=6, font=("Consolas", 10))
-        order_lb.grid(row=0, column=0, sticky="nsew")
-        current_order = list(getattr(self._vm.config, "participant_order",
-                                     ["openai", "anthropic", "gemini", "ollama"]))
-        for item in current_order:
-            order_lb.insert(tk.END, item)
-        btn_frame = ttk.Frame(order_frame)
-        btn_frame.grid(row=0, column=1, sticky="ns", padx=(4, 0))
-        def _move_up() -> None:
-            sel = order_lb.curselection()
-            if not sel or sel[0] == 0:
-                return
-            idx = sel[0]
-            val = order_lb.get(idx)
-            order_lb.delete(idx)
-            order_lb.insert(idx - 1, val)
-            order_lb.selection_set(idx - 1)
-        def _move_down() -> None:
-            sel = order_lb.curselection()
-            if not sel or sel[0] >= order_lb.size() - 1:
-                return
-            idx = sel[0]
-            val = order_lb.get(idx)
-            order_lb.delete(idx)
-            order_lb.insert(idx + 1, val)
-            order_lb.selection_set(idx + 1)
-        ttk.Button(btn_frame, text="▲ Up", command=_move_up).pack(pady=2)
-        ttk.Button(btn_frame, text="▼ Down", command=_move_down).pack(pady=2)
-
-        # --- Tab 4: Memory Cells (local draft var) ---
-        cell_frame = ttk.Frame(nb, padding=8)
-        nb.add(cell_frame, text="Memory Pack")
-        ttk.Label(cell_frame, text="Active Pack:").pack(anchor="w", pady=(0, 4))
-        pack_combo = ttk.Combobox(cell_frame, textvariable=draft_pack_var,
-                                  state="readonly", width=30)
-        pack_names = [p.name for p in self._vm.available_packs()]
-        pack_combo["values"] = pack_names
-        pack_combo.pack(anchor="w")
-
-        # --- Footer ---
-        footer = ttk.Frame(overlay)
-        footer.pack(fill="x", padx=8, pady=8)
-
-        def _apply() -> None:
-            # Transfer draft state → parent in one step
-            self.objective_var.set(goal_text.get("1.0", tk.END).strip())
-            for attr, tw in prompt_widgets.items():
-                setattr(self, attr, tw.get("1.0", tk.END).strip())
-            self.active_pack_var.set(draft_pack_var.get())
-            new_order = [str(order_lb.get(i)) for i in range(order_lb.size())]
-            # Build config and hand off through single parent path
-            cfg = self._gather_config()
-            cfg = replace(cfg, participant_order=tuple(new_order))
-            self._apply_and_save_new_config(cfg)
-
-        def _done() -> None:
-            _apply()
-            overlay.grab_release()
-            overlay.destroy()
-
-        def _cancel() -> None:
-            overlay.grab_release()
-            overlay.destroy()
-
-        ttk.Button(footer, text="Apply", command=_apply).pack(side="left", padx=4)
-        ttk.Button(footer, text="Done", command=_done).pack(side="left", padx=4)
-        ttk.Button(footer, text="Cancel", command=_cancel).pack(side="right", padx=4)
-
-        overlay.protocol("WM_DELETE_WINDOW", _cancel)
 
     def _open_settings(self) -> None:
         """Launch the Settings & Base Prompts dialog."""
@@ -3112,7 +3029,7 @@ class DualLLMWorkbench(tk.Tk):
         """Return the text of the last provider (assistant) turn, or None."""
         turns = self._svc.get_transcript()
         for turn in reversed(turns):
-            if turn.speaker in (Speaker.OPENAI, Speaker.ANTHROPIC, Speaker.GEMINI):
+            if turn.speaker in (Speaker.OPENAI, Speaker.ANTHROPIC, Speaker.GEMINI, Speaker.OLLAMA):
                 text = turn.text.strip()
                 if text:
                     return text
@@ -3162,7 +3079,7 @@ class DualLLMWorkbench(tk.Tk):
     def _get_last_provider_turn_ranges(self, count: int) -> list[TranscriptTurnRange]:
         provider_ranges = [
             rng for rng in self._transcript_turn_ranges
-            if rng.speaker in (Speaker.OPENAI, Speaker.ANTHROPIC, Speaker.GEMINI) and rng.speak_text
+            if rng.speaker in (Speaker.OPENAI, Speaker.ANTHROPIC, Speaker.GEMINI, Speaker.OLLAMA) and rng.speak_text
         ]
         if count <= 0:
             return []

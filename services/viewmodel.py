@@ -22,6 +22,7 @@ from core.memory_cells import (
     list_cell_packs,
     list_memory_cells,
 )
+from core.trace_context import trace_fields
 from core.types import (
     ProgramSettings,
     ProviderConfig,
@@ -130,6 +131,11 @@ class WorkbenchViewModel:
     max_bridge_turns: int = 6
 
     def apply_config(self, cfg: ProgramSettings) -> None:
+        log.debug(
+            "apply_config: providers=%d stream=%s policy=%s objective_len=%d  %s",
+            len(cfg.enabled_providers), cfg.stream, cfg.turn_policy,
+            len(cfg.objective), trace_fields(),
+        )
         self.config = cfg
 
     def build_config(self, raw: ViewConfigInput) -> ProgramSettings:
@@ -263,6 +269,7 @@ class WorkbenchViewModel:
         )
 
     def set_turn_policy(self, policy: TurnPolicy) -> None:
+        log.info("set_turn_policy: %s → %s  %s", self.orchestrator.turn_policy, policy, trace_fields())
         """Update the orchestrator's turn policy (called from UI binding)."""
         self.orchestrator.turn_policy = policy
 
@@ -292,6 +299,7 @@ class WorkbenchViewModel:
         return self.sessions[self.selected_session_index]
 
     def on_session_created(self, session: SessionInfo) -> None:
+        log.info("on_session_created: %s  %s", session.id, trace_fields())
         self.selected_session_id = session.id
         self.total_tokens = 0
         self.total_input_tokens = 0
@@ -306,6 +314,7 @@ class WorkbenchViewModel:
             self.apply_pack(session.active_pack_id)
 
     def on_session_loaded(self, session: SessionInfo, turns: list[Turn]) -> None:
+        log.info("on_session_loaded: %s turns=%d  %s", session.id, len(turns), trace_fields())
         self.selected_session_id = session.id
         self.config = replace(self.config, objective=session.objective)
         fallback_tokens = sum(turn.token_count for turn in turns)
@@ -340,6 +349,7 @@ class WorkbenchViewModel:
         self.bridge_stop_providers.clear()
 
     def begin_request(self, provider: ProviderName) -> None:
+        log.debug("begin_request: provider=%s  %s", provider.value, trace_fields())
         self.request_in_flight = True
         self.stop_requested = False
         self.last_provider = provider
@@ -360,6 +370,7 @@ class WorkbenchViewModel:
         self.status = f"{provider.value} error: {error}"
 
     def mark_idle(self) -> None:
+        log.debug("mark_idle  %s", trace_fields())
         self.request_in_flight = False
         self.stop_requested = False
         if self.status.startswith("Requesting "):

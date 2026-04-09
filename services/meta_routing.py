@@ -144,7 +144,7 @@ def execute_routing_hook(
         )
         return parse_routing_response(text)
 
-    except Exception as exc:
+    except Exception as exc:  # DEBT-02: meta-routing hook — provider call failure must not crash routing
         log.warning("meta_routing hook failed: %s", exc)
         return RoutingDecision(
             success=False,

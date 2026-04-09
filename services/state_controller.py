@@ -15,8 +15,8 @@ Sprint: B5 — Settings / State / Catalog Consolidation
 """
 from __future__ import annotations
 
-import logging
-
+from core.logging_config import get_logger
+from core.trace_context import trace_fields
 from core.types import (
     ProgramState,
     ProviderName,
@@ -24,7 +24,7 @@ from core.types import (
     Turn,
 )
 
-log = logging.getLogger(__name__)
+log = get_logger("state_controller")
 
 
 class StateController:
@@ -44,7 +44,7 @@ class StateController:
         self._state.selected_session_id = session.id
         self._state.reset_for_new_session()
         self._state.status = f"New session: {session.name}"
-        log.info("State: new session %s", session.id)
+        log.info("State: new session %s  %s", session.id, trace_fields())
 
     def on_session_loaded(self, session: SessionInfo, turns: list[Turn]) -> None:
         """Restore state from a loaded session."""
@@ -62,7 +62,7 @@ class StateController:
         self._state.auto_running = False
         self._state.auto_remaining = 0
         self._state.status = f"Loaded: {session.name}  ({len(turns)} turns)"
-        log.info("State: loaded session %s (%d turns)", session.id, len(turns))
+        log.info("State: loaded session %s (%d turns)  %s", session.id, len(turns), trace_fields())
 
     def on_transcript_cleared(self) -> None:
         """Reset counters when transcript is cleared."""
@@ -73,6 +73,7 @@ class StateController:
 
     def begin_request(self, provider: ProviderName) -> None:
         """Mark the start of an API request."""
+        log.debug("State: begin_request provider=%s  %s", provider.value, trace_fields())
         self._state.request_in_flight = True
         self._state.stop_requested = False
         self._state.last_provider = provider
@@ -84,6 +85,7 @@ class StateController:
 
     def on_error(self, provider: ProviderName, error: str) -> None:
         """Handle a provider error."""
+        log.info("State: on_error provider=%s error_len=%d  %s", provider.value, len(error), trace_fields())
         self._state.request_in_flight = False
         self._state.auto_running = False
         self._state.auto_remaining = 0
@@ -92,6 +94,7 @@ class StateController:
 
     def mark_idle(self) -> None:
         """Clear request-in-flight state."""
+        log.debug("State: mark_idle  %s", trace_fields())
         self._state.mark_idle()
 
     # ── Counter updates ──────────────────────────────────────────────

@@ -40,6 +40,7 @@ import threading
 import time
 import uuid
 from collections.abc import Callable
+from dataclasses import replace as _dc_replace
 from enum import StrEnum
 
 from core.events import (
@@ -56,6 +57,7 @@ from core.logging_config import get_logger
 from core.profiles import MissionProfile
 from core.results import MissionResult
 from core.session_executor import SessionTurnExecutor
+from core.trace_context import current_trace, reset_trace, set_trace, trace_fields
 from core.work_chunk import WorkChunk
 
 # Type alias: given a provider name string, returns an executor for that provider
@@ -194,6 +196,9 @@ class WorkerSession:
         self._emit(SESSION_STARTED, {"chunk_id": self._chunk.chunk_id})
         self._emit_status_changed(SessionState.STARTING)
 
+        # Capture caller's trace context for thread-boundary propagation
+        self._caller_trace = current_trace()
+
         self._thread = threading.Thread(
             target=self._run, name=f"worker-{self._session_id}", daemon=True,
         )
@@ -262,6 +267,12 @@ class WorkerSession:
         Dispatches to _run_real() when an executor is available,
         or _run_stub() for the Phase 1 simulation loop.
         """
+        # Restore caller's trace context enriched with worker identity
+        _enriched_trace = _dc_replace(
+            self._caller_trace,
+            worker_id=self._session_id,
+        )
+        _trace_token = set_trace(_enriched_trace)
         try:
             self._set_state(SessionState.RUNNING)
             self._emit_status_changed(SessionState.RUNNING)
@@ -288,6 +299,8 @@ class WorkerSession:
                 report="",
                 errors=(error_msg,),
             )
+        finally:
+            reset_trace(_trace_token)
 
     def _run_real(self) -> None:
         """Real provider-backed execution path.
@@ -452,6 +465,12 @@ class WorkerSession:
             total_output_tokens += result.output_tokens
             last_provider = result.provider
             last_model = result.model_id
+
+            log.info(
+                "Turn complete: provider=%s model=%s tokens=%d turn=%d  %s",
+                result.provider, result.model_id, result.output_tokens,
+                turn_count, trace_fields(),
+            )
 
             # D132: Emit TURN_COMPLETED for incremental persistence —
             # the parent commits this turn to the DB before the next
@@ -663,6 +682,7 @@ class WorkerSession:
         self._set_state(SessionState.COMPLETED)
         self._emit_status_changed(SessionState.COMPLETED)
         self._emit(COMPLETED, {"report": report})
+        log.info("Session completed: turns=%d tokens=%d  %s", turn_count, total_output_tokens, trace_fields())
 
     def _run_stub(self) -> None:
         """Stubbed simulation loop (Phase 1 preserved).

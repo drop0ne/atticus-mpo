@@ -229,9 +229,10 @@ class ConversationService:
         active = participants or [ProviderName.OPENAI, ProviderName.ANTHROPIC]
         if not active:
             return starter
+        log.debug("next_bridge_provider: starter=%s participants=%d  %s", starter.value, len(active), trace_fields())
         with self._lock:
             for turn in reversed(self._transcript):
-                if turn.speaker in (Speaker.OPENAI, Speaker.ANTHROPIC, Speaker.GEMINI):
+                if turn.speaker in (Speaker.OPENAI, Speaker.ANTHROPIC, Speaker.GEMINI, Speaker.OLLAMA):
                     current = ProviderName(turn.speaker.value)
                     if current in active:
                         idx = active.index(current)
@@ -321,7 +322,10 @@ class ConversationService:
         try:
             model = cfg.model_for(provider)
             model_option = _MODEL_CATALOG.get_model_option(provider, model)
-            client = create_provider(cfg.key_for(provider), model_option)
+            client = create_provider(
+                cfg.key_for(provider), model_option,
+                ollama_timeout_seconds=cfg.ollama_timeout_seconds,
+            )
             p_cfg = cfg.pcfg_for(provider)
 
             # Resolve cell list (policy-aware)
@@ -397,11 +401,12 @@ class ConversationService:
         plugin_names: Sequence[str],
         code_runner_enabled: bool,
     ) -> list[Turn]:
+        log.debug("run_plugins: plugins=%s  %s", list(plugin_names), trace_fields())
         last_text = ""
         with self._lock:
             snapshot = list(self._transcript)
         for turn in reversed(snapshot):
-            if turn.speaker in (Speaker.OPENAI, Speaker.ANTHROPIC, Speaker.GEMINI):
+            if turn.speaker in (Speaker.OPENAI, Speaker.ANTHROPIC, Speaker.GEMINI, Speaker.OLLAMA):
                 last_text = turn.text
                 break
 

@@ -11,24 +11,24 @@ Does NOT use the OpenAI-compatible shim.
 from __future__ import annotations
 
 import json
-import logging
 import threading
 from collections.abc import Callable
 
 import httpx
 
 from core.errors import ProviderError
+from core.logging_config import get_logger
+from core.trace_context import trace_fields
 from core.types import ProviderConfig, Turn
 from providers.base import BaseProvider
 
-log = logging.getLogger(__name__)
+log = get_logger("ollama_provider")
 
 # B4 Hotfix (P1): Dual timeout configuration for Ollama.
 # Connection/model-load can take 3-5 minutes for 20-27B models (cold load).
 # Mid-stream chunk stall should fail faster.
-_CONNECT_TIMEOUT = 360.0   # seconds — connection + model cold-load
-_STREAM_READ_TIMEOUT = 120.0  # seconds — max wait between stream chunks
-_SYNC_TIMEOUT = 360.0  # seconds — full sync request (includes model load)
+_DEFAULT_TIMEOUT = 360.0   # seconds — default for connection/model-load + sync
+_STREAM_READ_TIMEOUT = 120.0  # seconds — max wait between stream chunks (hardcoded)
 
 
 class OllamaProvider(BaseProvider):
@@ -36,12 +36,17 @@ class OllamaProvider(BaseProvider):
 
     The ``api_key`` parameter receives the Ollama endpoint URL
     (e.g. ``http://localhost:11434``) via ``ProgramSettings.key_for(OLLAMA)``.
+
+    ``timeout_seconds`` controls both the sync request timeout and the
+    streaming connect/model-load timeout.  Stream-read timeout remains
+    hardcoded at ``_STREAM_READ_TIMEOUT`` (120 s).
     """
 
-    def __init__(self, api_key: str) -> None:
+    def __init__(self, api_key: str, *, timeout_seconds: float = _DEFAULT_TIMEOUT) -> None:
         super().__init__(api_key)
         # api_key carries the endpoint URL for Ollama
         self._endpoint = api_key.rstrip("/") if api_key else "http://localhost:11434"
+        self._timeout_seconds = timeout_seconds
 
     # ── helpers ──────────────────────────────────────────────────
 
@@ -85,6 +90,7 @@ class OllamaProvider(BaseProvider):
         provider_config: ProviderConfig,
     ) -> tuple[str, int]:
         """Synchronous generation via POST /api/chat (stream=false)."""
+        log.debug("generate: model=%s context_turns=%d max_tokens=%d  %s", model, context_turns, max_output_tokens, trace_fields())
         if not model:
             raise ProviderError("Ollama model not configured")
 
@@ -102,7 +108,7 @@ class OllamaProvider(BaseProvider):
 
         url = f"{self._endpoint}/api/chat"
         try:
-            resp = httpx.post(url, json=payload, timeout=_SYNC_TIMEOUT)
+            resp = httpx.post(url, json=payload, timeout=self._timeout_seconds)
             resp.raise_for_status()
         except httpx.ConnectError as exc:
             raise ProviderError(
@@ -114,7 +120,7 @@ class OllamaProvider(BaseProvider):
             ) from exc
         except httpx.TimeoutException as exc:
             raise ProviderError(
-                f"Ollama timeout after {_SYNC_TIMEOUT:.0f}s (sync) for model={model} "
+                f"Ollama timeout after {self._timeout_seconds:.0f}s (sync) for model={model} "
                 f"at {self._endpoint}: {exc}"
             ) from exc
 
@@ -128,7 +134,7 @@ class OllamaProvider(BaseProvider):
 
         token_count = eval_count if eval_count else 0
         if not token_count:
-            log.warning("Ollama did not return token counts for model=%s", model)
+            log.warning("Ollama did not return token counts for model=%s  %s", model, trace_fields())
 
         return content, token_count
 
@@ -149,6 +155,7 @@ class OllamaProvider(BaseProvider):
         stop_event: threading.Event,
     ) -> None:
         """Streaming generation via POST /api/chat with NDJSON lines."""
+        log.debug("generate_stream: model=%s context_turns=%d  %s", model, context_turns, trace_fields())
         if not model:
             raise ProviderError("Ollama model not configured")
 
@@ -171,7 +178,7 @@ class OllamaProvider(BaseProvider):
         # B4 Hotfix (P1): Dual timeout — generous connect for cold model load,
         # shorter read timeout for mid-stream stalls.
         timeout = httpx.Timeout(
-            connect=_CONNECT_TIMEOUT,
+            connect=self._timeout_seconds,
             read=_STREAM_READ_TIMEOUT,
             write=30.0,
             pool=30.0,
@@ -218,13 +225,13 @@ class OllamaProvider(BaseProvider):
         except httpx.TimeoutException as exc:
             # B4 Hotfix (P1): Detailed timeout with phase info
             phase = "mid-stream" if stream_started else "connection/model-load"
-            timeout_val = _STREAM_READ_TIMEOUT if stream_started else _CONNECT_TIMEOUT
+            timeout_val = _STREAM_READ_TIMEOUT if stream_started else self._timeout_seconds
             raise ProviderError(
                 f"Ollama timeout after {timeout_val:.0f}s ({phase}) "
                 f"for model={model} at {self._endpoint}: {exc}"
             ) from exc
 
         if not token_count:
-            log.warning("Ollama did not return token counts for model=%s", model)
+            log.warning("Ollama did not return token counts for model=%s  %s", model, trace_fields())
 
         on_done(full_text, token_count)

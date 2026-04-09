@@ -84,7 +84,7 @@ class SqliteStore:
             run_migrations(conn)
             self._conn = conn
             self._audit = AuditService(conn)
-            log.info("SqliteStore opened: %s", self._path)
+            log.info("SqliteStore opened: %s  %s", self._path, trace_fields())
         except (sqlite3.Error, OSError) as exc:
             raise PersistenceError("Failed to open database", detail=str(exc)) from exc
 
@@ -92,7 +92,7 @@ class SqliteStore:
         if self._conn is not None:
             try:
                 self._conn.close()
-                log.info("SqliteStore closed: %s", self._path)
+                log.info("SqliteStore closed: %s  %s", self._path, trace_fields())
             except sqlite3.Error as exc:
                 log.warning("Error closing SqliteStore: %s", exc)
             finally:

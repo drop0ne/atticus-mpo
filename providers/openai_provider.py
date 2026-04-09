@@ -16,6 +16,7 @@ from typing import Any
 
 from core.errors import ProviderAuthError, ProviderError, ProviderRateLimitError
 from core.logging_config import get_logger
+from core.trace_context import trace_fields
 from core.types import ProviderConfig, Turn
 from providers.base import BaseProvider, build_provider_prompt
 
@@ -135,6 +136,7 @@ class OpenAIBaseProvider(BaseProvider):
         context_turns: int,
         provider_config: ProviderConfig,
     ) -> tuple[str, int]:
+        log.debug("generate: model=%s max_tokens=%d  %s", model, max_output_tokens, trace_fields())
         prompt = build_provider_prompt(
             provider_name="OpenAI",
             transcript=transcript,
@@ -175,6 +177,7 @@ class OpenAIBaseProvider(BaseProvider):
         on_done: Callable[[str, int], None],
         stop_event: threading.Event,
     ) -> None:
+        log.debug("generate_stream: model=%s  %s", model, trace_fields())
         prompt = build_provider_prompt(
             provider_name="OpenAI",
             transcript=transcript,

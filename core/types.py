@@ -245,6 +245,7 @@ class ProgramSettings:
     starter_provider: ProviderName = ProviderName.OPENAI
     max_output_tokens: int = 1200
     context_turns: int = 20
+    max_bridge_turns: int = 6
     stop_phrase: str = "[[STOP]]"
     openai_pcfg: ProviderConfig = field(
         default_factory=lambda: ProviderConfig(temperature=0.2, top_p=1.0, top_p_enabled=False)
@@ -265,6 +266,7 @@ class ProgramSettings:
     ollama_pcfg: ProviderConfig = field(
         default_factory=lambda: ProviderConfig(temperature=0.7, top_p=0.95, top_p_enabled=False)
     )
+    ollama_timeout_seconds: float = 360.0
     active_plugins: tuple[str, ...] = ()
     active_memory_cells: tuple[str, ...] = (
         "atticus_identity_v1",
@@ -477,6 +479,7 @@ def settings_to_storable_dict(cfg: ProgramSettings) -> dict[str, object]:
         "starter_provider": cfg.starter_provider.value,
         "max_output_tokens": cfg.max_output_tokens,
         "context_turns": cfg.context_turns,
+        "max_bridge_turns": cfg.max_bridge_turns,
         "stop_phrase": cfg.stop_phrase,
         "openai_pcfg": cfg.openai_pcfg.to_dict(),
         "anthropic_pcfg": cfg.anthropic_pcfg.to_dict(),
@@ -485,6 +488,7 @@ def settings_to_storable_dict(cfg: ProgramSettings) -> dict[str, object]:
         "ollama_model": cfg.ollama_model,
         "ollama_system_prompt": cfg.ollama_system_prompt,
         "ollama_pcfg": cfg.ollama_pcfg.to_dict(),
+        "ollama_timeout_seconds": cfg.ollama_timeout_seconds,
         "active_plugins": list(cfg.active_plugins),
         "active_memory_cells": list(cfg.active_memory_cells),
         "active_pack_id": cfg.active_pack_id,
@@ -541,6 +545,12 @@ def settings_from_dict(raw: dict[str, Any]) -> ProgramSettings:
             return v
         return str(v).lower() in ("true", "1", "yes")
 
+    def _float(key: str, default: float) -> float:
+        try:
+            return float(raw.get(key, default))
+        except (TypeError, ValueError):
+            return default
+
     def _pcfg(key: str) -> ProviderConfig:
         v = raw.get(key)
         if isinstance(v, dict):
@@ -584,6 +594,7 @@ def settings_from_dict(raw: dict[str, Any]) -> ProgramSettings:
         starter_provider=starter,
         max_output_tokens=_int("max_output_tokens", 1200),
         context_turns=_int("context_turns", 20),
+        max_bridge_turns=_int("max_bridge_turns", 6),
         stop_phrase=_str("stop_phrase", "[[STOP]]"),
         openai_pcfg=_pcfg("openai_pcfg"),
         anthropic_pcfg=_pcfg("anthropic_pcfg"),
@@ -592,6 +603,7 @@ def settings_from_dict(raw: dict[str, Any]) -> ProgramSettings:
         ollama_model=_str("ollama_model", ""),
         ollama_system_prompt=_str("ollama_system_prompt", ""),
         ollama_pcfg=_pcfg("ollama_pcfg"),
+        ollama_timeout_seconds=_float("ollama_timeout_seconds", 360.0),
         active_plugins=_str_tuple("active_plugins", ()),
         active_memory_cells=_str_tuple(
             "active_memory_cells",

@@ -26,6 +26,7 @@ from pathlib import Path
 from typing import Final
 
 from core.logging_config import get_logger
+from core.trace_context import trace_fields
 from core.types import ProviderName
 
 log = get_logger("model_catalog")
@@ -664,7 +665,7 @@ def _read_cache(provider: ProviderName) -> CatalogResult | None:
             fetched_at=fetched_at or None,
         )
     except (json.JSONDecodeError, OSError, KeyError) as exc:
-        log.debug("Cache read failed for %s: %s", provider.value, exc)
+        log.debug("Cache read failed for %s: %s  %s", provider.value, exc, trace_fields())
         return None
 
 
@@ -765,7 +766,7 @@ def _fetch_live_ollama(endpoint: str) -> ModelCacheItems | None:
         if not models:
             return None
         return [{"id": m.name, "display_name": m.display_name} for m in models]
-    except Exception as exc:
+    except Exception as exc:  # DEBT-02: Ollama catalog discovery — network/SDK errors must not crash catalog resolution
         log.warning("Ollama live fetch failed: %s", exc)
         return None
 
@@ -786,6 +787,7 @@ class ModelCatalogService:
         api_key: str | None = None,
         force_refresh: bool = False,
     ) -> CatalogResult:
+        log.debug("get_models: provider=%s has_key=%s force_refresh=%s  %s", provider.value, bool(api_key), force_refresh, trace_fields())
         if api_key and (force_refresh or not _read_cache(provider)):
             live_items = self._fetch_live(provider, api_key)
             if live_items:

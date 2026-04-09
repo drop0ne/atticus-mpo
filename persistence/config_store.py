@@ -85,7 +85,7 @@ def load_config() -> ProgramSettings:
         try:
             raw = json.loads(CONFIG_PATH.read_text(encoding="utf-8"))
         except (OSError, ValueError) as exc:  # pragma: no cover
-            log.warning("Failed to read config file, using defaults: %s", exc)
+            log.warning("Failed to read config file, using defaults: %s  %s", exc, trace_fields())
             raw = {}
 
     cfg = settings_from_dict(raw)

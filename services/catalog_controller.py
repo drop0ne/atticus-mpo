@@ -14,9 +14,10 @@ Sprint: B5 — Settings / State / Catalog Consolidation
 """
 from __future__ import annotations
 
-import logging
 from dataclasses import dataclass
 
+from core.logging_config import get_logger
+from core.trace_context import trace_fields
 from core.types import ProviderName
 from providers.model_catalog import (
     CatalogResult,
@@ -25,7 +26,7 @@ from providers.model_catalog import (
     ModelSource,
 )
 
-log = logging.getLogger(__name__)
+log = get_logger("catalog_controller")
 
 
 @dataclass(slots=True)
@@ -90,11 +91,11 @@ class CatalogController:
                 last_error=None,
             )
             log.info(
-                "Catalog refreshed for %s: %d models [%s]",
-                provider.value, len(result.models), result.source.value,
+                "Catalog refreshed for %s: %d models [%s]  %s",
+                provider.value, len(result.models), result.source.value, trace_fields(),
             )
             return result
-        except Exception as exc:
+        except Exception as exc:  # DEBT-02: catalog discovery — refresh failure must not crash controller
             self._catalogs[provider.value] = ProviderCatalogState(
                 source=state.source,
                 fetched_at=state.fetched_at,
@@ -102,7 +103,7 @@ class CatalogController:
                 refresh_in_progress=False,
                 last_error=str(exc),
             )
-            log.warning("Catalog refresh failed for %s: %s", provider.value, exc)
+            log.warning("Catalog refresh failed for %s: %s  %s", provider.value, exc, trace_fields())
             # Return whatever we had before (fallback behavior)
             return self._service.get_fallback_models(provider)
 

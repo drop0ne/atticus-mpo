@@ -84,7 +84,7 @@ def discover_models(endpoint: str) -> list[OllamaModelInfo]:
     except httpx.HTTPStatusError as exc:
         log.warning("Ollama daemon returned HTTP %d", exc.response.status_code)
         return []
-    except Exception as exc:
+    except Exception as exc:  # DEBT-02: Ollama catalog discovery — network/daemon errors must not crash catalog
         log.warning("Ollama discovery failed: %s", exc)
         return []
 
@@ -119,7 +119,7 @@ def show_model(endpoint: str, model_name: str) -> OllamaModelDetail:
         )
         resp.raise_for_status()
         data = resp.json()
-    except Exception as exc:
+    except Exception as exc:  # DEBT-02: Ollama catalog discovery — per-model detail fetch must not crash catalog
         log.warning("Ollama show_model(%s) failed: %s", model_name, exc)
         return OllamaModelDetail(name=model_name)
 
@@ -156,7 +156,7 @@ def get_daemon_info(endpoint: str) -> OllamaDaemonInfo:
         resp.raise_for_status()
         version = resp.json().get("version", "")
         reachable = True
-    except Exception as exc:
+    except Exception as exc:  # DEBT-02: Ollama catalog discovery — daemon health check must not crash
         return OllamaDaemonInfo(
             reachable=False,
             error=f"Ollama daemon not reachable at {endpoint}: {exc}",
@@ -167,8 +167,8 @@ def get_daemon_info(endpoint: str) -> OllamaDaemonInfo:
         resp.raise_for_status()
         for m in resp.json().get("models", []):
             running.append(m.get("name", ""))
-    except Exception:
-        pass  # ps is optional diagnostics
+    except Exception:  # DEBT-02: Ollama catalog discovery — ps endpoint is optional diagnostics
+        pass
 
     return OllamaDaemonInfo(
         version=version,

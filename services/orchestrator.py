@@ -19,6 +19,7 @@ from enum import StrEnum
 from typing import Final
 
 from core.logging_config import get_logger
+from core.trace_context import trace_fields
 from core.types import ProviderName
 
 log = get_logger("orchestrator")
@@ -117,6 +118,7 @@ class OrchestratorState:
         self.stop_reason     = ""
 
     def on_turn_start(self, provider: ProviderName) -> None:
+        log.debug("on_turn_start: provider=%s  %s", provider.value, trace_fields())
         self.active_provider = provider
         self.phase           = RunPhase.REQUESTING
 
@@ -124,17 +126,20 @@ class OrchestratorState:
         self.phase = RunPhase.STREAMING
 
     def on_turn_complete(self, token_count: int) -> None:
+        log.debug("on_turn_complete: turns=%d tokens=%d  %s", self.turns_completed + 1, token_count, trace_fields())
         self.turns_completed += 1
         self.total_tokens    += token_count
         self.active_provider = None
         # caller decides phase (IDLE / next turn)
 
     def on_stop(self, reason: str = "") -> None:
+        log.info("on_stop: reason=%r  %s", reason, trace_fields())
         self.phase           = RunPhase.STOPPED
         self.active_provider = None
         self.stop_reason     = reason
 
     def on_error(self, error: str) -> None:
+        log.info("on_error: error_len=%d  %s", len(error), trace_fields())
         self.phase           = RunPhase.ERROR
         self.active_provider = None
         self.last_error      = error

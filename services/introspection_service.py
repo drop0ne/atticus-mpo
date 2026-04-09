@@ -148,6 +148,7 @@ def capture_snapshot(
         worker_ids: Active worker session IDs from WorkerRegistry.
                     Pass an empty tuple if registry is unavailable.
     """
+    log.debug("capture_snapshot: workers=%d  %s", len(worker_ids), trace_fields())
     threads = threading.enumerate()
     registry = get_component_registry()
 
