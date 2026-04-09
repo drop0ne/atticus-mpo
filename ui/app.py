@@ -921,7 +921,7 @@ class DualLLMWorkbench(tk.Tk):
 
         btnf = ttk.Frame(inf)
         btnf.grid(row=1, column=0, sticky="ew", pady=(8, 0))
-        for i in range(9):
+        for i in range(10):
             btnf.columnconfigure(i, weight=1)
 
         btns = [
@@ -950,9 +950,9 @@ class DualLLMWorkbench(tk.Tk):
 
         self.stop_btn = ttk.Button(btnf, text="■ Stop", command=self.stop_auto, state=tk.DISABLED)
         self.stop_btn.grid(row=0, column=len(btns), sticky="ew", padx=3)
-        ttk.Button(btnf, text="Run plugin", command=self._run_active_plugins).grid(row=0, column=6, sticky="ew", padx=3)
-        ttk.Button(btnf, text="Clear Input", command=self._clear_input).grid(row=0, column=7, sticky="ew", padx=3)
-        ttk.Button(btnf, text="📎 Attach", command=self._attach_file).grid(row=0, column=8, sticky="ew", padx=3)
+        ttk.Button(btnf, text="Run plugin", command=self._run_active_plugins).grid(row=0, column=len(btns) + 1, sticky="ew", padx=3)
+        ttk.Button(btnf, text="Clear Input", command=self._clear_input).grid(row=0, column=len(btns) + 2, sticky="ew", padx=3)
+        ttk.Button(btnf, text="📎 Attach", command=self._attach_file).grid(row=0, column=len(btns) + 3, sticky="ew", padx=3)
 
         plugf = ttk.LabelFrame(bot, text="Plugins", padding=6)
         plugf.grid(row=2, column=0, sticky="ew", pady=(6, 0))
