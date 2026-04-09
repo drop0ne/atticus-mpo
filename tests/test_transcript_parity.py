@@ -12,8 +12,15 @@ from __future__ import annotations
 
 from typing import ClassVar
 
+import pytest
+
 from core.types import Role, Speaker, Turn
-from ui.app import TranscriptTurnRange
+
+try:
+    from ui.app import TranscriptTurnRange
+except ImportError:
+    # Headless CI without tkinter — skip the whole module
+    pytest.skip("tkinter not available (headless CI)", allow_module_level=True)
 
 # ── _get_last_provider_turn_text logic (extracted for unit testing) ───
 

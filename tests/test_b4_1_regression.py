@@ -14,18 +14,15 @@ F) Theme baseline: clam theme set before widget creation
 from __future__ import annotations
 
 import pytest
-from dataclasses import replace
 
 from core.types import (
-    AppConfig,
+    ProgramSettings,
     ProviderConfig,
     ProviderName,
-    SecretStr,
-    config_from_dict,
-    config_to_storable_dict,
+    settings_from_dict,
+    settings_to_storable_dict,
 )
 from services.viewmodel import ViewConfigInput, WorkbenchViewModel
-
 
 # ── A) Settings Round-Trip ──────────────────────────────────────────────
 
@@ -35,7 +32,7 @@ class TestSettingsRoundTrip:
 
     def test_non_default_values_round_trip(self) -> None:
         """Set 3+ non-default values, serialize, deserialize, assert match."""
-        cfg = AppConfig(
+        cfg = ProgramSettings(
             openai_model="gpt-5-mini",
             anthropic_model="claude-opus-4-6",
             gemini_model="gemini-3-pro-preview",
@@ -46,8 +43,8 @@ class TestSettingsRoundTrip:
             turn_policy="single",
             routing_mode="manual",
         )
-        stored = config_to_storable_dict(cfg)
-        restored = config_from_dict(stored)
+        stored = settings_to_storable_dict(cfg)
+        restored = settings_from_dict(stored)
         assert restored.openai_model == "gpt-5-mini"
         assert restored.anthropic_model == "claude-opus-4-6"
         assert restored.gemini_model == "gemini-3-pro-preview"
@@ -60,7 +57,7 @@ class TestSettingsRoundTrip:
 
     def test_ollama_settings_round_trip(self) -> None:
         """Ollama-specific settings persist through the same path."""
-        cfg = AppConfig(
+        cfg = ProgramSettings(
             ollama_endpoint="http://192.168.1.100:11434",
             ollama_model="gemma3:4b",
             ollama_system_prompt="You are a local assistant.",
@@ -71,8 +68,8 @@ class TestSettingsRoundTrip:
                 top_p_level="wide_safe",
             ),
         )
-        stored = config_to_storable_dict(cfg)
-        restored = config_from_dict(stored)
+        stored = settings_to_storable_dict(cfg)
+        restored = settings_from_dict(stored)
         assert restored.ollama_endpoint == "http://192.168.1.100:11434"
         assert restored.ollama_model == "gemma3:4b"
         assert restored.ollama_system_prompt == "You are a local assistant."
@@ -83,26 +80,26 @@ class TestSettingsRoundTrip:
 
     def test_enabled_providers_round_trip(self) -> None:
         """Provider enable/disable persists correctly."""
-        cfg = AppConfig(enabled_providers=("openai", "ollama"))
-        stored = config_to_storable_dict(cfg)
-        restored = config_from_dict(stored)
+        cfg = ProgramSettings(enabled_providers=("openai", "ollama"))
+        stored = settings_to_storable_dict(cfg)
+        restored = settings_from_dict(stored)
         assert set(restored.enabled_providers) == {"openai", "ollama"}
 
     def test_spend_limit_round_trip(self) -> None:
         """Spend limit persists as float or None."""
-        cfg = AppConfig(max_spend_usd=25.50)
-        stored = config_to_storable_dict(cfg)
-        restored = config_from_dict(stored)
+        cfg = ProgramSettings(max_spend_usd=25.50)
+        stored = settings_to_storable_dict(cfg)
+        restored = settings_from_dict(stored)
         assert restored.max_spend_usd == pytest.approx(25.50)
 
-        cfg_unlimited = AppConfig(max_spend_usd=None)
-        stored2 = config_to_storable_dict(cfg_unlimited)
-        restored2 = config_from_dict(stored2)
+        cfg_unlimited = ProgramSettings(max_spend_usd=None)
+        stored2 = settings_to_storable_dict(cfg_unlimited)
+        restored2 = settings_from_dict(stored2)
         assert restored2.max_spend_usd is None
 
     def test_symbolic_sampling_round_trip(self) -> None:
         """Symbolic heat_level and top_p_level persist correctly."""
-        cfg = AppConfig(
+        cfg = ProgramSettings(
             openai_pcfg=ProviderConfig(
                 temperature=0.7,
                 top_p=0.9,
@@ -110,8 +107,8 @@ class TestSettingsRoundTrip:
                 top_p_level="default_off",
             ),
         )
-        stored = config_to_storable_dict(cfg)
-        restored = config_from_dict(stored)
+        stored = settings_to_storable_dict(cfg)
+        restored = settings_from_dict(stored)
         assert restored.openai_pcfg.heat_level == "hot_safe"
         assert restored.openai_pcfg.top_p_level == "default_off"
 
@@ -124,15 +121,15 @@ class TestOllamaModelRoundTrip:
 
     def test_ollama_model_persists_via_config(self) -> None:
         """Selected Ollama model persists through config_to_storable_dict → config_from_dict."""
-        cfg = AppConfig(ollama_model="llama3:8b")
-        stored = config_to_storable_dict(cfg)
+        cfg = ProgramSettings(ollama_model="llama3:8b")
+        stored = settings_to_storable_dict(cfg)
         assert stored["ollama_model"] == "llama3:8b"
-        restored = config_from_dict(stored)
+        restored = settings_from_dict(stored)
         assert restored.ollama_model == "llama3:8b"
 
     def test_ollama_model_same_config_path_as_other_providers(self) -> None:
         """Ollama model uses the same model_for() lookup as other providers."""
-        cfg = AppConfig(
+        cfg = ProgramSettings(
             openai_model="gpt-5.4",
             anthropic_model="claude-sonnet-4-6",
             ollama_model="gemma3:4b",
@@ -150,10 +147,10 @@ class TestOllamaModelRoundTrip:
 
     def test_empty_ollama_model_defaults_to_empty_string(self) -> None:
         """No Ollama model selected → empty string, not None or placeholder."""
-        cfg = AppConfig()
+        cfg = ProgramSettings()
         assert cfg.ollama_model == ""
-        stored = config_to_storable_dict(cfg)
-        restored = config_from_dict(stored)
+        stored = settings_to_storable_dict(cfg)
+        restored = settings_from_dict(stored)
         assert restored.ollama_model == ""
 
 
@@ -166,7 +163,7 @@ class TestActiveModelDisplaySync:
     def test_apply_config_updates_model(self) -> None:
         """apply_config updates the authoritative config used for dispatch."""
         vm = WorkbenchViewModel()
-        new_cfg = AppConfig(
+        new_cfg = ProgramSettings(
             openai_model="gpt-5-mini",
             ollama_model="mistral:7b",
         )
@@ -213,8 +210,9 @@ class TestProviderColorMap:
         assert "active_fg" in DEFAULT_TAB_COLORS
 
     def test_colors_are_valid_hex(self) -> None:
-        from ui.app import PROVIDER_COLORS, DEFAULT_TAB_COLORS
         import re
+
+        from ui.app import DEFAULT_TAB_COLORS, PROVIDER_COLORS
         hex_pattern = re.compile(r"^#[0-9A-Fa-f]{6}$")
         for prov, colors in PROVIDER_COLORS.items():
             for key, val in colors.items():
@@ -235,7 +233,7 @@ class TestSettingsMigrationChecklist:
 
     @pytest.fixture(autouse=True)
     def _load_source(self) -> None:
-        with open("ui/settings_dialog.py", "r", encoding="utf-8") as f:
+        with open("ui/settings_dialog.py", encoding="utf-8") as f:
             self.src = f.read()
 
     # Provider controls
@@ -342,19 +340,19 @@ class TestThemeBaseline:
     """Verify clam theme is set before widgets for tab styling to work."""
 
     def test_clam_theme_in_coastal_theme(self) -> None:
-        with open("ui/app.py", "r", encoding="utf-8") as f:
+        with open("ui/app.py", encoding="utf-8") as f:
             src = f.read()
         assert 'theme_use("clam")' in src
 
     def test_style_map_for_selected_tabs(self) -> None:
-        with open("ui/app.py", "r", encoding="utf-8") as f:
+        with open("ui/app.py", encoding="utf-8") as f:
             src = f.read()
         assert "style.map(" in src
         assert '"selected"' in src or "'selected'" in src
 
     def test_theme_before_widget_creation(self) -> None:
         """_apply_coastal_theme (which sets clam) must be called before _build_ui."""
-        with open("ui/app.py", "r", encoding="utf-8") as f:
+        with open("ui/app.py", encoding="utf-8") as f:
             src = f.read()
         # Verify the init/startup calls _apply_coastal_theme before _build_ui
         theme_call_pos = src.index("self._apply_coastal_theme()")
