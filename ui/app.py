@@ -1628,21 +1628,26 @@ class DualLLMWorkbench(tk.Tk):
         if session.state in _TERMINAL_STATES and not terminal_handled:
             self._persist_session_usage()
             # B4 Hotfix (P2): Replace generic message with diagnostic detail.
+            # result is MissionResult — use its actual fields, not
+            # SessionTurnResult attributes (provider/model_id/text/error).
             result = session.get_result()
             if result is not None:
+                _provider = str(result.metrics.get("provider", "unknown"))
+                _model = str(result.metrics.get("model_id", "unknown"))
+                _errors = "; ".join(result.errors) if result.errors else ""
                 detail_parts = [
-                    f"provider={result.provider}",
-                    f"model={result.model_id}",
-                    f"finish_reason={result.finish_reason}",
-                    f"text_len={len(result.text)}",
+                    f"provider={_provider}",
+                    f"model={_model}",
+                    f"finish_reason={result.final_state}",
+                    f"text_len={len(result.report)}",
                     f"state={session.state.value}",
                 ]
-                if result.error:
-                    detail_parts.append(f"error={result.error}")
+                if _errors:
+                    detail_parts.append(f"error={_errors}")
                 detail = ", ".join(detail_parts)
-                if result.text.strip() and not result.error:
+                if result.report.strip() and not _errors:
                     status_msg = (
-                        f"⚠ {result.provider} completed without explicit COMPLETED event "
+                        f"⚠ {_provider} completed without explicit COMPLETED event "
                         f"({detail})"
                     )
                 else:

@@ -70,7 +70,8 @@
       "Bash(python -m pytest tests/ -v --tb=short)",
       "Bash(python:*)",
       "Bash(xargs grep:*)",
-      "Bash(grep -n \"class ViewConfigInput\" core/*.py ui/*.py services/*.py)"
+      "Bash(grep -n \"class ViewConfigInput\" core/*.py ui/*.py services/*.py)",
+      "Bash(findstr /C:\"passed\" /C:\"failed\" /C:\"FAILED\")"
     ]
   }
 }
