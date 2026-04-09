@@ -194,22 +194,26 @@ class TestProviderColorMap:
     """Verify centralized provider color map is complete and well-formed."""
 
     def test_all_providers_have_colors(self) -> None:
+        pytest.importorskip("tkinter")
         from ui.app import PROVIDER_COLORS
         for provider in ProviderName:
             assert provider.value in PROVIDER_COLORS, f"Missing color for {provider.value}"
 
     def test_color_entries_have_required_keys(self) -> None:
+        pytest.importorskip("tkinter")
         from ui.app import PROVIDER_COLORS
         for provider_val, colors in PROVIDER_COLORS.items():
             assert "active_bg" in colors, f"{provider_val} missing active_bg"
             assert "active_fg" in colors, f"{provider_val} missing active_fg"
 
     def test_default_colors_exist(self) -> None:
+        pytest.importorskip("tkinter")
         from ui.app import DEFAULT_TAB_COLORS
         assert "active_bg" in DEFAULT_TAB_COLORS
         assert "active_fg" in DEFAULT_TAB_COLORS
 
     def test_colors_are_valid_hex(self) -> None:
+        pytest.importorskip("tkinter")
         import re
 
         from ui.app import DEFAULT_TAB_COLORS, PROVIDER_COLORS
