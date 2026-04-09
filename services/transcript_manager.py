@@ -14,6 +14,7 @@ from __future__ import annotations
 import logging
 from dataclasses import dataclass, field
 
+from core.trace_context import trace_fields
 from core.types import (
     ProviderName,
     Role,
@@ -85,7 +86,7 @@ class TranscriptManager:
             )
             self._pending = None
         self._pending = PendingTurn(provider=provider)
-        log.debug("begin_stream: %s", provider.value)
+        log.debug("begin_stream: %s  %s", provider.value, trace_fields())
 
     def append_chunk(self, chunk: str) -> None:
         """Append a streaming text chunk to the active pending turn."""
@@ -121,11 +122,12 @@ class TranscriptManager:
             )
 
         log.info(
-            "finalize_stream: provider=%s, tokens=%d, chunks=%d, text_len=%d",
+            "finalize_stream: provider=%s, tokens=%d, chunks=%d, text_len=%d  %s",
             pending.provider.value,
             token_count,
             len(pending.chunks),
             len(pending.text),
+            trace_fields(),
         )
         return self._svc.finalize_stream_turn(
             pending.provider, pending.text, token_count,
@@ -134,7 +136,7 @@ class TranscriptManager:
     def cancel_stream(self) -> None:
         """Discard pending turn without committing."""
         if self._pending is not None:
-            log.debug("cancel_stream: discarding %s", self._pending.provider.value)
+            log.debug("cancel_stream: discarding %s  %s", self._pending.provider.value, trace_fields())
         self._pending = None
 
     # ── Unified read interface ───────────────────────────────────────
