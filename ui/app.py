@@ -55,6 +55,7 @@ from core.memory_cells import (
 from core.profiles import MissionProfile
 from core.results import MissionResult
 from core.session import _TERMINAL_STATES, WorkerSession
+from core.trace_context import bind_trace
 from core.types import (
     APP_VERSION,
     FRAMEWORK_VERSION,
@@ -1026,6 +1027,8 @@ class DualLLMWorkbench(tk.Tk):
         name = simpledialog.askstring("New session", "Session name:", parent=self)
         if not name:
             return
+        with bind_trace(actor="operator"):
+            log.info("New session requested: %r", name)
         sid = self._svc.new_session(name, self.objective_var.get())
         # Persist the currently selected memory pack for this session
         pack_id = self._get_active_pack_id()
@@ -1067,6 +1070,8 @@ class DualLLMWorkbench(tk.Tk):
         session = self._vm.select_session_index(session_index)
         if session is None:
             return
+        with bind_trace(session_id=session.id, actor="operator"):
+            log.info("Loading session: %s", session.id)
         turns = self._svc.load_session(session.id)
         self._vm.on_session_loaded(session, turns)
         self._restore_cost_state()
@@ -1462,52 +1467,56 @@ class DualLLMWorkbench(tk.Tk):
         main transcript.  On completion, the response is committed
         to ConversationService as a standard turn.
         """
-        chunk = WorkChunk(
-            chunk_id=_uuid.uuid4().hex[:12],
-            parent_job_id="manual-send",
-            title=f"Send: {provider.value}",
-            objective=cfg.objective,
-            context="",
-        )
+        # Trace context for this send — captured by WorkerSession.start()
+        # and propagated to the daemon thread.
+        with bind_trace(session_id=self._svc.session_id, actor="operator"):
+            chunk = WorkChunk(
+                chunk_id=_uuid.uuid4().hex[:12],
+                parent_job_id="manual-send",
+                title=f"Send: {provider.value}",
+                objective=cfg.objective,
+                context="",
+            )
 
-        profile = MissionProfile(
-            profile_id=_uuid.uuid4().hex[:12],
-            goal=cfg.objective,
-            provider=provider.value,
-            model=cfg.model_for(provider),
-            system_prompt=cfg.system_prompt_for(provider),
-            operator_seed_instructions="",
-            settings={
-                "max_output_tokens": cfg.max_output_tokens,
-                "context_turns": cfg.context_turns,
-                "stream": cfg.stream,
-            },
-        )
+            profile = MissionProfile(
+                profile_id=_uuid.uuid4().hex[:12],
+                goal=cfg.objective,
+                provider=provider.value,
+                model=cfg.model_for(provider),
+                system_prompt=cfg.system_prompt_for(provider),
+                operator_seed_instructions="",
+                settings={
+                    "max_output_tokens": cfg.max_output_tokens,
+                    "context_turns": cfg.context_turns,
+                    "stream": cfg.stream,
+                },
+            )
 
-        adapter = ProviderTurnAdapter(
-            provider_name=provider,
-            api_key=cfg.key_for(provider),
-            model_id=cfg.model_for(provider),
-            provider_config=cfg.pcfg_for(provider),
-            max_output_tokens=cfg.max_output_tokens,
-            context_turns=cfg.context_turns,
-            stream=cfg.stream,
-            cell_ids=tuple(cfg.active_memory_cells),
-        )
+            adapter = ProviderTurnAdapter(
+                provider_name=provider,
+                api_key=cfg.key_for(provider),
+                model_id=cfg.model_for(provider),
+                provider_config=cfg.pcfg_for(provider),
+                max_output_tokens=cfg.max_output_tokens,
+                context_turns=cfg.context_turns,
+                stream=cfg.stream,
+                cell_ids=tuple(cfg.active_memory_cells),
+            )
 
-        session = WorkerSession(chunk, profile, executor=adapter)
+            session = WorkerSession(chunk, profile, executor=adapter)
 
-        self._set_run_state(AppRunState.WORKER_RUNNING)
-        self._active_session = session
-        self._last_run_mode = "manual_provider"
-        self._vm.begin_request(provider)
-        self._set_status(f"Sending to {provider.value}…")
+            self._set_run_state(AppRunState.WORKER_RUNNING)
+            self._active_session = session
+            self._last_run_mode = "manual_provider"
+            self._vm.begin_request(provider)
+            self._set_status(f"Sending to {provider.value}…")
 
-        if cfg.stream:
-            self._transcript_mgr.begin_stream(provider)
-            self._render_active_tail()
+            if cfg.stream:
+                self._transcript_mgr.begin_stream(provider)
+                self._render_active_tail()
 
-        session.start()
+            session.start()
+
         self._poll_active_session()
 
     def _poll_active_session(self) -> None:
