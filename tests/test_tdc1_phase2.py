@@ -37,7 +37,7 @@ class TestDeprecatedHelperRemoval:
         root = Path(__file__).resolve().parents[1]
         violations = []
         for py_file in root.rglob("*.py"):
-            if "tests" in py_file.parts or "__pycache__" in py_file.parts:
+            if any(p in py_file.parts for p in ("tests", "__pycache__", ".venv", "venv")):
                 continue
             src = py_file.read_text(encoding="utf-8")
             # Look for actual method calls, not docstring/comment references
@@ -142,7 +142,7 @@ class TestDebt02FullAnnotation:
             r"distillation|turn execution|stream finalization|cleanup must not"
         )
         for py_file in root.rglob("*.py"):
-            if "tests" in py_file.parts or "__pycache__" in py_file.parts:
+            if any(p in py_file.parts for p in ("tests", "__pycache__", ".venv", "venv")):
                 continue
             for i, line in enumerate(py_file.read_text(encoding="utf-8").splitlines(), 1):
                 if "except Exception" in line and not annotation_patterns.search(line):

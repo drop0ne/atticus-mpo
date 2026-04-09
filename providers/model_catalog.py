@@ -766,7 +766,7 @@ def _fetch_live_ollama(endpoint: str) -> ModelCacheItems | None:
         if not models:
             return None
         return [{"id": m.name, "display_name": m.display_name} for m in models]
-    except Exception as exc:
+    except Exception as exc:  # DEBT-02: Ollama catalog discovery — network/SDK errors must not crash catalog resolution
         log.warning("Ollama live fetch failed: %s", exc)
         return None
 

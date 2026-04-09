@@ -95,7 +95,7 @@ class CatalogController:
                 provider.value, len(result.models), result.source.value, trace_fields(),
             )
             return result
-        except Exception as exc:
+        except Exception as exc:  # DEBT-02: catalog discovery — refresh failure must not crash controller
             self._catalogs[provider.value] = ProviderCatalogState(
                 source=state.source,
                 fetched_at=state.fetched_at,
