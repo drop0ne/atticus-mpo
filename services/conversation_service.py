@@ -229,6 +229,7 @@ class ConversationService:
         active = participants or [ProviderName.OPENAI, ProviderName.ANTHROPIC]
         if not active:
             return starter
+        log.debug("next_bridge_provider: starter=%s participants=%d  %s", starter.value, len(active), trace_fields())
         with self._lock:
             for turn in reversed(self._transcript):
                 if turn.speaker in (Speaker.OPENAI, Speaker.ANTHROPIC, Speaker.GEMINI, Speaker.OLLAMA):
@@ -397,6 +398,7 @@ class ConversationService:
         plugin_names: Sequence[str],
         code_runner_enabled: bool,
     ) -> list[Turn]:
+        log.debug("run_plugins: plugins=%s  %s", list(plugin_names), trace_fields())
         last_text = ""
         with self._lock:
             snapshot = list(self._transcript)

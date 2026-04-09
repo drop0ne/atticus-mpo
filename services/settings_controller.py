@@ -16,10 +16,11 @@ Sprint: B5 — Settings / State / Catalog Consolidation
 """
 from __future__ import annotations
 
-import logging
 from dataclasses import replace
 from typing import TYPE_CHECKING
 
+from core.logging_config import get_logger
+from core.trace_context import trace_fields
 from core.types import (
     ProgramSettings,
     ProviderConfig,
@@ -35,7 +36,7 @@ from persistence.config_store import (
 if TYPE_CHECKING:
     from pathlib import Path
 
-log = logging.getLogger(__name__)
+log = get_logger("settings_controller")
 
 
 class SettingsController:
@@ -51,14 +52,14 @@ class SettingsController:
         """Load settings from persistence and set as authoritative."""
         self._settings = load_config()
         self._dirty = False
-        log.info("Settings loaded from persistence")
+        log.info("Settings loaded from persistence  %s", trace_fields())
         return self._settings
 
     def save(self) -> Path:
         """Persist the current authoritative settings."""
         path = save_config(self._settings)
         self._dirty = False
-        log.info("Settings saved to %s", path)
+        log.info("Settings saved to %s  %s", path, trace_fields())
         return path
 
     # ── Authoritative access ─────────────────────────────────────────
@@ -98,7 +99,7 @@ class SettingsController:
         normalized = self.normalize(draft)
         self._settings = normalized
         self._dirty = True
-        log.info("Draft committed as authoritative settings")
+        log.info("Draft committed as authoritative settings  %s", trace_fields())
 
     # ── Validation / normalization ───────────────────────────────────
 
