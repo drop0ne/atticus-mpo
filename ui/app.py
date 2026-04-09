@@ -1029,12 +1029,12 @@ class DualLLMWorkbench(tk.Tk):
             return
         with bind_trace(actor="operator"):
             log.info("New session requested: %r", name)
-        sid = self._svc.new_session(name, self.objective_var.get())
-        # Persist the currently selected memory pack for this session
-        pack_id = self._get_active_pack_id()
-        if pack_id:
-            self._store.update_session_pack_id(sid, pack_id)
-        session = self._store.get_session(sid)
+            sid = self._svc.new_session(name, self.objective_var.get())
+            # Persist the currently selected memory pack for this session
+            pack_id = self._get_active_pack_id()
+            if pack_id:
+                self._store.update_session_pack_id(sid, pack_id)
+            session = self._store.get_session(sid)
         if session is None:
             self._set_status("Failed to create session.")
             return
@@ -1072,7 +1072,7 @@ class DualLLMWorkbench(tk.Tk):
             return
         with bind_trace(session_id=session.id, actor="operator"):
             log.info("Loading session: %s", session.id)
-        turns = self._svc.load_session(session.id)
+            turns = self._svc.load_session(session.id)
         self._vm.on_session_loaded(session, turns)
         self._restore_cost_state()
         self.objective_var.set(self._vm.config.objective)
