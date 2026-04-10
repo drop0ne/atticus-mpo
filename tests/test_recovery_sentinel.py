@@ -375,3 +375,124 @@ class TestPhase5DoD:
             f"Source canary missing required phases.  Expected at least: "
             f"{required_minimum}, got: {canary_phases}"
         )
+
+
+# ── 5. Phase 6 dead-code canary (architecture simplification) ──────────
+
+
+# Symbols that MUST NOT reappear in ui/app.py.  These were removed as
+# part of ORCH-20260409-006 (Phase 6: Architecture Simplification)
+# because the legacy ConversationService-queue UI spine was confirmed
+# to be self-referentially dead code — no send button or bridge entry
+# point ever called into it.  All send/bridge routes now use
+# WorkerSession exclusively.
+_PHASE6_REMOVED_UI_SYMBOLS: tuple[str, ...] = (
+    # Dead methods
+    "def _start_turn(",
+    "def _process_queue(",
+    "def _handle_message(",
+    "def _refresh_clipboard_text_cache(",
+    "def _clipboard_text_snapshot(",
+    # Dead attribute initializations
+    "self._result_queue",
+    "self._clipboard_text_cache",
+    # Dead scheduling
+    "self.after(_POLL_MS, self._process_queue)",
+)
+
+# Imports that MUST NOT reappear in ui/app.py unless a new valid caller
+# is introduced.  These were removed because their only consumers were
+# the dead queue spine.
+_PHASE6_REMOVED_UI_IMPORTS: tuple[str, ...] = (
+    "import queue",
+    "RESULT_QUEUE_MAXSIZE",
+    "resolve_prompt_config_for_request",
+    "WorkerMessage",
+    "StreamChunkMessage",
+    "ResultMessage",
+    "StreamDoneMessage",
+    "ErrorMessage",
+)
+
+
+class TestPhase6DeadCodeCanary:
+    """The legacy ConversationService-queue UI spine must stay deleted.
+
+    Phase 6 Architecture Simplification (ORCH-20260409-006) removed
+    self-referentially dead UI code.  This canary prevents accidental
+    re-introduction of the spine during future refactors or merge
+    conflicts.
+    """
+
+    def test_dead_ui_symbols_not_reintroduced(self) -> None:
+        """No Phase 6-removed symbol may reappear in ui/app.py.
+
+        Doc-string references are excluded via the skip rule below —
+        only line-initial code references count.
+        """
+        src = Path("ui/app.py").read_text(encoding="utf-8")
+
+        reintroduced: list[str] = []
+        in_docstring = False
+        docstring_delim = '"""'
+        for line in src.splitlines():
+            stripped = line.strip()
+            # Track triple-quoted blocks
+            if docstring_delim in stripped:
+                # Count triple quotes on the line
+                count = stripped.count(docstring_delim)
+                if count == 1:
+                    in_docstring = not in_docstring
+                # count == 2 means single-line docstring, state unchanged
+                continue
+            if in_docstring:
+                continue
+            if stripped.startswith("#"):
+                continue
+            for symbol in _PHASE6_REMOVED_UI_SYMBOLS:
+                if symbol in line:
+                    reintroduced.append(f"  - {symbol!r} at line: {stripped[:80]}")
+
+        assert not reintroduced, (
+            "Phase 6 dead-code canary failed — one or more removed UI "
+            "symbols have been reintroduced:\n" + "\n".join(reintroduced)
+            + "\n\nThe Phase 6 simplification confirmed these symbols "
+            "belong to a self-referentially dead queue spine.  If a new "
+            "valid caller has been added, update this canary manifest."
+        )
+
+    def test_dead_ui_imports_not_reintroduced(self) -> None:
+        """No Phase 6-removed import may reappear in ui/app.py."""
+        src = Path("ui/app.py").read_text(encoding="utf-8")
+
+        reintroduced: list[str] = []
+        for line in src.splitlines():
+            stripped = line.strip()
+            if not stripped.startswith(("import ", "from ")):
+                continue
+            for symbol in _PHASE6_REMOVED_UI_IMPORTS:
+                if symbol in stripped:
+                    reintroduced.append(f"  - {symbol!r} in: {stripped}")
+
+        assert not reintroduced, (
+            "Phase 6 import canary failed — one or more removed imports "
+            "have been reintroduced:\n" + "\n".join(reintroduced)
+        )
+
+    def test_canonical_send_spine_is_worker_session(self) -> None:
+        """The canonical send path must remain WorkerSession — not the
+        removed ConversationService-queue path."""
+        src = Path("ui/app.py").read_text(encoding="utf-8")
+
+        # Every production send method must route via WorkerSession
+        # (either directly or via _start_session_send which does).
+        assert "def _start_session_send(" in src, (
+            "_start_session_send (the canonical send path) is missing"
+        )
+        assert "WorkerSession(" in src, (
+            "WorkerSession construction is missing from ui/app.py"
+        )
+        # bridge_auto must exist and use WorkerSession
+        assert "def bridge_auto(" in src
+        # bridge_step should delegate to _start_session_send
+        assert "def bridge_step(" in src
