@@ -6,21 +6,30 @@ Main Tkinter operator console for ATTICUS.
 UI responsibilities (only):
 - Render transcript, status, session list
 - Gather widget values into a ViewModel input object
-- Delegate orchestration to ConversationService
-- Drain result_queue on poll loop
+- Delegate send/run lifecycle to WorkerSession (the canonical spine)
+- Drain WorkerSession events via _poll_active_session()
 - Own lifecycle: open store → open service → mainloop → close service → close store
 
 Threading model:
-- Main thread: Tkinter mainloop + queue polling
-- Worker threads: spawned by ConversationService, communicate via bounded queue
-- No mutable shared state between threads except the bounded queue
+- Main thread: Tkinter mainloop + WorkerSession event draining via after()
+- Worker threads: spawned by WorkerSession daemon threads; communicate
+  via WorkerSession's internal bounded event queue drained only on the
+  main thread
+- No mutable shared state between threads except WorkerSession's event queue
+
+Architecture note (ORCH-20260409-006 Phase 6):
+The legacy ConversationService-queue UI spine
+(_start_turn / _process_queue / _handle_message / _result_queue) was
+removed because it was self-referentially dead code — no send button
+or bridge entry point called into it.  All send/bridge buttons now
+route exclusively through _start_session_send() or bridge_auto(),
+both of which use WorkerSession directly.
 """
 from __future__ import annotations
 
 import contextlib
 import json
 import logging
-import queue
 import threading
 import tkinter as tk
 import uuid as _uuid
@@ -28,7 +37,7 @@ from dataclasses import dataclass
 from enum import StrEnum
 from pathlib import Path
 from tkinter import filedialog, messagebox, scrolledtext, simpledialog, ttk
-from typing import Final, cast
+from typing import Final
 
 # Console-first bootstrap (replaces Tk boot overlay)
 from bootstrap.controller import BootState, BootstrapController
@@ -59,16 +68,11 @@ from core.trace_context import bind_trace
 from core.types import (
     APP_VERSION,
     FRAMEWORK_VERSION,
-    ErrorMessage,
     ProgramSettings,
     ProviderName,
-    ResultMessage,
     SessionInfo,
     Speaker,
-    StreamChunkMessage,
-    StreamDoneMessage,
     Turn,
-    WorkerMessage,
     settings_from_dict,
     settings_to_storable_dict,
 )
@@ -84,9 +88,8 @@ from plugins.registry import list_plugin_infos
 from providers.model_catalog import CatalogResult, ModelCatalogService, ModelOption
 from services.command_dispatch import dispatch as dispatch_command
 from services.command_dispatch import is_command
-from services.conversation_service import RESULT_QUEUE_MAXSIZE, ConversationService
+from services.conversation_service import ConversationService
 from services.cost_service import CostService
-from services.engine_bridge import resolve_prompt_config_for_request
 from services.formatting import format_turn_header
 from services.loop_engine import LoopEngine, TurnMetrics
 from services.orchestrator import TURN_POLICY_DESCRIPTIONS, TurnPolicy
@@ -201,7 +204,6 @@ class DualLLMWorkbench(tk.Tk):
 
         self._svc = ConversationService(self._store)
         self._transcript_mgr = TranscriptManager(self._svc)
-        self._result_queue: queue.Queue[WorkerMessage] = queue.Queue(maxsize=RESULT_QUEUE_MAXSIZE)
         self._loop_engine: LoopEngine | None = None
         self._transcript_export = TranscriptExportService()
         self._cost_service = CostService()
@@ -225,7 +227,6 @@ class DualLLMWorkbench(tk.Tk):
         self._log_show_info = tk.BooleanVar(value=True)
         self._log_show_warning = tk.BooleanVar(value=True)
         self._log_show_error = tk.BooleanVar(value=True)
-        self._clipboard_text_cache: str | None = None
         self._session_fingerprint: tuple[tuple[str, str], ...] = ()
 
         self._shutdown_flag = False
@@ -293,7 +294,6 @@ class DualLLMWorkbench(tk.Tk):
         self._refresh_cost_dashboard()
 
         self.protocol("WM_DELETE_WINDOW", self._shutdown)
-        self.after(_POLL_MS, self._process_queue)
 
         if ctrl:
             ctrl.step(BootState.UI_BUILD_PASS, "Console built successfully")
@@ -1481,6 +1481,12 @@ class DualLLMWorkbench(tk.Tk):
         for events via after() and renders stream chunks into the
         main transcript.  On completion, the response is committed
         to ConversationService as a standard turn.
+
+        Continuity seam (ORCH-20260409-001): committed history is
+        seeded into both the adapter and the session as typed Turn
+        records via TranscriptManager.get_committed_typed_turns().
+        This bypasses _context_to_turns() on the manual-send path so
+        per-turn speaker identity is preserved across providers.
         """
         # Trace context for this send — captured by WorkerSession.start()
         # and propagated to the daemon thread.
@@ -1507,6 +1513,10 @@ class DualLLMWorkbench(tk.Tk):
                 },
             )
 
+            # Typed seed from committed history — preserves speaker
+            # identity across providers on the continuity seam.
+            seed_turns = self._transcript_mgr.get_committed_typed_turns()
+
             adapter = ProviderTurnAdapter(
                 provider_name=provider,
                 api_key=cfg.key_for(provider),
@@ -1517,9 +1527,12 @@ class DualLLMWorkbench(tk.Tk):
                 stream=cfg.stream,
                 cell_ids=tuple(cfg.active_memory_cells),
                 ollama_timeout_seconds=cfg.ollama_timeout_seconds,
+                seed_turns=seed_turns,
             )
 
-            session = WorkerSession(chunk, profile, executor=adapter)
+            session = WorkerSession(
+                chunk, profile, executor=adapter, seed_turns=seed_turns,
+            )
 
             self._set_run_state(AppRunState.WORKER_RUNNING)
             self._active_session = session
@@ -1635,10 +1648,21 @@ class DualLLMWorkbench(tk.Tk):
                 # D132: Turns were already committed incrementally via
                 # TURN_COMPLETED.  The COMPLETED event is now a terminal
                 # signal only — no additional turn commit needed.
+                #
+                # ORCH-20260409-002 (Phase 2): guard result.metrics before
+                # .get() — MissionResult.metrics is annotated dict[str, object]
+                # but the constructor accepts None at runtime (dataclass
+                # type annotations are not enforced), and callers have
+                # observed terminal-path crashes from unguarded .get().
                 result = session.get_result()
                 if result is not None and result.success:
-                    turns_completed = result.metrics.get("turns_completed", 0)
-                    total_out = result.metrics.get("output_tokens", 0)
+                    _m = result.metrics
+                    turns_completed = (
+                        _m.get("turns_completed", 0) if isinstance(_m, dict) else 0
+                    )
+                    total_out = (
+                        _m.get("output_tokens", 0) if isinstance(_m, dict) else 0
+                    )
                     log.info(
                         "Autonomous run COMPLETED: session_id=%s turns=%s tokens=%s",
                         self._svc.session_id, turns_completed, total_out,
@@ -1739,6 +1763,15 @@ class DualLLMWorkbench(tk.Tk):
 
         self._render_transcript()
         self._update_token_label()
+        # ORCH-20260409-004 (Phase 4): clear stale "Requesting {provider}…"
+        # state unconditionally before status restoration.  mark_idle()
+        # clears request_in_flight / stop_requested and resets the
+        # "Requesting …" status string to "Idle" if still present.  This
+        # ensures the no-loaded-session path lands on "Idle" instead of
+        # retaining the stale request string, and the loaded-session path
+        # below still wins because on_session_loaded() overwrites status
+        # with "Loaded: {name} …" after mark_idle() runs.
+        self._vm.mark_idle()
         # BUG-001 fix: re-sync VM status from persisted session state so
         # the final status string reflects the actual committed turn count
         # rather than stale on_provider_success() output.
@@ -2436,6 +2469,15 @@ class DualLLMWorkbench(tk.Tk):
         # Captures cfg snapshot at construction time (frozen config discipline)
         cfg_snapshot = cfg
 
+        # Typed seed from committed history — preserves per-turn speaker
+        # identity across providers on the Bridge Auto continuity seam
+        # (ORCH-20260410-008, extends ORCH-20260409-001).  The seed is
+        # consumed read-only: both the per-turn adapter factory and the
+        # WorkerSession itself receive the same typed tuple, so the
+        # first Bridge Auto turn sees prior committed history without
+        # routing through the legacy _context_to_turns() string path.
+        seed_turns = self._transcript_mgr.get_committed_typed_turns()
+
         def _make_executor(provider_name_str: str) -> ProviderTurnAdapter:
             pn = ProviderName(provider_name_str)
             return ProviderTurnAdapter(
@@ -2448,11 +2490,13 @@ class DualLLMWorkbench(tk.Tk):
                 stream=cfg_snapshot.stream,
                 cell_ids=tuple(cfg_snapshot.active_memory_cells),
                 ollama_timeout_seconds=cfg_snapshot.ollama_timeout_seconds,
+                seed_turns=seed_turns,
             )
 
         session = WorkerSession(
             chunk, profile,
             executor_factory=_make_executor,
+            seed_turns=seed_turns,
         )
 
         self._set_run_state(AppRunState.BRIDGE_RUNNING)
@@ -3237,123 +3281,6 @@ class DualLLMWorkbench(tk.Tk):
             box.pack(fill="both", expand=True, pady=(6, 0))
             box.insert("1.0", compiled.system_prompt)
             box.config(state=tk.DISABLED)
-
-    def _start_turn(self, provider: ProviderName, cfg: ProgramSettings) -> None:
-        self._vm.begin_request(provider)
-        self._sync_stop_button()
-        self._set_status(self._vm.status)
-        if cfg.stream:
-            self._transcript_mgr.begin_stream(provider)
-            self._render_active_tail()
-        self._refresh_clipboard_text_cache()
-        orch = self._vm.orchestrator_config()
-        resolved_cfg = resolve_prompt_config_for_request(
-            cfg,
-            provider,
-            clipboard_text=self._clipboard_text_snapshot(),
-        )
-        self._svc.request_turn(provider, resolved_cfg, self._result_queue, orch=orch)
-
-    def _process_queue(self) -> None:
-        if self._shutdown_flag:
-            return
-
-        try:
-            while True:
-                msg = self._result_queue.get_nowait()
-                self._handle_message(msg)
-        except queue.Empty:
-            pass
-        finally:
-            if not self._shutdown_flag:
-                self.after(_POLL_MS, self._process_queue)
-
-    def _refresh_clipboard_text_cache(self) -> None:
-        try:
-            value = self.clipboard_get()
-        except tk.TclError:
-            self._clipboard_text_cache = None
-            return
-        self._clipboard_text_cache = value if isinstance(value, str) and value else None
-
-    def _clipboard_text_snapshot(self) -> str | None:
-        return self._clipboard_text_cache
-
-    def _handle_message(self, msg: WorkerMessage) -> None:
-        msg_type = msg["type"]
-
-        if msg_type == "stream_chunk":
-            chunk_msg = cast(StreamChunkMessage, msg)
-            self._transcript_mgr.append_chunk(chunk_msg["chunk"])
-            self._render_active_tail()
-            return
-
-        if msg_type in ("result", "stream_done"):
-            payload = cast(ResultMessage | StreamDoneMessage, msg)
-            provider = payload["provider"]
-            text = payload["text"]
-            token_count = payload["token_count"]
-
-            if msg_type == "stream_done":
-                # B4 Hotfix (P0): Route through TranscriptManager to clear
-                # pending state.  Direct _svc.finalize_stream_turn() bypassed
-                # TranscriptManager, leaving stale pending preview.
-                if self._transcript_mgr.is_streaming:
-                    self._transcript_mgr.finalize_stream(token_count)
-                else:
-                    log.warning(
-                        "P0: stream_done received but no pending stream "
-                        "(provider=%s, text_len=%d) — committing directly",
-                        provider.value, len(text),
-                    )
-                    self._svc.finalize_stream_turn(provider, text, token_count)
-            else:
-                self._svc.commit_result_turn(provider, text, token_count)
-
-            cfg = self._gather_config()
-            participants = self._available_participants(cfg) if self._last_run_mode in ("bridge_step", "bridge_auto") else None
-            decision = self._vm.on_provider_success(provider, text, token_count, cfg.stop_phrase, participants)
-            model_id = cfg.model_for(provider)
-            input_tok: int | None = payload.get("input_token_count")
-            turn_cost = self._apply_cost_metrics(
-                provider,
-                model_id,
-                TurnMetrics(
-                    provider=provider.value,
-                    turn_number=0,
-                    success=True,
-                    latency_ms=0,
-                    token_count=token_count,
-                    estimated_cost_usd=None,
-                    input_tokens=input_tok,
-                    output_tokens=token_count,
-                    model_id=model_id,
-                ),
-            )
-            self.last_metrics_var.set(
-                f"manual {provider.value} ok · {token_count} tok · ${turn_cost:.4f}"
-            )
-            self._sync_stop_button()
-            self._update_token_label()
-            self._refresh_cost_dashboard()
-            self._render_transcript()
-            self._set_status(self._vm.status)
-
-            if decision.continue_auto and decision.next_provider is not None:
-                _next_p = decision.next_provider
-                _next_cfg = cfg
-                self.after(150, lambda: self._start_turn(_next_p, _next_cfg))
-            return
-
-        if msg_type == "error":
-            err_msg = cast(ErrorMessage, msg)
-            provider = err_msg["provider"]
-            err = err_msg["error"]
-            self._vm.on_error(provider, err)
-            self._sync_stop_button()
-            self._set_status(self._vm.status)
-            messagebox.showerror("Provider error", err)
-
 
 def main() -> None:
     boot_ctrl = BootstrapController()

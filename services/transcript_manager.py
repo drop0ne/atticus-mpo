@@ -155,6 +155,17 @@ class TranscriptManager:
             turns.append(self._pending.as_turn())
         return turns
 
+    def get_committed_typed_turns(self) -> tuple[Turn, ...]:
+        """Read-only snapshot of committed turns as typed Turn records.
+
+        Excludes any pending/streaming turn.  Preserves per-turn speaker
+        identity.  Used by the manual-send continuity seam to seed a new
+        WorkerSession without routing through any string-parsing path.
+
+        Returns an immutable tuple — callers must not attempt to mutate.
+        """
+        return tuple(self._svc.get_transcript())
+
     @property
     def is_streaming(self) -> bool:
         return self._pending is not None
