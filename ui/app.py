@@ -1648,10 +1648,21 @@ class DualLLMWorkbench(tk.Tk):
                 # D132: Turns were already committed incrementally via
                 # TURN_COMPLETED.  The COMPLETED event is now a terminal
                 # signal only — no additional turn commit needed.
+                #
+                # ORCH-20260409-002 (Phase 2): guard result.metrics before
+                # .get() — MissionResult.metrics is annotated dict[str, object]
+                # but the constructor accepts None at runtime (dataclass
+                # type annotations are not enforced), and callers have
+                # observed terminal-path crashes from unguarded .get().
                 result = session.get_result()
                 if result is not None and result.success:
-                    turns_completed = result.metrics.get("turns_completed", 0)
-                    total_out = result.metrics.get("output_tokens", 0)
+                    _m = result.metrics
+                    turns_completed = (
+                        _m.get("turns_completed", 0) if isinstance(_m, dict) else 0
+                    )
+                    total_out = (
+                        _m.get("output_tokens", 0) if isinstance(_m, dict) else 0
+                    )
                     log.info(
                         "Autonomous run COMPLETED: session_id=%s turns=%s tokens=%s",
                         self._svc.session_id, turns_completed, total_out,
