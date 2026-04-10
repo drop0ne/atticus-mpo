@@ -118,12 +118,23 @@ class TestTranscriptRendering:
         assert "P0 guard: _render_transcript()" in src
         assert "is_streaming" in src
 
-    def test_legacy_stream_done_routes_through_transcript_manager(self) -> None:
-        """P0: stream_done in _handle_message should use TranscriptManager."""
-        with open("ui/app.py", "r", encoding="utf-8") as f:
+    def test_stream_done_routes_through_transcript_manager(self) -> None:
+        """P0: any stream-finalization path must use TranscriptManager.
+
+        ORCH-20260409-006 Phase 6: the legacy _handle_message path was
+        removed (it was dead code).  The finalize_stream contract is now
+        enforced via _finish_session_send and the TURN_COMPLETED handler
+        in _poll_active_session — both of which call
+        self._transcript_mgr.finalize_stream(...).  This test accepts
+        any valid call form so it doesn't couple to a specific call
+        site's kwarg style.
+        """
+        with open("ui/app.py", encoding="utf-8") as f:
             src = f.read()
-        # The fix routes stream_done through transcript_mgr.finalize_stream
-        assert "self._transcript_mgr.finalize_stream(token_count)" in src
+        # The fix routes stream finalization through TranscriptManager.
+        # Accept any call form: finalize_stream(token_count),
+        # finalize_stream(token_count=0), finalize_stream(n), etc.
+        assert "self._transcript_mgr.finalize_stream(" in src
 
 
 # ── B) Ollama Timeout Failure ────────────────────────────────────────────
