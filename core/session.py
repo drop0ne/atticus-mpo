@@ -58,6 +58,7 @@ from core.profiles import MissionProfile
 from core.results import MissionResult
 from core.session_executor import SessionTurnExecutor
 from core.trace_context import current_trace, reset_trace, set_trace, trace_fields
+from core.types import Turn
 from core.work_chunk import WorkChunk
 
 # Type alias: given a provider name string, returns an executor for that provider
@@ -134,6 +135,8 @@ class WorkerSession:
         executor_factory: ExecutorFactory | None = None,
         cost_estimator: CostEstimator | None = None,
         turn_interceptor: TurnInterceptor | None = None,
+        *,
+        seed_turns: tuple[Turn, ...] | None = None,
     ) -> None:
         self._session_id: str = uuid.uuid4().hex[:12]
         self._chunk = chunk
@@ -159,6 +162,15 @@ class WorkerSession:
         # Local transcript (append-only within the worker thread)
         self._transcript: list[str] = []
 
+        # Typed seeded history — committed Turn records from the parent
+        # continuity seam.  Populated directly from typed input without
+        # routing through any string-parsing path; preserves per-turn
+        # speaker identity across providers on the manual-send path.
+        # The worker thread loop body (_run/_run_real/_run_stub) does NOT
+        # read this field — it is consumed exclusively by the executor
+        # which is constructed with the same seed_turns tuple.
+        self._seed_turns: tuple[Turn, ...] = tuple(seed_turns) if seed_turns else ()
+
         # Terminal result — set once on completion
         self._result: MissionResult | None = None
 
@@ -178,6 +190,16 @@ class WorkerSession:
     def state(self) -> SessionState:
         with self._state_lock:
             return self._state
+
+    @property
+    def seed_turns(self) -> tuple[Turn, ...]:
+        """Typed seed turns populated at construction.
+
+        Immutable snapshot of the committed history passed into
+        ``__init__`` via ``seed_turns=``.  Preserves per-turn speaker
+        identity for the manual-send continuity seam.
+        """
+        return self._seed_turns
 
     # ── Public API ────────────────────────────────────────────────────
 

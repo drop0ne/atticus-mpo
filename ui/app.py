@@ -1481,6 +1481,12 @@ class DualLLMWorkbench(tk.Tk):
         for events via after() and renders stream chunks into the
         main transcript.  On completion, the response is committed
         to ConversationService as a standard turn.
+
+        Continuity seam (ORCH-20260409-001): committed history is
+        seeded into both the adapter and the session as typed Turn
+        records via TranscriptManager.get_committed_typed_turns().
+        This bypasses _context_to_turns() on the manual-send path so
+        per-turn speaker identity is preserved across providers.
         """
         # Trace context for this send — captured by WorkerSession.start()
         # and propagated to the daemon thread.
@@ -1507,6 +1513,10 @@ class DualLLMWorkbench(tk.Tk):
                 },
             )
 
+            # Typed seed from committed history — preserves speaker
+            # identity across providers on the continuity seam.
+            seed_turns = self._transcript_mgr.get_committed_typed_turns()
+
             adapter = ProviderTurnAdapter(
                 provider_name=provider,
                 api_key=cfg.key_for(provider),
@@ -1517,9 +1527,12 @@ class DualLLMWorkbench(tk.Tk):
                 stream=cfg.stream,
                 cell_ids=tuple(cfg.active_memory_cells),
                 ollama_timeout_seconds=cfg.ollama_timeout_seconds,
+                seed_turns=seed_turns,
             )
 
-            session = WorkerSession(chunk, profile, executor=adapter)
+            session = WorkerSession(
+                chunk, profile, executor=adapter, seed_turns=seed_turns,
+            )
 
             self._set_run_state(AppRunState.WORKER_RUNNING)
             self._active_session = session
