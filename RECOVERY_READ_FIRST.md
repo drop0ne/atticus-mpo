@@ -1,8 +1,10 @@
 # ATTICUS Recovery Read-First Guide
 
-Updated: 2026-04-09
+Updated: 2026-04-10
 Baseline: release-candidate
-Status: active onboarding addendum for staged stabilization work
+Status: staged stabilization work in final phases — most seam repairs
+landed; governance hardening and Phase 6 architecture simplification
+pending operator audit
 
 ---
 
