@@ -2449,6 +2449,15 @@ class DualLLMWorkbench(tk.Tk):
         # Captures cfg snapshot at construction time (frozen config discipline)
         cfg_snapshot = cfg
 
+        # Typed seed from committed history — preserves per-turn speaker
+        # identity across providers on the Bridge Auto continuity seam
+        # (ORCH-20260410-008, extends ORCH-20260409-001).  The seed is
+        # consumed read-only: both the per-turn adapter factory and the
+        # WorkerSession itself receive the same typed tuple, so the
+        # first Bridge Auto turn sees prior committed history without
+        # routing through the legacy _context_to_turns() string path.
+        seed_turns = self._transcript_mgr.get_committed_typed_turns()
+
         def _make_executor(provider_name_str: str) -> ProviderTurnAdapter:
             pn = ProviderName(provider_name_str)
             return ProviderTurnAdapter(
@@ -2461,11 +2470,13 @@ class DualLLMWorkbench(tk.Tk):
                 stream=cfg_snapshot.stream,
                 cell_ids=tuple(cfg_snapshot.active_memory_cells),
                 ollama_timeout_seconds=cfg_snapshot.ollama_timeout_seconds,
+                seed_turns=seed_turns,
             )
 
         session = WorkerSession(
             chunk, profile,
             executor_factory=_make_executor,
+            seed_turns=seed_turns,
         )
 
         self._set_run_state(AppRunState.BRIDGE_RUNNING)
