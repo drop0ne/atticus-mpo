@@ -1763,6 +1763,15 @@ class DualLLMWorkbench(tk.Tk):
 
         self._render_transcript()
         self._update_token_label()
+        # ORCH-20260409-004 (Phase 4): clear stale "Requesting {provider}…"
+        # state unconditionally before status restoration.  mark_idle()
+        # clears request_in_flight / stop_requested and resets the
+        # "Requesting …" status string to "Idle" if still present.  This
+        # ensures the no-loaded-session path lands on "Idle" instead of
+        # retaining the stale request string, and the loaded-session path
+        # below still wins because on_session_loaded() overwrites status
+        # with "Loaded: {name} …" after mark_idle() runs.
+        self._vm.mark_idle()
         # BUG-001 fix: re-sync VM status from persisted session state so
         # the final status string reflects the actual committed turn count
         # rather than stale on_provider_success() output.
