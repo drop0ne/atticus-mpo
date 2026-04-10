@@ -9,29 +9,33 @@ from core.types import ProviderName, Speaker, Role, Turn
 from services.session_turn_adapter import _context_to_turns
 
 class TestContextHydration:
+    # NOTE: _context_to_turns() is the LEGACY lossy string-parse path.
+    # Callers must pass allow_lossy=True to acknowledge the speaker-
+    # identity-collapse seam.  The continuity-critical manual-send path
+    # uses adapt_typed() + ProviderTurnAdapter(seed_turns=) instead.
     def test_empty_context(self) -> None:
-        assert _context_to_turns(()) == []
+        assert _context_to_turns((), allow_lossy=True) == []
 
     def test_assistant_output_default(self) -> None:
-        turns = _context_to_turns(("Hello from AI",))
+        turns = _context_to_turns(("Hello from AI",), allow_lossy=True)
         assert len(turns) == 1
         assert turns[0].role == Role.ASSISTANT
 
     def test_user_marker_detected(self) -> None:
-        turns = _context_to_turns(("[user] Hello",))
+        turns = _context_to_turns(("[user] Hello",), allow_lossy=True)
         assert turns[0].role == Role.USER
 
     def test_operator_marker_detected(self) -> None:
-        turns = _context_to_turns(("[operator] Do this",))
+        turns = _context_to_turns(("[operator] Do this",), allow_lossy=True)
         assert turns[0].role == Role.USER
 
     def test_error_marker_detected(self) -> None:
-        turns = _context_to_turns(("[error] Something failed",))
+        turns = _context_to_turns(("[error] Something failed",), allow_lossy=True)
         assert turns[0].role == Role.SYSTEM
 
     def test_mixed_context_preserves_roles(self) -> None:
         context = ("[user] Hello", "AI response", "[user] Follow up", "Another response")
-        turns = _context_to_turns(context)
+        turns = _context_to_turns(context, allow_lossy=True)
         assert len(turns) == 4
         assert turns[0].role == Role.USER
         assert turns[1].role == Role.ASSISTANT
@@ -41,11 +45,11 @@ class TestContextHydration:
     def test_consecutive_assistant_turns_preserved(self) -> None:
         """Old bug: consecutive assistant turns got fake alternating roles."""
         context = ("Response 1", "Response 2", "Response 3")
-        turns = _context_to_turns(context)
+        turns = _context_to_turns(context, allow_lossy=True)
         assert all(t.role == Role.ASSISTANT for t in turns)
 
     def test_blank_entries_skipped(self) -> None:
-        turns = _context_to_turns(("", "  ", "Real text"))
+        turns = _context_to_turns(("", "  ", "Real text"), allow_lossy=True)
         assert len(turns) == 1
 
 

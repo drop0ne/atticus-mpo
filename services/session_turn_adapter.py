@@ -72,6 +72,7 @@ class ProviderTurnAdapter:
         stream: bool,
         cell_ids: tuple[str, ...] = (),
         ollama_timeout_seconds: float = 360.0,
+        seed_turns: tuple[Turn, ...] = (),
     ) -> None:
         self._provider_name = provider_name
         self._api_key = api_key
@@ -82,6 +83,12 @@ class ProviderTurnAdapter:
         self._stream = stream
         self._cell_ids = cell_ids
         self._ollama_timeout_seconds = ollama_timeout_seconds
+        # Typed seed: committed history from the continuity seam with
+        # per-turn speaker identity preserved.  Consumed directly in
+        # __call__ WITHOUT routing through _context_to_turns(), so
+        # cross-provider speaker identity is never collapsed to the
+        # default-assistant Speaker.OPENAI.
+        self._seed_turns: tuple[Turn, ...] = tuple(seed_turns)
         self._model_option: ModelOption = _CATALOG.get_model_option(
             provider_name, model_id,
         )
@@ -160,11 +167,24 @@ class ProviderTurnAdapter:
             )
             final_system_prompt = compiled.system_prompt
 
-            # Reconstruct transcript as Turn objects for the provider
-            transcript = _context_to_turns(transcript_context)
+            # Reconstruct transcript as Turn objects for the provider.
+            #
+            # Typed-seed continuity seam: when seed_turns is set, the
+            # committed history is consumed DIRECTLY as typed Turn
+            # records so cross-provider speaker identity is preserved.
+            # The remaining in-session entries (operator seeds, error
+            # markers, current-provider assistant turns) are parsed
+            # through the legacy lossy path with explicit opt-in — they
+            # are all produced by the current running session and do
+            # not carry ambiguous cross-provider speaker identity.
+            seeded = list(self._seed_turns)
+            in_session = _context_to_turns(transcript_context, allow_lossy=True)
+            transcript = seeded + in_session
             log.debug(
-                "Dispatching to %s with %d context messages  %s",
-                self._provider_name.value, len(transcript), trace_fields(),
+                "Dispatching to %s with %d context messages "
+                "(seeded=%d, in_session=%d)  %s",
+                self._provider_name.value, len(transcript),
+                len(seeded), len(in_session), trace_fields(),
             )
 
             if self._stream:
@@ -365,7 +385,27 @@ class ProviderTurnAdapter:
         )
 
 
-def _context_to_turns(context: tuple[str, ...]) -> list[Turn]:
+def adapt_typed(turns: tuple[Turn, ...]) -> list[Turn]:
+    """Typed adapter entry point for the continuity-critical seam.
+
+    Consumes a tuple of typed Turn records directly and produces the
+    same downstream provider context shape (``list[Turn]``) as
+    ``_context_to_turns()`` — but WITHOUT any role inference or
+    speaker-identity collapse.  Per-turn speaker identity is preserved
+    byte-for-byte from the input.
+
+    Callers on the manual-send continuity path MUST use this function
+    (or pass seed_turns= to ProviderTurnAdapter) instead of
+    ``_context_to_turns()``.
+    """
+    return list(turns)
+
+
+def _context_to_turns(
+    context: tuple[str, ...],
+    *,
+    allow_lossy: bool = False,
+) -> list[Turn]:
     """Reconstruct Turn objects from transcript context strings.
 
     Parses role markers from the text when present:
@@ -375,7 +415,27 @@ def _context_to_turns(context: tuple[str, ...]) -> list[Turn]:
     - All other lines -> ASSISTANT role (provider output)
 
     Empty context returns an empty list.
+
+    LOSSY: this path collapses every unmarked assistant line to
+    ``Speaker.OPENAI`` regardless of the originating provider.  This
+    is a known speaker-identity-collapse seam.  Continuity-critical
+    callers (e.g., manual-send seeding) must NOT use this function —
+    use ``adapt_typed()`` with typed Turn records instead.
+
+    ``allow_lossy`` is a fail-loud guard.  Callers must pass
+    ``allow_lossy=True`` to explicitly acknowledge the speaker-
+    identity-collapse seam.  The default is fail-loud to prevent
+    silent speaker collapse on the continuity path.
     """
+    if not allow_lossy:
+        raise RuntimeError(
+            "_context_to_turns() is a lossy string-parsing seam that "
+            "collapses every unmarked assistant line to Speaker.OPENAI. "
+            "Callers on the continuity-critical path must use "
+            "adapt_typed() with typed Turn records instead.  "
+            "Non-continuity callers that have explicitly reasoned about "
+            "the speaker-collapse behavior may pass allow_lossy=True."
+        )
     turns: list[Turn] = []
     for text in context:
         if not text.strip():
