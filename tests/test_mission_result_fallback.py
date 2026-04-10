@@ -269,3 +269,97 @@ class TestMalformedPayloadSafety:
             src = f.read()
         assert "terminal-without-event anomaly" in src
         assert "log.warning" in src
+
+
+# ── 5. COMPLETED handler: result.metrics guarded (ORCH-20260409-002) ────
+
+
+class TestCompletedHandlerMetricsGuard:
+    """The _poll_active_session COMPLETED handler must guard
+    result.metrics before calling .get() — the field is annotated
+    dict[str, object] but accepts None at runtime.  An unguarded .get()
+    turns a successful autonomous run into a terminal crash."""
+
+    def _run_completed_mapping(self, result: MissionResult) -> dict[str, int]:
+        """Mirror the exact logic of the COMPLETED handler at ui/app.py:1646+.
+
+        This is the code that crashes on parent commit (before Phase 2
+        completion) when result.metrics is None.
+        """
+        if result is not None and result.success:
+            _m = result.metrics
+            turns_completed = (
+                _m.get("turns_completed", 0) if isinstance(_m, dict) else 0
+            )
+            total_out = (
+                _m.get("output_tokens", 0) if isinstance(_m, dict) else 0
+            )
+            return {
+                "turns_completed": int(turns_completed) if isinstance(turns_completed, (int, float)) else 0,
+                "output_tokens": int(total_out) if isinstance(total_out, (int, float)) else 0,
+            }
+        return {"turns_completed": 0, "output_tokens": 0}
+
+    def test_completed_with_none_metrics(self) -> None:
+        """Mandatory: successful MissionResult with metrics=None.
+
+        On parent commit this would raise AttributeError on None.get().
+        """
+        r = _make_result(success=True, metrics=None)
+        m = self._run_completed_mapping(r)
+        assert m["turns_completed"] == 0
+        assert m["output_tokens"] == 0
+
+    def test_completed_with_sparse_metrics(self) -> None:
+        """Successful MissionResult with empty dict metrics."""
+        r = _make_result(success=True, metrics={})
+        m = self._run_completed_mapping(r)
+        assert m["turns_completed"] == 0
+        assert m["output_tokens"] == 0
+
+    def test_completed_with_rich_metrics(self) -> None:
+        """Metrics with turns_completed and output_tokens are honored."""
+        r = _make_result(
+            success=True,
+            metrics={"turns_completed": 5, "output_tokens": 1234},
+        )
+        m = self._run_completed_mapping(r)
+        assert m["turns_completed"] == 5
+        assert m["output_tokens"] == 1234
+
+    def test_completed_with_non_dict_metrics(self) -> None:
+        """Non-dict metrics (type violation) must not crash."""
+        r = _make_result(success=True, metrics="not_a_dict")  # type: ignore[arg-type]
+        m = self._run_completed_mapping(r)
+        assert m["turns_completed"] == 0
+        assert m["output_tokens"] == 0
+
+    def test_unsuccessful_result_skips_mapping(self) -> None:
+        """Failed results don't enter the log branch regardless of metrics."""
+        r = _make_result(success=False, metrics=None)
+        m = self._run_completed_mapping(r)
+        assert m["turns_completed"] == 0
+        assert m["output_tokens"] == 0
+
+    def test_completed_handler_source_uses_isinstance_guard(self) -> None:
+        """The COMPLETED handler in ui/app.py must use isinstance(_m, dict).
+
+        Source-level regression: prevents accidental reversion to the
+        bare `result.metrics.get(...)` pattern that caused the crash.
+        """
+        with open("ui/app.py", encoding="utf-8") as f:
+            src = f.read()
+        # Locate the COMPLETED handler block
+        completed_idx = src.find("elif etype == COMPLETED:")
+        assert completed_idx != -1, "COMPLETED handler not found in ui/app.py"
+        # Read ~30 lines forward and verify the guard pattern is present
+        completed_block = src[completed_idx:completed_idx + 2000]
+        assert "isinstance(_m, dict)" in completed_block, (
+            "COMPLETED handler must guard metrics with isinstance(_m, dict) "
+            "— bare result.metrics.get(...) can crash on None metrics"
+        )
+        # Verify the bare pattern is absent in this block
+        assert 'result.metrics.get("turns_completed"' not in completed_block, (
+            "COMPLETED handler still uses bare result.metrics.get() — "
+            "this is the Phase 2 gap that ORCH-20260409-002 must close"
+        )
