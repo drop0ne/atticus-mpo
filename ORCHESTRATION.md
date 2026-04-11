@@ -296,13 +296,15 @@ Example: `bugfix/2026-04-05-worker-session-teardown`
 
 Required minimum:
 
+- `INDEX.md` — master entry point and documentation map
 - `ORCHESTRATION.md` — this file
-- `DEV_LIFECYCLE.md` — patched with the four-layer role table
+- `DEV_LIFECYCLE.md` — engineering rules, gates, and protected surfaces
+- `WORK_LOG.md` — consolidated work history (append after every sprint)
 - `core/packet_validator.py` — raw-text MPO v1.1 packet validator (`validate_packet(text: str) -> PacketValidationResult`)
 
-Optional additions:
+Templates (in `templates/`):
 
-- `PACKET_TEMPLATE.md`
-- `CLAUDE_CODE_BUILD_PACKET_TEMPLATE.md`
-- `REVIEW_APPEND_TEMPLATE.md`
-- `CONSENSUS_POLICY.md`
+- `templates/PACKET_TEMPLATE.md` — orchestration packet starting point
+- `templates/BUILD_PACKET_TEMPLATE.md` — stripped builder execution packet
+- `templates/REVIEW_APPEND_TEMPLATE.md` — reviewer note format
+- `templates/WORK_LOG_ENTRY_TEMPLATE.md` — work log entry format

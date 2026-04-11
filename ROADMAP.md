@@ -1,21 +1,34 @@
-# ATTICUS Roadmap — Planned Future Work
+# ATTICUS Roadmap
 
-Updated: 2026-04-01
-Baseline: v5.0.0b4
+Updated: 2026-04-11
+Baseline: v5.0.0b6
 
 ---
 
 ## How This File Works
 
-This file tracks planned future work for ATTICUS. New items are added by slicing them into the workflow logically: each item belongs to an explicit stage, has a priority, a brief scope description, and a dependency chain. Items move from **Planned** → **In Progress** → **Complete** as sprints execute.
+This file tracks planned future work, the current pipeline phase, deferred architectural tracks, and process discipline rules. It is the connective tissue between `DEV_LIFECYCLE.md` (how to build) and `WORK_LOG.md` (what was built).
 
-AI models building on this package should consult `DEV_LIFECYCLE.md` for the engineering process, and this file for what comes next.
+AI models joining mid-stream: read this file to understand where the project is and what constraints apply before proposing or executing work.
 
 ---
 
-## Current Status
+## Current Pipeline Phase
 
-The v5.0.0 multi-agent pivot is architecturally complete through beta.1.4:
+**Phase: Post-Recovery Stabilization (v5.0.0-beta series)**
+
+The staged Recovery Program (Phases 0–7) is substantially complete. Core seam repairs are landed and regression-tested. The application is feature-complete for v5.0.0 scope. Current focus:
+
+- Completing Phase 6 audit (architecture simplification — built, pending merge)
+- Finalizing Phase 7 (governance hardening — documentation consolidation)
+- Preparing for live-provider integration verification (blocks RC)
+- Addressing findings from the April 2026 deep research review (project readiness: 6/10)
+
+No new user-facing features are being added in the beta series.
+
+---
+
+## Completed Stages
 
 | Stage | Version | Scope | Status |
 |-------|---------|-------|--------|
@@ -29,67 +42,187 @@ The v5.0.0 multi-agent pivot is architecturally complete through beta.1.4:
 | 4.3 | beta.1.3 (b3) | Sampling Envelope Wiring | ✅ Complete |
 | 4.4 | beta.1.4 (b4) | Launch Provenance Guard | ✅ Complete |
 | 5 | beta.2 (b5) | Observability Spine | ✅ Complete |
+| 5.1 | TDC-1 | Tech Debt Cancellation (3 phases) | ✅ Complete (92%) |
+| 5.2 | b5→b6 | Ollama/Gemma Integration (Sprints B1–B3.1) | ✅ Complete |
+| 6 | b6 | Recovery Program (Phases 0–7) | ✅ Phases 0–5 COMPLETE; Phase 6 BUILT_PENDING_AUDIT; Phase 7 IN_PROGRESS |
 
 ---
 
-## Planned — Near-Term (pre-RC)
+## Recovery Program Status
 
-### P1 — Live-Provider Integration Verification
+The Recovery Program was a staged stabilization effort addressing five overlapping failure classes. Full historical detail in `WORK_LOG.md`.
+
+| Phase | Title | Status |
+|-------|-------|--------|
+| 0 | Rebaseline and Branch Hygiene | ✅ COMPLETE |
+| 1a | Context Continuity Hotfix (manual-send) | ✅ COMPLETE — PR #78 |
+| 1b | Context Continuity Hotfix (bridge_auto) | ✅ COMPLETE — PR #82 |
+| 2 | Result Contract Hardening | ✅ COMPLETE — PR #83 |
+| 3 | Live Transcript Render Repair | ✅ COMPLETE (verified-only) |
+| 4 | Session Completion and Status Normalization | ✅ COMPLETE — PR #84 |
+| 5 | Regression Net | ✅ COMPLETE — PR #85 |
+| 6 | Architecture Simplification | ⏳ BUILT_PENDING_AUDIT — commit db58392 |
+| 7 | Governance Hardening and Promotion | ⏳ IN_PROGRESS — this documentation consolidation |
+
+---
+
+## Planned — Immediate (Current Sprint Window)
+
+### I1 — Documentation Consolidation (Phase 7 Completion)
+- **Priority:** P0
+- **Scope:** Replace the existing 33-doc corpus with a consolidated, logical set with `INDEX.md` as entry point. Retire stale docs. Ensure all workers know the rules.
+- **Status:** IN_PROGRESS
+
+### I2 — Phase 6 Merge and Audit
+- **Priority:** P0
+- **Scope:** Complete post-build audit for architecture simplification (dead ConversationService-queue removal). Merge PR.
+- **Status:** BUILT_PENDING_AUDIT
+
+### I3 — Sprint A (Stop Button Grid Collision Fix + Headless Test Skip Guards)
+- **Priority:** P1
+- **Scope:** Approved but unbuilt. Stop button layout collision in UI grid. Headless test skip guards for CI.
+- **Status:** APPROVED_FOR_BUILD
+
+---
+
+## Planned — Near-Term (Pre-RC)
+
+### N1 — Live-Provider Integration Verification
 - **Priority:** P0 (blocks RC)
-- **Depends on:** beta.1.4
-- **Scope:** Execute the full verification checklist (`services/verification_hooks.py::get_live_verification_checklist()`) with real API keys in a GUI environment. Verify: sampling resolver end-to-end, corruption hardening, transcript integrity, distillation cost attribution, multi-agent spawn loop.
+- **Depends on:** Phase 6 merge, Sprint A
+- **Scope:** Execute the full verification checklist with real API keys in a GUI environment. Verify: sampling resolver end-to-end, corruption hardening, transcript integrity, distillation cost attribution, multi-agent spawn loop.
 - **Deliverable:** Verification report with evidence snapshots.
 
-### P2 — Legacy effective_temperature/effective_top_p Removal
+### N2 — Sprint B (Settings Consolidation / DoD Overlay Removal)
 - **Priority:** P1
-- **Depends on:** P1 verification confirming resolver exclusivity with live providers
-- **Scope:** Refactor all three provider `_sampling_kwargs()` methods (OpenAI, Anthropic, Gemini) to read resolved numerics directly rather than calling the deprecated `effective_temperature()`/`effective_top_p()` helpers. Delete the deprecated methods after confirming zero callers.
-- **Estimate:** Small (one sprint, ~3 provider files changed).
+- **Scope:** Settings UI cleanup — consolidate panels, remove DoD overlay, group fields logically.
+- **Status:** PLANNED
 
-### P3 — UI Integration Testing
+### N3 — Sprint C (Streaming Investigation)
 - **Priority:** P1
-- **Depends on:** beta.1.4
-- **Scope:** Verify Tkinter combobox behavior in a live GUI environment. Confirm: HOT_SAFE → DEFAULT_OFF constraint, Apply/Done persistence, symbolic var roundtrip, settings dialog rendering.
-- **Deliverable:** UI test report.
+- **Scope:** Investigate and resolve remaining streaming behavior inconsistencies.
+- **Status:** PLANNED
+
+### N4 — Session Startup Unification
+- **Priority:** P1
+- **Depends on:** Phase 6 merge
+- **Scope:** Consolidate manual-send and bridge_auto session startup into a single authoritative path. Identified by deep research review as high-severity structural issue.
+
+### N5 — UI Wiring Audit
+- **Priority:** P1
+- **Scope:** Enumerate every UI control, trace event handlers, confirm correct backend binding. Disable or remove orphan controls. Add integration tests.
+
+### N6 — Legacy effective_temperature/effective_top_p Removal
+- **Priority:** P1
+- **Depends on:** N1 verification confirming resolver exclusivity
+- **Scope:** Delete deprecated sampling helpers after confirming zero callers.
+
+### N7 — Pre-Existing Test Failures
+- **Priority:** P1
+- **Scope:** Fix the 2 known pre-existing test failures and resolve or justify 23 pre-existing MyPy errors.
 
 ---
 
-## Planned — Mid-Term (RC → v5.0.0 release)
+## Planned — Mid-Term (RC → v5.0.0 Release)
 
-### P4 — WorkerRegistry & StoredMemoryCell UI
+### M1 — Settings UI Redesign
 - **Priority:** P2
-- **Depends on:** P1 verification complete
-- **Scope:** Add a UI surface for browsing active workers (WorkerRegistry) and viewing stored memory cells (StoredMemoryCell) linked to sessions. Read-only initially.
+- **Scope:** Reorganize into tabs/sections (Providers, Voice/TTS, Advanced). Consistent labeling, advanced toggle, visual polish. Identified by deep research review as medium-severity UX issue.
 
-### P5 — Error Recovery & Retry Logic
+### M2 — WorkerRegistry & StoredMemoryCell UI
 - **Priority:** P2
-- **Depends on:** P1 verification complete
-- **Scope:** Add retry logic for transient provider failures in the multi-agent loop. Coordinator should retry failed child workers before reporting failure to parent.
+- **Scope:** Read-only UI surface for browsing active workers and stored memory cells.
 
-### P6 — Multi-Child Coordination
+### M3 — Error Recovery & Retry Logic
 - **Priority:** P2
-- **Depends on:** P4
-- **Scope:** Allow a parent turn to spawn multiple child workers (currently limited to one per signal). Coordinate parallel children and merge distilled results.
+- **Scope:** Retry logic for transient provider failures in multi-agent loop.
 
-### P7 — DEBT-03: CodeRunner Sandboxing
+### M4 — UI Integration Testing
 - **Priority:** P2
-- **Scope:** Sandbox the CodeRunner execution environment to prevent untrusted code execution. Currently off by default; this work makes it safe to enable.
+- **Scope:** Automated end-to-end test coverage for major UI flows. Verify Tkinter combobox behavior.
+
+### M5 — Release Candidate and v5.0.0 Tag
+- **Priority:** P0
+- **Entry criteria:** N1 verification complete, all P0/P1 items closed
+- **Scope:** Final regression pass, tag, package.
 
 ---
 
-## Planned — Long-Term (post-v5.0.0)
+## Planned — Long-Term (Post-v5.0.0)
 
-### P8 — DEBT-06: Compression Pipeline
-- **Scope:** Implement transcript compression for long-running sessions to manage context window and storage.
+### L1 — DEBT-03: CodeRunner Sandboxing
+- **Scope:** Sandbox the CodeRunner execution environment. Currently off by default.
 
-### P9 — DEBT-02 Residual: SDK Exception Narrowing
-- **Scope:** Narrow the remaining ~15 broad catches at SDK boundaries to specific exception types.
+### L2 — DEBT-06: Compression Pipeline
+- **Scope:** Transcript compression for long-running sessions.
 
-### P10 — Schema v9+ Planning
-- **Scope:** Design and implement the next schema migration when persistent features require it (e.g., turn-level finish_reason storage, worker lifecycle metadata).
+### L3 — DEBT-02 Residual: SDK Exception Narrowing
+- **Scope:** Narrow remaining ~52 broad catches at SDK boundaries to specific exception types.
 
-### P11 — Package Distribution
-- **Scope:** pyproject.toml entry-point hardening, wheel/sdist distribution, optional installer for non-developer operators.
+### L4 — Schema v9+ Planning
+- **Scope:** Design next schema migration when persistent features require it.
+
+### L5 — Package Distribution
+- **Scope:** pyproject.toml hardening, wheel/sdist, optional installer for non-developer operators.
+
+### L6 — Multi-Child Coordination
+- **Scope:** Parent turns spawn multiple child workers; coordinate parallel children and merge results.
+
+---
+
+## Deferred Architectural Tracks
+
+These are explicitly deferred, NOT canceled. They preserve the long-term vision without burdening the current sprint cycle.
+
+### Meta-Cognition / Symbol-Driven Control
+- **Status:** Deferred — design phase only
+- **Vision:** The LLM emits predefined control tokens during streaming; the program intercepts them to change logic flow dynamically.
+- **Current state:** Wholly unimplemented. No parser, no token grammar, no control interpreter.
+- **Deep research assessment:** Readiness 3/10. Premature implementation risks brittle token-based interfaces.
+- **Prerequisites before implementation:** (a) precise token definition document; (b) standalone `SymbolLexer` + `ControlInterpreter` with tests; (c) infrastructure stub in chat loop that captures tokens (log-only); (d) safety sandbox with run limits and undo capability.
+- **Architecture direction:** Out-of-band control loop with Cartesian split between LLM output and execution engine. Event-driven, not inline string parsing.
+- **Target phase:** Post-v5.0.0 dedicated sprint after core is stable.
+
+### Diagnostic / Catalog Database
+- **Status:** Deferred
+- **Vision:** Separate SQLite database storing stable component catalog metadata.
+- **Foundation:** `core/component_identity.py` provides in-memory registry (can be persisted later).
+- **Target phase:** v5.1.0 or dedicated diagnostic sprint.
+
+### Object Self-Awareness Architecture
+- **Status:** Deferred (first stage delivered in beta.2)
+- **Vision:** ATTICUS components describe themselves, their state, and their relationships.
+- **Foundation:** ComponentInfo registry, IntrospectionService, debug snapshot surface.
+- **Next steps:** Richer metadata, cross-component mapping, persistent identity.
+- **Target phase:** v5.1.0+
+
+### Dynamic Orchestration Runtime Extensions
+- **Status:** Deferred
+- **Vision:** Local-first inference, routing + consensus execution, temporal memory cells, selective packet compilation, telemetry-driven bounded optimization.
+- **Source:** `MPO_META_COGNITION_ARCH_EXTENSION.md` (archived)
+- **Target phase:** Post-v5.0.0
+
+---
+
+## Anti-Tech-Debt Discipline Rules
+
+1. **No silent scope expansion.** Every sprint has locked scope. Work outside scope requires a new sprint proposal.
+2. **No "I'll clean it up later" without a ticket.** Debt must be logged in `KNOWN_ISSUES.md` with a DEBT tag and tracked here.
+3. **Protected surfaces are load-bearing.** The list in `DEV_LIFECYCLE.md` is structural. Modification requires explicit sprint scope authorization.
+4. **Epistemic honesty over completeness.** "Under active verification" is always better than a false claim.
+5. **No hot-path runtime burdens without measurement.** New observability features must be on-demand or amortized. Continuous polling and per-event DB writes require performance justification.
+
+---
+
+## Instrumentation Rollout Policy
+
+| Stage | Scope | Overhead | Example |
+|-------|-------|----------|---------|
+| **1. On-demand** | Snapshot when operator requests | Zero when idle | Debug Snapshot dialog, verification hooks |
+| **2. Per-turn** | Data at natural execution boundaries | Amortized | Sampling telemetry, finish_reason capture |
+| **3. Continuous** | Background polling or event-driven | Must be bounded | Future: component health monitor (NOT implemented) |
+
+Current baseline operates at Stages 1 and 2 only.
 
 ---
 
@@ -99,4 +232,5 @@ The v5.0.0 multi-agent pivot is architecturally complete through beta.1.4:
 2. State dependencies explicitly.
 3. Keep scope descriptions to 2–4 sentences.
 4. New items go into the appropriate tier section above.
-5. When a sprint executes an item, move it to the **Current Status** table with a version number and ✅.
+5. When a sprint executes an item, move it to the **Completed Stages** table with a version number and ✅.
+6. Log the completed work in `WORK_LOG.md`.

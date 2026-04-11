@@ -1,49 +1,46 @@
-# Atticus
+# ATTICUS MPO
 
-Atticus is a governed desktop orchestrator for multi-provider AI workflows. It combines a Tkinter operator console with typed provider adapters, structured model catalogs, memory-cell prompt compilation, persistence, and guardrails for safe runtime control.
+ATTICUS is a governed desktop orchestrator for multi-provider AI workflows. It combines a Tkinter operator console with typed provider adapters, structured model catalogs, memory-cell prompt compilation, persistence, and guardrails for safe runtime control.
 
-## Current scope
+**Current version:** v5.0.0b6 — **Framework:** ATTICUS v6.4.1-HCII — **Schema:** v8
 
-Atticus is no longer just a Dual LLM Workbench migration. The current alpha provides:
-- **OpenAI, Anthropic, and Gemini** provider support through polymorphic adapters
-- **Structured model catalogs** with human-readable labels, generation buckets, capability metadata, and a **live → cache → fallback** resolution chain
-- **Provider participation control** so operators can enable or disable providers in runtime loops
-- **ATTICUS v6.4.1 memory cells** with **27 builtin cells** and **7 packs**, including ATTICUS governance/full packs
-- **Environment diagnostics** from **Help → Environment…** to verify the active interpreter, venv, pip, and package availability
-- **Prompt compilation** built from memory cells, provider shims, operator notes, and the current objective
+---
 
-## Python compatibility policy
+## Features
 
-Atticus intentionally targets **Python 3.11+** as its floor.
+- **Multi-provider support:** OpenAI, Anthropic, Gemini, and Ollama through polymorphic adapters
+- **Structured model catalogs** with human-readable labels, generation buckets, capability metadata, and a live → cache → fallback resolution chain
+- **Provider participation control** — operators enable or disable providers at runtime
+- **Memory-cell prompt compilation** — 27 builtin cells, 7 packs (including ATTICUS governance/full packs)
+- **WorkerSession execution model** — headless-capable session orchestration with typed turn handling
+- **Sampling safety envelope** — resolver-based parameter enforcement
+- **Observability spine** — ComponentInfo registry, IntrospectionService, debug snapshots, ambient trace context
+- **Environment diagnostics** from Help → Environment… to verify interpreter, venv, pip, and packages
+- **Governed development process** — four-layer multi-model orchestration pipeline with single-writer discipline
 
-Why 3.11 is the floor:
-- the codebase and tooling already target `py311`
-- type-checking, packaging, and dependency support are stable in the 3.11–3.13 range
-- the current feature set does not require the newest Python release to function correctly
-
-Why Atticus is not pinned to the newest Python by default:
-- newer Python releases can introduce dependency and packaging churn without meaningfully improving this specific desktop orchestrator
-- stable compatibility across the provider SDKs (`openai`, `anthropic`, `google-genai`) matters more than chasing the newest interpreter
+---
 
 ## Install
 
 ```bash
 python -m venv .venv
 source .venv/bin/activate         # Linux/macOS
-# .venv\Scriptsctivate         # Windows PowerShell
+# .venv\Scripts\activate          # Windows PowerShell
 
 pip install -e .
 pip install -e '.[dev]'
 pip install -e '.[secure]'
 ```
 
-## Update the correct environment
+### Python Compatibility
 
-Use the project update scripts in the repository root:
-- `update_atticus_deps.ps1`
-- `update_atticus_deps.bat`
+ATTICUS targets **Python 3.11+** as its floor. The codebase, tooling, and type-checking all target `py311`. Newer Python releases are supported but not required; stable compatibility across provider SDKs (`openai`, `anthropic`, `google-genai`) takes priority over chasing the newest interpreter.
 
-These scripts are intended to update the ATTICUS runtime environment rather than an arbitrary global Python install. After updating, use **Help → Environment…** to confirm the active interpreter and package state.
+### Update the Correct Environment
+
+Use the project update scripts in the repository root (`update_atticus_deps.ps1` / `update_atticus_deps.bat`). After updating, use Help → Environment… to confirm the active interpreter and package state.
+
+---
 
 ## Run
 
@@ -53,12 +50,14 @@ python main.py
 atticus
 ```
 
-## Provider support
+---
+
+## Provider Support
 
 ### OpenAI
 - Structured catalog with preferred, previous, and legacy buckets
-- Preferred defaults favor current GPT-5 family models that are compatible with the current adapter path
-- Some provider-valid models may still be hidden or demoted if ATTICUS cannot use them reliably with its current adapter path
+- Preferred defaults favor current GPT-5 family models compatible with the current adapter path
+- Some provider-valid models may be hidden or demoted if ATTICUS cannot use them reliably
 
 ### Anthropic
 - Structured catalog with preferred, previous, and legacy buckets
@@ -67,74 +66,68 @@ atticus
 
 ### Gemini
 - Structured catalog with preferred, preview, and previous buckets
-- Gemini requires the official `google-genai` package in the active ATTICUS environment
-- Preview Gemini entries are clearly labeled when exposed
+- Requires the official `google-genai` package in the active ATTICUS environment
+- Preview entries are clearly labeled when exposed
 
-## How model selection works
+### Ollama
+- Local-first inference through the Ollama provider adapter
+- Speaker labels, TTS helpers, bridge rotation, and plugin input all include Speaker.OLLAMA
 
-For each provider, ATTICUS resolves models using:
-1. **live discovery** from the provider API when credentials are available
-2. **cached last-known-good catalog** in `~/.atticus/model_cache.json`
-3. **hardcoded fallback catalog** bundled with the app
+---
 
-ATTICUS stores the real provider model ID internally and shows human-readable display names in the UI where supported.
+## How Model Selection Works
 
-A model being valid at the provider does **not** automatically mean it is a normal ATTICUS default. ATTICUS may hide, demote, or warn on models that are:
-- preview/experimental
-- legacy
-- incompatible with the current adapter path
-- subject to parameter restrictions not yet generalized in the UI
+For each provider, ATTICUS resolves models using: live discovery → cached catalog → hardcoded fallback.
 
-## Provider participation
+ATTICUS stores the real provider model ID internally and shows human-readable display names in the UI. A model being valid at the provider does not automatically make it an ATTICUS default — models may be hidden, demoted, or warned on if they are preview/experimental, legacy, incompatible with the current adapter path, or subject to parameter restrictions not yet generalized in the UI.
 
-Operators can enable or disable OpenAI, Anthropic, and Gemini independently. Runtime loops only include providers that are both:
-- enabled by the operator
-- configured with usable credentials
+---
 
-If the selected starter provider is disabled, ATTICUS warns instead of silently rerouting.
+## Provider Participation
 
-## Memory cells and packs
+Operators can enable or disable providers independently. Runtime loops only include providers that are both enabled by the operator and configured with usable credentials. If the selected starter provider is disabled, ATTICUS warns instead of silently rerouting.
 
-ATTICUS compiles provider prompts from typed memory cells plus operator-entered notes and the current objective.
+---
 
-Current builtin inventory:
-- **27 builtin cells**
-- **7 packs**
-- includes **ATTICUS 6.4.1 — Governance** and **ATTICUS 6.4.1 — Full Stack** packs
+## Memory Cells and Packs
 
-Use **Preview prompts** to inspect compiled prompt packets.
+ATTICUS compiles provider prompts from typed memory cells plus operator-entered notes and the current objective. Use **Preview prompts** to inspect compiled prompt packets.
 
-## Environment diagnostics
+---
 
-Use **Help → Environment…** to inspect:
-- Python executable and version
-- virtual environment path
-- pip executable and version
-- ATTICUS package version
-- package availability for `openai`, `anthropic`, `google-genai`, `keyring`, `pytest`, `mypy`, and `ruff`
+## Security Posture
 
-This is the fastest way to diagnose cases where the GUI and the update script are using different Python environments.
+- API keys wrapped in `SecretStr`; denied-by-default for disk persistence unless keyring or explicit insecure plaintext mode is enabled
+- No-secret-leakage policy across repr/str/logging/export surfaces
+- Unsafe code execution off by default with dual gate (UI + env var)
 
-## Security posture
+Full details in `SECURITY.md`.
 
-- API keys are wrapped in `SecretStr`
-- keys are denied-by-default for disk persistence unless keyring or explicit insecure plaintext mode is enabled
-- no-secret-leakage policy applies to repr/str/logging/export surfaces
-- unsafe code execution remains off by default
+---
 
-## Known limitations
+## Known Limitations
 
-- some provider-valid models may still be excluded from normal catalogs if the current ATTICUS adapter path does not support them cleanly
-- OpenAI GPT-5.2 pro / Responses-first behavior should be treated cautiously until fully live-verified in the current adapter path
+- Some provider-valid models may be excluded from normal catalogs if the current adapter path does not support them cleanly
+- Live desktop/provider verification still requires operator-run smoke testing with real keys
 - Gemini requires `google-genai` in the active ATTICUS runtime environment
-- live desktop/provider verification still requires operator-run smoke testing with real keys
+- 2 pre-existing test failures (non-blocking); 23 pre-existing MyPy errors (documented)
+- Settings UI functional but needs reorganization (tracked in `ROADMAP.md`)
 
-## Development process
+Full details in `KNOWN_ISSUES.md`.
 
-ATTICUS uses a three-model engineering pipeline (Claude, ChatGPT, Gemini) with strict role separation. See:
+---
 
-- **`DEV_LIFECYCLE.md`** — Engineering process, gate requirements, and rules for AI models working on this codebase
-- **`ROADMAP.md`** — Planned future work, current status, and how to add new items
-- **`KNOWN_ISSUES.md`** — Current known issues and active verification items
-- **`ARCHITECTURE.md`** — Structural overview
-- **`DECISIONS.md`** — Historical decision log
+## Development Process
+
+ATTICUS uses a four-layer multi-model orchestration pipeline with strict role separation. See:
+
+| Document | Purpose |
+|----------|---------|
+| `INDEX.md` | **Start here** — master entry point, doc map, role table |
+| `DEV_LIFECYCLE.md` | Engineering rules, gates, protected surfaces |
+| `ORCHESTRATION.md` | Multi-model governance, packet schema, review pipeline |
+| `ROADMAP.md` | Current status, backlog, deferred tracks |
+| `KNOWN_ISSUES.md` | Open debt, test failures, verification gaps |
+| `ARCHITECTURE.md` | Code structure, layers, runtime flow |
+| `DECISIONS.md` | Historical decision log |
+| `WORK_LOG.md` | Consolidated work history |
