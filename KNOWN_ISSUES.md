@@ -15,7 +15,7 @@ Baseline: v5.0.0b6 on `release-candidate`
 
 ## Open Structural Issues (from Deep Research Review, April 2026)
 
-- **Duplicate session-start paths:** Manual send and Bridge Auto use separate startup flows. Both now seed correctly (Recovery Phases 1a/1b), but the duplication remains a maintenance risk. Tracked as `N4` in `ROADMAP.md`. Governed by: ORCH-20260411-012
+- **~~Duplicate session-start paths:~~** Resolved. Manual send and Bridge Auto now share `_build_adapter()` and `_launch_headless_session()` as a single authoritative startup seam (ORCH-20260411-012). 6 regression tests prove shared authority. Tracked as `N4` in `ROADMAP.md`.
 - **UI wiring gaps:** Some UI controls may reference stale or partially-wired handlers. No systematic audit has been performed. Tracked as `N5` in `ROADMAP.md`. Governed by: ORCH-20260411-013
 - **Settings UI:** Functional but ungrouped, uses inconsistent terminology, no advanced toggle. Tracked as `M1` in `ROADMAP.md`. Governed by: ORCH-20260411-014
 - **Vestigial code:** `self._loop_engine` attribute (always None), `services/engine_bridge.py::EngineTurnExecutor` (never instantiated in production), `services/loop_engine.py` (deprecated with runtime guard). Identified during Phase 6 but out of scope for that packet.

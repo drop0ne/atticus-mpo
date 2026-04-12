@@ -1473,6 +1473,63 @@ class DualLLMWorkbench(tk.Tk):
         )
 
     # ── R3: Headless session send (D126) ─────────────────────────────────
+    #
+    # Authority seam (ORCH-20260411-012): all headless session startup
+    # flows share _build_adapter() for executor construction and
+    # _launch_headless_session() for WorkerSession start + polling.
+    # Manual-send, bridge-step, and bridge-auto all converge here.
+
+    def _build_adapter(
+        self,
+        provider: ProviderName,
+        cfg: ProgramSettings,
+        seed_turns: tuple[Turn, ...],
+    ) -> ProviderTurnAdapter:
+        """Build a ProviderTurnAdapter with frozen config.
+
+        Single construction site for all headless send paths.  Both
+        _start_session_send (manual/bridge-step) and bridge_auto's
+        executor factory delegate here.
+        """
+        return ProviderTurnAdapter(
+            provider_name=provider,
+            api_key=cfg.key_for(provider),
+            model_id=cfg.model_for(provider),
+            provider_config=cfg.pcfg_for(provider),
+            max_output_tokens=cfg.max_output_tokens,
+            context_turns=cfg.context_turns,
+            stream=cfg.stream,
+            cell_ids=tuple(cfg.active_memory_cells),
+            ollama_timeout_seconds=cfg.ollama_timeout_seconds,
+            seed_turns=seed_turns,
+        )
+
+    def _launch_headless_session(
+        self,
+        session: WorkerSession,
+        *,
+        run_state: AppRunState,
+        run_mode: str,
+        status_text: str,
+        stream_provider: ProviderName | None = None,
+    ) -> None:
+        """Start a WorkerSession and begin polling.
+
+        Authoritative session-launch seam shared by manual-send and
+        bridge-auto.  Sets run state, registers the active session,
+        optionally begins streaming, starts the daemon thread, and
+        begins the poll loop.
+        """
+        self._set_run_state(run_state)
+        self._active_session = session
+        self._last_run_mode = run_mode
+
+        if stream_provider is not None:
+            self._transcript_mgr.begin_stream(stream_provider)
+            self._render_active_tail()
+
+        session.start()
+        self._poll_active_session()
 
     def _start_session_send(self, provider: ProviderName, cfg: ProgramSettings) -> None:
         """Canonical send path: executes via WorkerSession (headless).
@@ -1517,36 +1574,22 @@ class DualLLMWorkbench(tk.Tk):
             # identity across providers on the continuity seam.
             seed_turns = self._transcript_mgr.get_committed_typed_turns()
 
-            adapter = ProviderTurnAdapter(
-                provider_name=provider,
-                api_key=cfg.key_for(provider),
-                model_id=cfg.model_for(provider),
-                provider_config=cfg.pcfg_for(provider),
-                max_output_tokens=cfg.max_output_tokens,
-                context_turns=cfg.context_turns,
-                stream=cfg.stream,
-                cell_ids=tuple(cfg.active_memory_cells),
-                ollama_timeout_seconds=cfg.ollama_timeout_seconds,
-                seed_turns=seed_turns,
-            )
+            adapter = self._build_adapter(provider, cfg, seed_turns)
 
             session = WorkerSession(
                 chunk, profile, executor=adapter, seed_turns=seed_turns,
             )
 
-            self._set_run_state(AppRunState.WORKER_RUNNING)
-            self._active_session = session
-            self._last_run_mode = "manual_provider"
             self._vm.begin_request(provider)
             self._set_status(f"Sending to {provider.value}…")
 
-            if cfg.stream:
-                self._transcript_mgr.begin_stream(provider)
-                self._render_active_tail()
-
-            session.start()
-
-        self._poll_active_session()
+            self._launch_headless_session(
+                session,
+                run_state=AppRunState.WORKER_RUNNING,
+                run_mode="manual_provider",
+                status_text=f"Sending to {provider.value}…",
+                stream_provider=provider if cfg.stream else None,
+            )
 
     def _poll_active_session(self) -> None:
         """Drain events from the active headless session.
@@ -2465,10 +2508,6 @@ class DualLLMWorkbench(tk.Tk):
             },
         )
 
-        # Executor factory: creates a ProviderTurnAdapter for any provider
-        # Captures cfg snapshot at construction time (frozen config discipline)
-        cfg_snapshot = cfg
-
         # Typed seed from committed history — preserves per-turn speaker
         # identity across providers on the Bridge Auto continuity seam
         # (ORCH-20260410-008, extends ORCH-20260409-001).  The seed is
@@ -2478,20 +2517,13 @@ class DualLLMWorkbench(tk.Tk):
         # routing through the legacy _context_to_turns() string path.
         seed_turns = self._transcript_mgr.get_committed_typed_turns()
 
+        # Executor factory delegates to _build_adapter (ORCH-20260411-012).
+        # Captures cfg snapshot at construction time (frozen config discipline).
+        cfg_snapshot = cfg
+
         def _make_executor(provider_name_str: str) -> ProviderTurnAdapter:
             pn = ProviderName(provider_name_str)
-            return ProviderTurnAdapter(
-                provider_name=pn,
-                api_key=cfg_snapshot.key_for(pn),
-                model_id=cfg_snapshot.model_for(pn),
-                provider_config=cfg_snapshot.pcfg_for(pn),
-                max_output_tokens=cfg_snapshot.max_output_tokens,
-                context_turns=cfg_snapshot.context_turns,
-                stream=cfg_snapshot.stream,
-                cell_ids=tuple(cfg_snapshot.active_memory_cells),
-                ollama_timeout_seconds=cfg_snapshot.ollama_timeout_seconds,
-                seed_turns=seed_turns,
-            )
+            return self._build_adapter(pn, cfg_snapshot, seed_turns)
 
         session = WorkerSession(
             chunk, profile,
@@ -2499,15 +2531,16 @@ class DualLLMWorkbench(tk.Tk):
             seed_turns=seed_turns,
         )
 
-        self._set_run_state(AppRunState.BRIDGE_RUNNING)
-        self._active_session = session
-        self._last_run_mode = "bridge_auto"
         self._vm.start_auto_bridge(max_turns)
         self._set_status("Bridge Auto running…")
         self.last_metrics_var.set("turn: —")
 
-        session.start()
-        self._poll_active_session()
+        self._launch_headless_session(
+            session,
+            run_state=AppRunState.BRIDGE_RUNNING,
+            run_mode="bridge_auto",
+            status_text="Bridge Auto running…",
+        )
 
         log.info(
             "Bridge Auto started: session_id=%s participants=%s max_turns=%d",

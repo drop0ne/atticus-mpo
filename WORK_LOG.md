@@ -46,6 +46,16 @@ No recovery work remains in progress. The post-recovery implementation program (
 
 ---
 
+### 2026-04-12 — Packet 012: Runtime Authority Map + Session Startup Unification
+- **Packet ID:** ORCH-20260411-012
+- **Branch:** refactor/2026-04-11-session-startup-unification
+- **Scope:** Unified duplicate session-startup logic in `ui/app.py`. Extracted `_build_adapter()` as single construction site for `ProviderTurnAdapter` (eliminates 11-param duplication). Extracted `_launch_headless_session()` as shared session-start + polling seam. Both `_start_session_send()` (manual/bridge-step) and `bridge_auto()` now delegate to these helpers. Existing `_make_executor` factory closure reduced to one-liner via `_build_adapter`. Phase 1a/1b continuity behavior fully preserved.
+- **Changed Files:** `ui/app.py` (refactored `_start_session_send`, `bridge_auto`), `tests/test_startup_authority_unification.py` (new, 6 tests), `tests/test_bridge_auto_seed_continuity.py` (updated mocks for unified architecture)
+- **Gate Results:** pytest 1433 passed / 26 skipped / 8 pre-existing failures (6 PROCESS_PIPELINE.md, 2 known); ruff 0 new errors
+- **Status:** COMPLETE
+
+---
+
 ### 2026-04-12 — Packet 011: Canonical Doc State Normalization
 - **Packet ID:** ORCH-20260411-011
 - **Branch:** docs/2026-04-12-state-normalization-p011

@@ -147,6 +147,12 @@ class TestBridgeAutoFirstTurnSeesCommittedHistory:
             captured_adapter_kwargs.append(kwargs)
             return MagicMock(spec=ProviderTurnAdapter)
 
+        # Wire _build_adapter to the real method so the ProviderTurnAdapter
+        # patch can capture kwargs through the unified construction site
+        # (ORCH-20260411-012).
+        wb._build_adapter = lambda prov, c, st: DualLLMWorkbench._build_adapter(wb, prov, c, st)
+        wb._launch_headless_session = MagicMock()
+
         with patch("ui.app.WorkerSession", side_effect=_capture_worker), \
              patch("ui.app.ProviderTurnAdapter", side_effect=_capture_adapter):
             DualLLMWorkbench.bridge_auto(wb)
@@ -225,6 +231,11 @@ class TestBridgeAutoSeedNotRecommitted:
             mock_session.session_id = "test-session-id"
             mock_session.start = MagicMock()
             return mock_session
+
+        # Wire _build_adapter and _launch_headless_session so the mock
+        # passes through to real adapter construction (ORCH-20260411-012).
+        wb._build_adapter = lambda prov, c, st: DualLLMWorkbench._build_adapter(wb, prov, c, st)
+        wb._launch_headless_session = MagicMock()
 
         with patch("ui.app.WorkerSession", side_effect=_capture_worker), \
              patch("ui.app.ProviderTurnAdapter", side_effect=lambda **k: MagicMock()):

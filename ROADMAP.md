@@ -53,8 +53,8 @@ Governed by master packet ORCH-20260411-010 (merged PR #92).
 
 | Packet | Phase | Title | Status |
 |--------|-------|-------|--------|
-| ORCH-20260411-011 | 1 | State Normalization | IN_PROGRESS |
-| ORCH-20260411-012 | 2 | Runtime Authority Map + Session Startup Unification | QUEUED |
+| ORCH-20260411-011 | 1 | State Normalization | ✅ COMPLETE — PR #93 |
+| ORCH-20260411-012 | 2 | Runtime Authority Map + Session Startup Unification | IN_PROGRESS |
 | ORCH-20260411-013 | 3 | UI Wiring Audit + Operator-Truth Fixes | QUEUED |
 | ORCH-20260411-014 | 4 | Settings UI Consolidation / Facelift | QUEUED |
 | ORCH-20260411-015 | 5 | Verification Hardening + Release-Gate Improvement | QUEUED |
@@ -111,6 +111,7 @@ The Recovery Program was a staged stabilization effort addressing five overlappi
 ### N4 — Session Startup Unification
 - **Priority:** P1
 - **Scope:** Consolidate manual-send and bridge_auto session startup into a single authoritative path. Identified by deep research review as high-severity structural issue.
+- **Status:** COMPLETE — duplicate adapter construction and session-launch logic unified via `_build_adapter()` and `_launch_headless_session()`. 6 regression tests added.
 - **Governed by:** ORCH-20260411-012
 
 ### N5 — UI Wiring Audit
