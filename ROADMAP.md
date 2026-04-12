@@ -1,6 +1,6 @@
 # ATTICUS Roadmap
 
-Updated: 2026-04-11
+Updated: 2026-04-12
 Baseline: v5.0.0b6
 
 ---
@@ -15,14 +15,13 @@ AI models joining mid-stream: read this file to understand where the project is 
 
 ## Current Pipeline Phase
 
-**Phase: Post-Recovery Stabilization (v5.0.0-beta series)**
+**Phase: Post-Recovery Implementation Program (v5.0.0-beta series)**
 
-The staged Recovery Program (Phases 0–7) is substantially complete. Core seam repairs are landed and regression-tested. The application is feature-complete for v5.0.0 scope. Current focus:
+The staged Recovery Program (Phases 0–7) is complete. All core seam repairs are landed and regression-tested. The application is feature-complete for v5.0.0 scope. Current focus:
 
-- Completing Phase 6 audit (architecture simplification — built, pending merge)
-- Finalizing Phase 7 (governance hardening — documentation consolidation)
-- Preparing for live-provider integration verification (blocks RC)
+- Executing the post-recovery implementation program (governed by packet chain ORCH-20260411-010 through 016)
 - Addressing findings from the April 2026 deep research review (project readiness: 6/10)
+- Preparing for live-provider integration verification (blocks RC)
 
 No new user-facing features are being added in the beta series.
 
@@ -44,7 +43,22 @@ No new user-facing features are being added in the beta series.
 | 5 | beta.2 (b5) | Observability Spine | ✅ Complete |
 | 5.1 | TDC-1 | Tech Debt Cancellation (3 phases) | ✅ Complete (92%) |
 | 5.2 | b5→b6 | Ollama/Gemma Integration (Sprints B1–B3.1) | ✅ Complete |
-| 6 | b6 | Recovery Program (Phases 0–7) | ✅ Phases 0–5 COMPLETE; Phase 6 BUILT_PENDING_AUDIT; Phase 7 IN_PROGRESS |
+| 6 | b6 | Recovery Program (Phases 0–7) | Recovery Program (Phases 0–7) ✅ COMPLETE |
+
+---
+
+## Post-Recovery Implementation Program
+
+Governed by master packet ORCH-20260411-010 (merged PR #92).
+
+| Packet | Phase | Title | Status |
+|--------|-------|-------|--------|
+| ORCH-20260411-011 | 1 | State Normalization | IN_PROGRESS |
+| ORCH-20260411-012 | 2 | Runtime Authority Map + Session Startup Unification | QUEUED |
+| ORCH-20260411-013 | 3 | UI Wiring Audit + Operator-Truth Fixes | QUEUED |
+| ORCH-20260411-014 | 4 | Settings UI Consolidation / Facelift | QUEUED |
+| ORCH-20260411-015 | 5 | Verification Hardening + Release-Gate Improvement | QUEUED |
+| ORCH-20260411-016 | 6 | Meta-Cognition Prerequisite Architecture | QUEUED |
 
 ---
 
@@ -61,22 +75,12 @@ The Recovery Program was a staged stabilization effort addressing five overlappi
 | 3 | Live Transcript Render Repair | ✅ COMPLETE (verified-only) |
 | 4 | Session Completion and Status Normalization | ✅ COMPLETE — PR #84 |
 | 5 | Regression Net | ✅ COMPLETE — PR #85 |
-| 6 | Architecture Simplification | ⏳ BUILT_PENDING_AUDIT — commit db58392 |
-| 7 | Governance Hardening and Promotion | ⏳ IN_PROGRESS — this documentation consolidation |
+| 6 | Architecture Simplification | ✅ COMPLETE — PR #86 |
+| 7 | Governance Hardening and Promotion | ✅ COMPLETE — PR #87 |
 
 ---
 
 ## Planned — Immediate (Current Sprint Window)
-
-### I1 — Documentation Consolidation (Phase 7 Completion)
-- **Priority:** P0
-- **Scope:** Replace the existing 33-doc corpus with a consolidated, logical set with `INDEX.md` as entry point. Retire stale docs. Ensure all workers know the rules.
-- **Status:** IN_PROGRESS
-
-### I2 — Phase 6 Merge and Audit
-- **Priority:** P0
-- **Scope:** Complete post-build audit for architecture simplification (dead ConversationService-queue removal). Merge PR.
-- **Status:** BUILT_PENDING_AUDIT
 
 ### I3 — Sprint A (Stop Button Grid Collision Fix + Headless Test Skip Guards)
 - **Priority:** P1
@@ -89,7 +93,7 @@ The Recovery Program was a staged stabilization effort addressing five overlappi
 
 ### N1 — Live-Provider Integration Verification
 - **Priority:** P0 (blocks RC)
-- **Depends on:** Phase 6 merge, Sprint A
+- **Depends on:** Sprint A
 - **Scope:** Execute the full verification checklist with real API keys in a GUI environment. Verify: sampling resolver end-to-end, corruption hardening, transcript integrity, distillation cost attribution, multi-agent spawn loop.
 - **Deliverable:** Verification report with evidence snapshots.
 
@@ -97,6 +101,7 @@ The Recovery Program was a staged stabilization effort addressing five overlappi
 - **Priority:** P1
 - **Scope:** Settings UI cleanup — consolidate panels, remove DoD overlay, group fields logically.
 - **Status:** PLANNED
+- **Governed by:** ORCH-20260411-014
 
 ### N3 — Sprint C (Streaming Investigation)
 - **Priority:** P1
@@ -105,12 +110,13 @@ The Recovery Program was a staged stabilization effort addressing five overlappi
 
 ### N4 — Session Startup Unification
 - **Priority:** P1
-- **Depends on:** Phase 6 merge
 - **Scope:** Consolidate manual-send and bridge_auto session startup into a single authoritative path. Identified by deep research review as high-severity structural issue.
+- **Governed by:** ORCH-20260411-012
 
 ### N5 — UI Wiring Audit
 - **Priority:** P1
 - **Scope:** Enumerate every UI control, trace event handlers, confirm correct backend binding. Disable or remove orphan controls. Add integration tests.
+- **Governed by:** ORCH-20260411-013
 
 ### N6 — Legacy effective_temperature/effective_top_p Removal
 - **Priority:** P1
