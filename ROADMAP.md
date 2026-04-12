@@ -54,7 +54,7 @@ Governed by master packet ORCH-20260411-010 (merged PR #92).
 | Packet | Phase | Title | Status |
 |--------|-------|-------|--------|
 | ORCH-20260411-011 | 1 | State Normalization | ✅ COMPLETE — PR #93 |
-| ORCH-20260411-012 | 2 | Runtime Authority Map + Session Startup Unification | IN_PROGRESS |
+| ORCH-20260411-012 | 2 | Runtime Authority Map + Session Startup Unification | ✅ COMPLETE — landed 96e6359 |
 | ORCH-20260411-013 | 3 | UI Wiring Audit + Operator-Truth Fixes | QUEUED |
 | ORCH-20260411-014 | 4 | Settings UI Consolidation / Facelift | QUEUED |
 | ORCH-20260411-015 | 5 | Verification Hardening + Release-Gate Improvement | QUEUED |
