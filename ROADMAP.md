@@ -55,7 +55,7 @@ Governed by master packet ORCH-20260411-010 (merged PR #92).
 |--------|-------|-------|--------|
 | ORCH-20260411-011 | 1 | State Normalization | ✅ COMPLETE — PR #93 |
 | ORCH-20260411-012 | 2 | Runtime Authority Map + Session Startup Unification | ✅ COMPLETE — landed 96e6359 |
-| ORCH-20260411-013 | 3 | UI Wiring Audit + Operator-Truth Fixes | QUEUED |
+| ORCH-20260411-013 | 3 | UI Wiring Audit + Operator-Truth Fixes | IN_PROGRESS |
 | ORCH-20260411-014 | 4 | Settings UI Consolidation / Facelift | QUEUED |
 | ORCH-20260411-015 | 5 | Verification Hardening + Release-Gate Improvement | QUEUED |
 | ORCH-20260411-016 | 6 | Meta-Cognition Prerequisite Architecture | QUEUED |
@@ -117,6 +117,7 @@ The Recovery Program was a staged stabilization effort addressing five overlappi
 ### N5 — UI Wiring Audit
 - **Priority:** P1
 - **Scope:** Enumerate every UI control, trace event handlers, confirm correct backend binding. Disable or remove orphan controls. Add integration tests.
+- **Status:** COMPLETE — 55+ controls inventoried, dead LoopEngine handler spine removed (7 methods, ~75 lines), Stop button wiring corrected, 13 operator-truth regression tests added.
 - **Governed by:** ORCH-20260411-013
 
 ### N6 — Legacy effective_temperature/effective_top_p Removal

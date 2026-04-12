@@ -43,9 +43,6 @@ from typing import Final
 from bootstrap.controller import BootState, BootstrapController
 from core.env_diagnostics import get_env_report
 from core.events import COMPLETED, ERROR_RAISED, OUTPUT_CHUNK, TURN_COMPLETED
-from core.execution_plan import (
-    StopReason,
-)
 from core.logging_config import (
     configure_logging,
     export_log_markdown,
@@ -91,7 +88,7 @@ from services.command_dispatch import is_command
 from services.conversation_service import ConversationService
 from services.cost_service import CostService
 from services.formatting import format_turn_header
-from services.loop_engine import LoopEngine, TurnMetrics
+from services.loop_engine import TurnMetrics
 from services.orchestrator import TURN_POLICY_DESCRIPTIONS, TurnPolicy
 from services.session_turn_adapter import ProviderTurnAdapter
 from services.transcript_export import TranscriptExportService
@@ -204,7 +201,8 @@ class DualLLMWorkbench(tk.Tk):
 
         self._svc = ConversationService(self._store)
         self._transcript_mgr = TranscriptManager(self._svc)
-        self._loop_engine: LoopEngine | None = None
+        # NOTE: _loop_engine was removed — LoopEngine is fully deprecated
+        # (D131). All send/bridge paths use WorkerSession exclusively.
         self._transcript_export = TranscriptExportService()
         self._cost_service = CostService()
         self._last_turn_cost_usd = 0.0
@@ -351,8 +349,6 @@ class DualLLMWorkbench(tk.Tk):
             with contextlib.suppress(Exception):  # shutdown safety-net
                 _entry.session.cancel_and_discard()
         self._worker_registry.clear()
-        if self._loop_engine is not None:
-            self._loop_engine.request_stop()
         self._svc.close()
         self._store.close()
         self.destroy()
@@ -391,8 +387,6 @@ class DualLLMWorkbench(tk.Tk):
         self._base_prompt_openai: str = ""
         self._base_prompt_anthropic: str = ""
         self._base_prompt_gemini: str = ""
-        self._engine_stream_turn: tuple[str, int] | None = None
-        self._engine_stream_header_open = False
         self._committed_end_mark: str = "committed_end"
         self.openai_temp_var = tk.DoubleVar(value=0.2)
         self.anthropic_temp_var = tk.DoubleVar(value=0.2)
@@ -1316,8 +1310,7 @@ class DualLLMWorkbench(tk.Tk):
         return turn_cost
 
     def _sync_stop_button(self) -> None:
-        loop_running = self._loop_engine is not None and self._loop_engine.is_running
-        state = tk.NORMAL if (self._vm.request_in_flight or loop_running) else tk.DISABLED
+        state = tk.NORMAL if self._vm.request_in_flight else tk.DISABLED
         self.stop_btn.config(state=state)
 
     def _set_engine_state(self, state: str) -> None:
@@ -2548,12 +2541,10 @@ class DualLLMWorkbench(tk.Tk):
         )
 
     def stop_auto(self) -> None:
-        """Stop current execution — handles both WorkerSession and legacy LoopEngine paths."""
+        """Stop current execution via WorkerSession cancellation."""
         if self._active_session is not None:
             self._active_session.cancel_and_discard()
             # _finish_session_send will be called by _poll_active_session
-        if self._loop_engine is not None:
-            self._loop_engine.request_stop()
         self._vm.on_stop_requested()
         self._svc.stop()
         self._set_status(self._vm.status)
@@ -2641,81 +2632,13 @@ class DualLLMWorkbench(tk.Tk):
         )
         self._set_status(f"Worker session active: {session.session_id}")
 
-    def _engine_cancel_requested(self) -> bool:
-        return self._vm.stop_requested
-
-    def _on_engine_turn_start(self, provider: str, turn_number: int) -> None:
-        with contextlib.suppress(ValueError):
-            self._vm.begin_request(ProviderName(provider))
-        self._set_engine_state("running")
-        self._sync_stop_button()
-        self._set_status(f"Turn {turn_number}: {provider}…")
-
-    def _on_engine_turn_complete(self, provider: str, turn_number: int) -> None:
-        _ = provider
-        _ = turn_number
-        self._engine_clear_streaming_preview()
-        self._render_transcript()
-        self._sync_stop_button()
-
-    def _on_engine_turn_stream(self, provider: str, turn_number: int, chunk: str) -> None:
-        turn_key = (provider, turn_number)
-        if self._engine_stream_turn != turn_key:
-            # New turn detected — open a fresh pending stream.
-            self._engine_stream_turn = turn_key
-            self._engine_stream_header_open = True
-            try:
-                prov = ProviderName(provider)
-            except ValueError:
-                prov = ProviderName.OPENAI
-            self._transcript_mgr.begin_stream(prov)
-        self._transcript_mgr.append_chunk(chunk)
-        self._render_active_tail()
-
-    def _engine_clear_streaming_preview(self) -> None:
-        self._engine_stream_turn = None
-        self._engine_stream_header_open = False
-
-    def _on_engine_turn_metrics(self, metrics: TurnMetrics) -> None:
-        if metrics.token_count is not None:
-            self._vm.total_tokens += metrics.token_count
-        self._vm.request_in_flight = False
-        self._vm.last_provider = ProviderName(metrics.provider) if metrics.provider in ProviderName._value2member_map_ else None
-        if metrics.success:
-            status = f"✓ {metrics.provider} — {metrics.token_count or 0} tokens"
-        elif metrics.stop_reason == StopReason.MANUAL_HALT.value:
-            status = f"Stop requested during {metrics.provider} turn."
-        elif metrics.error_message:
-            status = f"{metrics.provider} error: {metrics.error_message}"
-        else:
-            status = f"{metrics.provider} turn failed."
-        token_text = "? tok" if metrics.token_count is None else f"{metrics.token_count} tok"
-        outcome = "ok" if metrics.success else "fail"
-        retry_text = "" if metrics.retry_count == 0 else f" · retry {metrics.retry_count}"
-        model_id = metrics.model_id
-        if model_id is None and metrics.provider in ProviderName._value2member_map_:
-            model_id = self._gather_config().model_for(ProviderName(metrics.provider))
-        turn_cost = 0.0
-        if metrics.success and model_id and metrics.provider in ProviderName._value2member_map_:
-            turn_cost = self._apply_cost_metrics(ProviderName(metrics.provider), model_id, metrics)
-        cost_text = f"${turn_cost:.4f}" if metrics.success else "cost ?"
-        self.last_metrics_var.set(
-            f"turn {metrics.turn_number} {metrics.provider} {outcome}{retry_text} · {metrics.latency_ms} ms · {token_text} · {cost_text}"
-        )
-        self._update_token_label()
-        self._sync_stop_button()
-        self._set_status(status)
-
-    def _on_engine_halted(self, reason: StopReason) -> None:
-        self._loop_engine = None
-        self._engine_clear_streaming_preview()
-        self._vm.request_in_flight = False
-        self._vm.auto_running = False
-        self._vm.auto_remaining = 0
-        self._vm.stop_requested = reason == StopReason.MANUAL_HALT
-        self._set_run_state(AppRunState.IDLE)
-        self._render_transcript()
-        self._set_status(f"Run complete: {reason.value}")
+    # NOTE: LoopEngine callback methods removed (ORCH-20260411-013).
+    # _engine_cancel_requested, _on_engine_turn_start,
+    # _on_engine_turn_complete, _on_engine_turn_stream,
+    # _engine_clear_streaming_preview, _on_engine_turn_metrics,
+    # _on_engine_halted — all verified unreachable because
+    # _loop_engine was never assigned a non-None value (D131).
+    # All send/bridge paths use WorkerSession exclusively.
 
     def clear_transcript(self) -> None:
         if self._svc.busy:

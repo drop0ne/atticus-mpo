@@ -46,6 +46,16 @@ No recovery work remains in progress. The post-recovery implementation program (
 
 ---
 
+### 2026-04-12 — Packet 013: UI Wiring Audit + Operator-Truth Fixes
+- **Packet ID:** ORCH-20260411-013
+- **Branch:** refactor/2026-04-11-ui-wiring-audit
+- **Scope:** Systematic audit of 55+ operator-facing controls. Inventoried all buttons, menus, keyboard bindings, and combobox controls across `ui/app.py`, `ui/settings_dialog.py`, and `ui/worker_window.py`. Traced handler→backend mapping for each. Removed dead LoopEngine handler spine: 7 methods (~75 lines), `_loop_engine` attribute, `LoopEngine` import, `_engine_stream_turn`/`_engine_stream_header_open` state variables, and dead branches in `stop_auto()`, `_sync_stop_button()`, and `_shutdown()`. Simplified Stop button to WorkerSession-only wiring.
+- **Changed Files:** `ui/app.py` (dead code removal, stop button wiring), `tests/test_ui_wiring_audit.py` (new, 13 tests)
+- **Gate Results:** pytest 1446 passed / 26 skipped / 8 pre-existing failures; ruff 0 new errors
+- **Status:** COMPLETE
+
+---
+
 ### 2026-04-12 — Packet 012: Runtime Authority Map + Session Startup Unification
 - **Packet ID:** ORCH-20260411-012
 - **Branch:** refactor/2026-04-11-session-startup-unification
