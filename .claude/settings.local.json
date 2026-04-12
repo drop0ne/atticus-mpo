@@ -76,7 +76,13 @@
       "Bash(cp tests/test_session_seed_speaker_fidelity.py /tmp/test_session_seed_speaker_fidelity_copy.py)",
       "Bash(cp /tmp/test_session_seed_speaker_fidelity_copy.py tests/test_session_seed_speaker_fidelity.py)",
       "Bash(grep \"ui\\\\\\\\\\\\\\\\app.py\")",
-      "Bash(grep -n \"\\\\.claude/worktrees\\\\|\\\\.claude/$\" .gitignore)"
+      "Bash(grep -n \"\\\\.claude/worktrees\\\\|\\\\.claude/$\" .gitignore)",
+      "Bash(git fetch:*)",
+      "Bash(git checkout:*)",
+      "Bash(git pull:*)",
+      "Bash(git branch:*)",
+      "Bash(git add:*)",
+      "Bash(git commit -m ':*)"
     ]
   }
 }
