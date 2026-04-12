@@ -1,6 +1,6 @@
 # KNOWN_ISSUES.md — ATTICUS v5.0.0b6
 
-Updated: 2026-04-11
+Updated: 2026-04-12
 Baseline: v5.0.0b6 on `release-candidate`
 
 ---
@@ -15,9 +15,9 @@ Baseline: v5.0.0b6 on `release-candidate`
 
 ## Open Structural Issues (from Deep Research Review, April 2026)
 
-- **Duplicate session-start paths:** Manual send and Bridge Auto use separate startup flows. Both now seed correctly (Recovery Phases 1a/1b), but the duplication remains a maintenance risk. Tracked as `N4` in `ROADMAP.md`.
-- **UI wiring gaps:** Some UI controls may reference stale or partially-wired handlers. No systematic audit has been performed. Tracked as `N5` in `ROADMAP.md`.
-- **Settings UI:** Functional but ungrouped, uses inconsistent terminology, no advanced toggle. Tracked as `M1` in `ROADMAP.md`.
+- **Duplicate session-start paths:** Manual send and Bridge Auto use separate startup flows. Both now seed correctly (Recovery Phases 1a/1b), but the duplication remains a maintenance risk. Tracked as `N4` in `ROADMAP.md`. Governed by: ORCH-20260411-012
+- **UI wiring gaps:** Some UI controls may reference stale or partially-wired handlers. No systematic audit has been performed. Tracked as `N5` in `ROADMAP.md`. Governed by: ORCH-20260411-013
+- **Settings UI:** Functional but ungrouped, uses inconsistent terminology, no advanced toggle. Tracked as `M1` in `ROADMAP.md`. Governed by: ORCH-20260411-014
 - **Vestigial code:** `self._loop_engine` attribute (always None), `services/engine_bridge.py::EngineTurnExecutor` (never instantiated in production), `services/loop_engine.py` (deprecated with runtime guard). Identified during Phase 6 but out of scope for that packet.
 
 ---
@@ -40,7 +40,6 @@ Baseline: v5.0.0b6 on `release-candidate`
 - **Observability completeness:** Wave 1-3 debug finger expansion covers 24 service/provider/persistence classes. Remaining uncovered: `core/types.py`, `core/session_executor.py`, `providers/base.py`.
 - **Budget enforcement live-provider verification:** Enforcement logic tested with deterministic cost estimators only; not yet verified with real provider API calls.
 - **Tkinter-dependent tests:** `test_transcript_parity.py` imports from `ui.app` (requires Tk); guarded with module-level skip for headless CI.
-- **Phase 6 merge:** Architecture simplification (dead code removal) built and tested but pending post-build audit and PR merge.
 
 ---
 
@@ -52,7 +51,7 @@ Baseline: v5.0.0b6 on `release-candidate`
 - **Render duplication:** Stream epoch counter and committed boundary mark at `"end-1c"` prevent preview tattooing. Phase 3 (verified-only).
 - **Session status:** `mark_idle()` wired into `_finish_session_send()`. Phase 4, PR #84.
 - **Regression net:** 76 targeted tests (65 per-phase + 11 sentinel) protect Phases 1–4. Phase 5, PR #85.
-- **Dead code removal:** Legacy ConversationService-queue UI spine removed (net -118 lines). Phase 6, pending merge.
+- **Dead code removal:** Legacy ConversationService-queue UI spine removed (net -118 lines). Phase 6, PR #86.
 
 ---
 

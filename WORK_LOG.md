@@ -4,7 +4,7 @@
 
 This file is append-only (new entries at top). It is the project's institutional memory. Every completed sprint, packet, or significant change must be recorded here. See `templates/WORK_LOG_ENTRY_TEMPLATE.md` for the entry format.
 
-Updated: 2026-04-11
+Updated: 2026-04-12
 Baseline: v5.0.0b6
 
 ---
@@ -23,6 +23,10 @@ Baseline: v5.0.0b6
 
 | Date | From Branch | To Baseline | Reason | Evidence |
 |------|-------------|-------------|--------|----------|
+| 2026-04-10 | release/stable | release-candidate | Sync-back to release-candidate | PR #89, merge 5db143d |
+| 2026-04-10 | release-candidate | release/stable | Stable promotion | PR #88, merge 37efaa7 |
+| 2026-04-10 | docs/2026-04-09-governance-hardening-promotion | release-candidate | Phase 7 governance hardening | PR #87, merge 4601828 |
+| 2026-04-10 | refactor/2026-04-09-architecture-simplification | release-candidate | Phase 6 architecture simplification | PR #86, merge 7f16d0c |
 | 2026-04-10 | test/2026-04-09-regression-net | release-candidate | Phase 5 regression sentinel | PR #85, merge 71543f9 |
 | 2026-04-10 | bugfix/2026-04-09-session-status-normalization | release-candidate | Phase 4 mark_idle() wiring | PR #84, merge 10ded10 |
 | 2026-04-10 | bugfix/2026-04-09-result-contract-hardening | release-candidate | Phase 2 COMPLETED handler guard | PR #83, merge 663880e |
@@ -34,23 +38,63 @@ Baseline: v5.0.0b6
 
 ## Active / Pending Work
 
-### Phase 7 — Governance Hardening and Promotion
-- **Status:** IN_PROGRESS
-- **Packet ID:** ORCH-20260409-007
-- **Scope:** Documentation consolidation, governance hardening, promotion criteria.
-- **Notes:** This work log and the consolidated doc set are the primary deliverable.
-
-### Phase 6 — Architecture Simplification
-- **Status:** BUILT_PENDING_AUDIT
-- **Packet ID:** ORCH-20260409-006
-- **Commit:** db58392
-- **Scope:** Deleted dead ConversationService-queue UI spine: `_start_turn`, `_process_queue`, `_handle_message`, `_refresh_clipboard_text_cache`, `_clipboard_text_snapshot`, `_result_queue` attr, `_clipboard_text_cache` attr, `self.after(_POLL_MS, self._process_queue)` scheduling, 9 unused imports. Net -118 lines in `ui/app.py`.
-- **Tests:** 1433 passed, 26 skipped, 2 pre-existing failures. 3 new Phase 6 dead-code canary tests.
-- **Identified but out-of-scope:** `self._loop_engine` (always None), `EngineTurnExecutor` (test-only), `loop_engine.py` (deprecated D131).
+No recovery work remains in progress. The post-recovery implementation program (ORCH-20260411-010, merged PR #92) is the current governing plan. See `ROADMAP.md` for the packet execution schedule.
 
 ---
 
 ## Completed Work (Reverse Chronological)
+
+---
+
+### 2026-04-12 — Packet 011: Canonical Doc State Normalization
+- **Packet ID:** ORCH-20260411-011
+- **Branch:** docs/2026-04-12-state-normalization-p011
+- **Scope:** Canonical doc normalization — ROADMAP.md, KNOWN_ISSUES.md, WORK_LOG.md, INDEX.md. Updated Phase 6 and Phase 7 to COMPLETE status across all doc surfaces. Removed stale pending/in-progress language. Added post-recovery implementation program table. Added governing packet references for N4, N5, N2.
+- **Changed Files:** `ROADMAP.md`, `WORK_LOG.md`, `KNOWN_ISSUES.md`
+- **Status:** COMPLETE
+
+---
+
+### 2026-04-11 — PR #92: Deep Research Implementation Program Packet Chain
+- **PR:** #92 — **Commit:** f239352
+- **Branch:** orchestration/2026-04-11-deep-research-implementation-program
+- **Scope:** Planning-only. Added packet template v1.2, master packet ORCH-20260411-010, and phase packets 011–016 governing the post-recovery implementation program.
+- **Changed Files:** `packets/ORCH-20260411-010.md` through `-016.md`, `templates/` additions
+- **Notes:** No runtime code changes. Establishes the governing packet chain for all post-recovery implementation work.
+
+---
+
+### 2026-04-10 — PR #89: Sync-Back to release-candidate
+- **PR:** #89 — **Commit:** 5db143d
+- **Branch:** release/stable → release-candidate
+- **Scope:** Sync-back merge from release/stable to release-candidate after stable promotion.
+
+---
+
+### 2026-04-10 — PR #88: Stable Promotion
+- **PR:** #88 — **Commit:** 37efaa7
+- **Branch:** release-candidate → release/stable
+- **Scope:** Promoted release-candidate baseline (post-Phase-7) to release/stable.
+
+---
+
+### 2026-04-10 — Recovery Phase 7: Governance Hardening and Promotion
+- **Packet ID:** ORCH-20260409-007
+- **Branch:** docs/2026-04-09-governance-hardening-promotion
+- **PR:** #87 — **Commit:** 4601828
+- **Scope:** Documentation consolidation completed. INDEX.md established as master entry point. DEV_LIFECYCLE.md and ORCHESTRATION.md updated. 33-doc corpus replaced with consolidated canonical set. Stale docs retired to `archive/`.
+- **Status:** ✅ COMPLETE
+
+---
+
+### 2026-04-10 — Recovery Phase 6: Architecture Simplification
+- **Packet ID:** ORCH-20260409-006
+- **Branch:** refactor/2026-04-09-architecture-simplification
+- **PR:** #86 — **Commit:** 7f16d0c (build commit db58392)
+- **Scope:** Deleted dead ConversationService-queue UI spine: `_start_turn`, `_process_queue`, `_handle_message`, `_refresh_clipboard_text_cache`, `_clipboard_text_snapshot`, `_result_queue` attr, `_clipboard_text_cache` attr, `self.after(_POLL_MS, self._process_queue)` scheduling, 9 unused imports. Net -118 lines in `ui/app.py`. Post-build audit completed.
+- **Tests:** 1433 passed, 26 skipped, 2 pre-existing failures. 3 new Phase 6 dead-code canary tests.
+- **Identified but out-of-scope:** `self._loop_engine` (always None), `EngineTurnExecutor` (test-only), `loop_engine.py` (deprecated D131).
+- **Status:** ✅ COMPLETE
 
 ---
 
