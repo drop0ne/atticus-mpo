@@ -16,9 +16,9 @@ Baseline: v5.0.0b6 on `release-candidate`
 ## Open Structural Issues (from Deep Research Review, April 2026)
 
 - **~~Duplicate session-start paths:~~** Resolved. Manual send and Bridge Auto now share `_build_adapter()` and `_launch_headless_session()` as a single authoritative startup seam (ORCH-20260411-012). 6 regression tests prove shared authority. Tracked as `N4` in `ROADMAP.md`.
-- **UI wiring gaps:** Some UI controls may reference stale or partially-wired handlers. No systematic audit has been performed. Tracked as `N5` in `ROADMAP.md`. Governed by: ORCH-20260411-013
+- **~~UI wiring gaps:~~** Resolved. Systematic audit of 55+ controls performed. Dead LoopEngine handler spine (7 methods) removed. All send/bridge controls verified as routing through unified WorkerSession authority seam. 13 operator-truth regression tests added. Tracked as `N5` in `ROADMAP.md`. Governed by: ORCH-20260411-013
 - **Settings UI:** Functional but ungrouped, uses inconsistent terminology, no advanced toggle. Tracked as `M1` in `ROADMAP.md`. Governed by: ORCH-20260411-014
-- **Vestigial code:** `self._loop_engine` attribute (always None), `services/engine_bridge.py::EngineTurnExecutor` (never instantiated in production), `services/loop_engine.py` (deprecated with runtime guard). Identified during Phase 6 but out of scope for that packet.
+- **Vestigial code (reduced):** `self._loop_engine` attribute and 7 dead LoopEngine callbacks removed by ORCH-20260411-013. Remaining: `services/engine_bridge.py::EngineTurnExecutor` (never instantiated in production), `services/loop_engine.py` (deprecated with runtime guard, still imported for `TurnMetrics`). Identified during Phase 6; partially resolved.
 
 ---
 
