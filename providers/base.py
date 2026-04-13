@@ -12,6 +12,7 @@ from typing import Final
 
 from core.logging_config import get_logger
 from core.types import ProviderConfig, Turn
+from providers.contracts import ProviderResult, TaskPacket
 
 log = get_logger("base_provider")
 
@@ -55,6 +56,40 @@ class BaseProvider(abc.ABC):
         stop_event: threading.Event,
     ) -> None:
         """Stream tokens, then call on_done(full_text, token_count)."""
+
+    # ── Packet-based API (KERNEL-STAB-v1, Patch 6) ──────────────────────
+    #
+    # New methods accepting TaskPacket and returning ProviderResult.
+    # Concrete (not abstract) with NotImplementedError default — subclasses
+    # migrate incrementally. Existing generate()/generate_stream() callers
+    # are unaffected.
+
+    def execute_packet(self, packet: TaskPacket) -> ProviderResult:
+        """Execute a TaskPacket and return a ProviderResult.
+
+        Default raises NotImplementedError. Subclasses migrate to this
+        API incrementally.
+        """
+        raise NotImplementedError(
+            f"{type(self).__name__} does not implement execute_packet(). "
+            "Use generate() or generate_stream() instead."
+        )
+
+    def execute_packet_stream(
+        self,
+        packet: TaskPacket,
+        on_token: Callable[[str], None],
+        on_done: Callable[[str, int], None],
+        stop_event: threading.Event,
+    ) -> None:
+        """Stream variant of execute_packet().
+
+        Default raises NotImplementedError.
+        """
+        raise NotImplementedError(
+            f"{type(self).__name__} does not implement execute_packet_stream(). "
+            "Use generate_stream() instead."
+        )
 
 
 

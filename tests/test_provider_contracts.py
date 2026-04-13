@@ -1,9 +1,12 @@
-"""tests/test_provider_contracts.py — Patch 5 provider contract types."""
+"""tests/test_provider_contracts.py — Patch 5/6 provider contract types."""
 from __future__ import annotations
+
+import threading
 
 import pytest
 
 from core.types import ProviderConfig, Turn, Role, Speaker
+from providers.base import BaseProvider
 from providers.contracts import (
     ModelProfile,
     ProviderFeatures,
@@ -113,3 +116,51 @@ class TestProviderResult:
         r = ProviderResult(text="t", output_tokens=1)
         with pytest.raises(AttributeError):
             r.text = "new"  # type: ignore[misc]
+
+
+# ── Patch 6: BaseProvider packet methods ──────────────────────────────────
+
+
+class TestBaseProviderPacketMethods:
+    """execute_packet and execute_packet_stream must raise
+    NotImplementedError on any subclass that hasn't overridden them."""
+
+    def _make_stub_provider(self) -> BaseProvider:
+        """Minimal concrete subclass implementing only the legacy API."""
+
+        class StubProvider(BaseProvider):
+            def generate(self, **kw: object) -> tuple[str, int]:
+                return ("stub", 1)
+
+            def generate_stream(self, **kw: object) -> None:
+                pass
+
+        return StubProvider("fake-key")
+
+    def test_execute_packet_raises(self) -> None:
+        provider = self._make_stub_provider()
+        packet = TaskPacket(
+            system_prompt="sys",
+            transcript=(),
+            objective="obj",
+            max_output_tokens=500,
+            context_turns=10,
+            provider_config=ProviderConfig(),
+        )
+        with pytest.raises(NotImplementedError, match="execute_packet"):
+            provider.execute_packet(packet)
+
+    def test_execute_packet_stream_raises(self) -> None:
+        provider = self._make_stub_provider()
+        packet = TaskPacket(
+            system_prompt="sys",
+            transcript=(),
+            objective="obj",
+            max_output_tokens=500,
+            context_turns=10,
+            provider_config=ProviderConfig(),
+        )
+        with pytest.raises(NotImplementedError, match="execute_packet_stream"):
+            provider.execute_packet_stream(
+                packet, lambda t: None, lambda t, n: None, threading.Event(),
+            )
