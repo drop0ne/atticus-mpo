@@ -2,12 +2,12 @@
 from __future__ import annotations
 
 from core.provider_contract import ProviderProfile
+from core.types import ProviderName
 from providers.registry import (
     ProviderProfileRegistry,
     get_capabilities,
     get_profile_registry,
 )
-from core.types import ProviderName
 
 
 class TestProviderProfileRegistry:

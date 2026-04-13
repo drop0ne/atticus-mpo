@@ -8,6 +8,7 @@ from core.memory_cells import (
     MemoryCellKind,
     MemoryCellRegistry,
     MergeStrategy,
+    PromptCell,
     compile_system_prompt,
     get_cell_pack,
     get_memory_cell,
@@ -496,3 +497,28 @@ class TestOllamaPromptCompilation:
         assert any(
             layer.title == "operator-system-prompt" for layer in compiled.layers
         )
+
+
+# ── Patch 9 (KERNEL-STAB-v1): PromptCell naming alias ────────────────────
+
+
+class TestPromptCellAlias:
+    """PromptCell must be a type alias for MemoryCell."""
+
+    def test_prompt_cell_is_memory_cell(self) -> None:
+        assert PromptCell is MemoryCell
+
+    def test_prompt_cell_construction(self) -> None:
+        cell = PromptCell(
+            cell_id="alias_test_v1",
+            version=1,
+            kind=MemoryCellKind.BEHAVIOR,
+            priority=500,
+            scope="global",
+            enabled=True,
+            provider_compatibility=(ProviderName.OPENAI,),
+            merge_strategy=MergeStrategy.APPEND,
+            content="test via alias",
+        )
+        assert isinstance(cell, MemoryCell)
+        assert cell.cell_id == "alias_test_v1"

@@ -5,7 +5,7 @@ import threading
 
 import pytest
 
-from core.types import ProviderConfig, Turn, Role, Speaker
+from core.types import ProviderConfig, Role, Speaker, Turn
 from providers.base import BaseProvider
 from providers.contracts import (
     ModelProfile,
