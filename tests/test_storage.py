@@ -120,6 +120,48 @@ class TestTurnPersistence:
         assert loaded[0].plugin_name == "word_count"
         assert loaded[0].speaker == Speaker.PLUGIN
 
+    # -- Patch 1 (ORCH-KERNEL-STAB-v1): tail-window correctness ----------
+
+    def test_load_turns_returns_newest_when_over_limit(self, store: SqliteStore) -> None:
+        """When session has more turns than limit, load_turns must return
+        the NEWEST limit turns, not the oldest."""
+        sid = store.new_session("tail-test")
+        for i in range(150):
+            store.append_turn(
+                sid, Turn(speaker=Speaker.USER, role=Role.USER, text=f"turn-{i}"),
+            )
+        loaded = store.load_turns(sid, limit=50)
+        assert len(loaded) == 50
+        # First returned turn should be turn-100 (the oldest within newest 50)
+        assert loaded[0].text == "turn-100"
+        # Last returned turn should be turn-149 (the actual latest)
+        assert loaded[-1].text == "turn-149"
+
+    def test_load_turns_preserves_chronological_order(self, store: SqliteStore) -> None:
+        """Returned turns must be in ascending chronological order even
+        though the inner query uses DESC."""
+        sid = store.new_session("order-test")
+        for i in range(80):
+            store.append_turn(
+                sid, Turn(speaker=Speaker.USER, role=Role.USER, text=f"t-{i}"),
+            )
+        loaded = store.load_turns(sid, limit=30)
+        texts = [t.text for t in loaded]
+        expected = [f"t-{i}" for i in range(50, 80)]
+        assert texts == expected
+
+    def test_load_turns_under_limit_returns_all(self, store: SqliteStore) -> None:
+        """When session has fewer turns than limit, all turns are returned."""
+        sid = store.new_session("small-session")
+        for i in range(5):
+            store.append_turn(
+                sid, Turn(speaker=Speaker.USER, role=Role.USER, text=f"s-{i}"),
+            )
+        loaded = store.load_turns(sid, limit=100)
+        assert len(loaded) == 5
+        assert loaded[0].text == "s-0"
+        assert loaded[-1].text == "s-4"
+
 
 class TestExport:
     def test_export_markdown(self, store: SqliteStore, tmp_path: Path) -> None:
