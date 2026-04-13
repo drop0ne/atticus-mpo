@@ -98,6 +98,9 @@ class ConversationService:
     # ─────────────────────────── session ──────────────────────────────────
 
     def load_session(self, session_id: str) -> list[Turn]:
+        # Dual-bound: DB-side LIMIT (load_turns subquery) returns the
+        # newest MAX_TURNS_IN_MEMORY turns; Python-side slice below is
+        # belt-and-suspenders (ATTICUS_MPO_KERNEL_STABILIZATION_SPRINT_v1).
         turns = self._store.load_turns(session_id)
         with self._lock:
             self._transcript = turns[-MAX_TRANSCRIPT_MEMORY:]

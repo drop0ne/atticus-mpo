@@ -147,3 +147,28 @@ class TestOllamaTimeoutWiring:
             mock_cls.assert_called_once_with(
                 "http://localhost:11434", timeout_seconds=180.0,
             )
+
+
+# ── 4. Provider Profiles Seam (Patch 8) ──────────────────────────────────
+
+
+class TestProviderProfilesField:
+    """ProgramSettings.provider_profiles round-trips through serialization."""
+
+    def test_default_is_empty_tuple(self) -> None:
+        from core.types import ProgramSettings
+        cfg = ProgramSettings()
+        assert cfg.provider_profiles == ()
+
+    def test_roundtrip_through_serialization(self) -> None:
+        from core.types import ProgramSettings, settings_from_dict, settings_to_storable_dict
+        cfg = ProgramSettings(provider_profiles=("profile_a", "profile_b"))
+        raw = settings_to_storable_dict(cfg)
+        assert raw["provider_profiles"] == ["profile_a", "profile_b"]
+        restored = settings_from_dict(raw)
+        assert restored.provider_profiles == ("profile_a", "profile_b")
+
+    def test_missing_field_defaults_empty(self) -> None:
+        from core.types import settings_from_dict
+        cfg = settings_from_dict({})
+        assert cfg.provider_profiles == ()

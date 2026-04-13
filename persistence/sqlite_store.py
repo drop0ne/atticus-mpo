@@ -330,7 +330,10 @@ class SqliteStore:
         """
         rows = self._db.execute(
             "SELECT speaker, role, text, created_at, token_count, plugin_name, visibility, cost_usd "
-            "FROM turns WHERE session_id=? ORDER BY id ASC LIMIT ?",
+            "FROM ("
+            "  SELECT id, speaker, role, text, created_at, token_count, plugin_name, visibility, cost_usd"
+            "  FROM turns WHERE session_id=? ORDER BY id DESC LIMIT ?"
+            ") sub ORDER BY id ASC",
             (session_id, limit),
         ).fetchall()
         turns = []

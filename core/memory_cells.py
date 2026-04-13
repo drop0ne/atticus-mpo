@@ -1,10 +1,12 @@
 """
 core/memory_cells.py
 ────────────────────
-Atticus memory-cell models, cell packs, validation, and prompt compilation.
+Atticus prompt-cell models, cell packs, validation, and prompt compilation.
 
 Architecture:
-  MemoryCell     — atomic typed prompt fragment
+  MemoryCell (alias: PromptCell) — atomic typed prompt fragment compiled
+      into the system prompt.  Not to be confused with StoredMemoryCell
+      in core/types.py, which represents persisted agentic findings.
   CellPack       — named collection of cell_ids with metadata
   MemoryCellRegistry — runtime store: cells + packs, operator-selectable
   compile_system_prompt() — deterministic ordered prompt assembly
@@ -52,6 +54,13 @@ class MemoryCellMetadata:
 
 @dataclass(frozen=True, slots=True)
 class MemoryCell:
+    """Atomic typed prompt fragment for system prompt compilation.
+
+    Also available as ``PromptCell`` (domain-accurate alias).
+    Not to be confused with ``StoredMemoryCell`` in core.types,
+    which represents persisted agentic findings.
+    """
+
     cell_id:                str
     version:                int
     kind:                   MemoryCellKind
@@ -66,6 +75,12 @@ class MemoryCell:
 
     def is_compatible_with(self, provider: ProviderName) -> bool:
         return provider in self.provider_compatibility
+
+
+# Domain-accurate alias: PromptCell clarifies that these are prompt
+# fragments, not persisted memory entries (see StoredMemoryCell in
+# core/types.py).  MemoryCell is retained for backward compatibility.
+PromptCell = MemoryCell
 
 
 @dataclass(frozen=True, slots=True)
@@ -136,6 +151,7 @@ _ALL_PROVIDERS: tuple[ProviderName, ...] = (
     ProviderName.OPENAI,
     ProviderName.ANTHROPIC,
     ProviderName.GEMINI,
+    ProviderName.OLLAMA,
 )
 
 DEFAULT_MEMORY_CELLS: Final[tuple[MemoryCell, ...]] = (

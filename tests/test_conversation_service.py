@@ -58,6 +58,45 @@ class TestTranscriptManagement:
         assert len(turns) == 1
         assert turns[0].text == "cached"
 
+    # -- Patch 2 (KERNEL-STAB-v1): continuity on large sessions -----------
+
+    def test_load_session_large_returns_newest_tail(
+        self, svc: ConversationService, store: SqliteStore,
+    ) -> None:
+        """After Patch 1 SQL fix, load_session on a session with more
+        turns than the limit must populate the transcript with the
+        newest tail, not the oldest rows."""
+        sid = store.new_session("big")
+        total = MAX_TRANSCRIPT_MEMORY + 100
+        for i in range(total):
+            store.append_turn(
+                sid, Turn(speaker=Speaker.USER, role=Role.USER, text=f"turn-{i}"),
+            )
+        svc.load_session(sid)
+        transcript = svc.get_transcript()
+        assert len(transcript) <= MAX_TRANSCRIPT_MEMORY
+        # First turn in the loaded transcript should be the oldest
+        # within the newest window — NOT turn-0.
+        assert transcript[0].text == "turn-100"
+        # Last turn should be the absolute latest.
+        assert transcript[-1].text == f"turn-{total - 1}"
+
+    def test_seed_continuity_uses_newest_tail(
+        self, svc: ConversationService, store: SqliteStore,
+    ) -> None:
+        """The continuity seed (get_transcript) must match the newest
+        committed tail after reload — not the oldest rows."""
+        sid = store.new_session("seed-test")
+        total = MAX_TRANSCRIPT_MEMORY + 50
+        for i in range(total):
+            store.append_turn(
+                sid, Turn(speaker=Speaker.USER, role=Role.USER, text=f"s-{i}"),
+            )
+        svc.load_session(sid)
+        seed = tuple(svc.get_transcript())
+        assert seed[-1].text == f"s-{total - 1}"
+        assert seed[0].text == "s-50"
+
 
 class TestBridgeLogic:
     def test_next_bridge_alternates(self, svc: ConversationService) -> None:

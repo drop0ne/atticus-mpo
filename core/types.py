@@ -283,6 +283,7 @@ class ProgramSettings:
     stream: bool = True
     code_runner_enabled: bool = False
     max_spend_usd: float | None = None  # None = unlimited; config only, no enforcement
+    provider_profiles: tuple[str, ...] = ()  # profile_id references; resolved at runtime
 
     def key_for(self, provider: ProviderName) -> SecretStr:
         if provider == ProviderName.OPENAI:
@@ -501,6 +502,7 @@ def settings_to_storable_dict(cfg: ProgramSettings) -> dict[str, object]:
         "stream": cfg.stream,
         "code_runner_enabled": cfg.code_runner_enabled,
         "max_spend_usd": cfg.max_spend_usd,
+        "provider_profiles": list(cfg.provider_profiles),
     }
 
 
@@ -619,6 +621,7 @@ def settings_from_dict(raw: dict[str, Any]) -> ProgramSettings:
         stream=_bool("stream", True),
         code_runner_enabled=_bool("code_runner_enabled", False),
         max_spend_usd=max_spend,
+        provider_profiles=_str_tuple("provider_profiles", ()),
     )
 
 
