@@ -414,8 +414,7 @@ class TestAtticus641Cells:
         from core.memory_cells import compile_system_prompt, get_cell_pack
         pack = get_cell_pack("atticus_641_full")
         assert pack is not None
-        # Ollama does not have 641 memory cells yet � test cloud providers only
-        for provider in (ProviderName.OPENAI, ProviderName.ANTHROPIC, ProviderName.GEMINI):
+        for provider in (ProviderName.OPENAI, ProviderName.ANTHROPIC, ProviderName.GEMINI, ProviderName.OLLAMA):
             compiled = compile_system_prompt(
                 provider=provider,
                 base_system_prompt="",
@@ -428,3 +427,72 @@ class TestAtticus641Cells:
     def test_641_cell_count(self) -> None:
         from core.memory_cells import ATTICUS_641_CELLS
         assert len(ATTICUS_641_CELLS) == 18
+
+
+# ── Patch 3 / Patch 4 (KERNEL-STAB-v1): Ollama governance parity ──────────
+
+
+class TestOllamaGovernanceParity:
+    """Ollama must receive the same governance/identity cells as cloud
+    providers after inclusion in _ALL_PROVIDERS."""
+
+    def test_ollama_gets_governance_cells(self) -> None:
+        compiled = compile_system_prompt(
+            provider=ProviderName.OLLAMA,
+            base_system_prompt="",
+            objective="",
+            selected_cell_ids=[],
+        )
+        assert "atticus_identity_v1" in compiled.active_cell_ids
+        assert "atticus_governance_v1" in compiled.active_cell_ids
+
+    def test_ollama_does_not_get_cloud_shims(self) -> None:
+        compiled = compile_system_prompt(
+            provider=ProviderName.OLLAMA,
+            base_system_prompt="",
+            objective="",
+            selected_cell_ids=[],
+        )
+        assert "openai_provider_shim_v1" not in compiled.active_cell_ids
+        assert "anthropic_provider_shim_v1" not in compiled.active_cell_ids
+        assert "gemini_provider_shim_v1" not in compiled.active_cell_ids
+
+    def test_ollama_cells_for_provider_returns_nonempty(self) -> None:
+        registry = get_registry()
+        cells = registry.cells_for_provider(ProviderName.OLLAMA, [])
+        assert len(cells) > 0
+
+
+class TestOllamaPromptCompilation:
+    """Patch 4: Ollama prompt compilation baseline."""
+
+    def test_ollama_compiles_with_selected_cells(self) -> None:
+        compiled = compile_system_prompt(
+            provider=ProviderName.OLLAMA,
+            base_system_prompt="Local provider instructions.",
+            objective="Test objective.",
+            selected_cell_ids=["engineering_behavior_v1"],
+        )
+        assert "atticus_identity_v1" in compiled.active_cell_ids
+        assert "engineering_behavior_v1" in compiled.active_cell_ids
+        assert len(compiled.system_prompt) > 100
+
+    def test_ollama_prompt_layers_include_objective(self) -> None:
+        compiled = compile_system_prompt(
+            provider=ProviderName.OLLAMA,
+            base_system_prompt="",
+            objective="Build a local tool.",
+            selected_cell_ids=[],
+        )
+        assert any(layer.title == "objective" for layer in compiled.layers)
+
+    def test_ollama_prompt_layers_include_base_prompt(self) -> None:
+        compiled = compile_system_prompt(
+            provider=ProviderName.OLLAMA,
+            base_system_prompt="You are a local assistant.",
+            objective="",
+            selected_cell_ids=[],
+        )
+        assert any(
+            layer.title == "operator-system-prompt" for layer in compiled.layers
+        )
