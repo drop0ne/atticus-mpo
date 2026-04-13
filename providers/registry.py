@@ -3,6 +3,7 @@ from __future__ import annotations
 
 from core.errors import ProviderError
 from core.logging_config import get_logger
+from core.provider_contract import ProviderProfile
 from core.trace_context import trace_fields
 from core.types import ProviderCapabilities, ProviderName, SecretStr
 from providers.anthropic_provider import AnthropicGuardedProvider, AnthropicLegacyProvider
@@ -102,3 +103,49 @@ def get_capabilities(name: ProviderName) -> ProviderCapabilities:
         name,
         ProviderCapabilities(supports_streaming=False, supports_system_messages=False),
     )
+
+
+# ── Provider Profile Registry (KERNEL-STAB-v1, Patch 7) ─────────────────
+
+
+class ProviderProfileRegistry:
+    """Runtime registry of provider profiles.
+
+    Maps profile_id -> ProviderProfile. Populated at startup from
+    catalog discovery and operator configuration. Separate from
+    ModelCatalogService (which resolves "what models exist") — the
+    profile registry resolves "what can this model do."
+    """
+
+    def __init__(self) -> None:
+        self._profiles: dict[str, ProviderProfile] = {}
+
+    def register_profile(self, profile: ProviderProfile) -> None:
+        self._profiles[profile.profile_id] = profile
+        log.debug(
+            "Registered provider profile: %s (provider=%s)",
+            profile.profile_id,
+            profile.provider_id,
+        )
+
+    def get_profile(self, profile_id: str) -> ProviderProfile | None:
+        return self._profiles.get(profile_id)
+
+    def list_profiles(
+        self, provider_id: str | None = None,
+    ) -> list[ProviderProfile]:
+        if provider_id is None:
+            return list(self._profiles.values())
+        return [
+            p for p in self._profiles.values() if p.provider_id == provider_id
+        ]
+
+    def has_profile(self, profile_id: str) -> bool:
+        return profile_id in self._profiles
+
+
+_PROFILE_REGISTRY = ProviderProfileRegistry()
+
+
+def get_profile_registry() -> ProviderProfileRegistry:
+    return _PROFILE_REGISTRY
