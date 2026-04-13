@@ -136,6 +136,7 @@ _ALL_PROVIDERS: tuple[ProviderName, ...] = (
     ProviderName.OPENAI,
     ProviderName.ANTHROPIC,
     ProviderName.GEMINI,
+    ProviderName.OLLAMA,
 )
 
 DEFAULT_MEMORY_CELLS: Final[tuple[MemoryCell, ...]] = (
