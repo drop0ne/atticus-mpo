@@ -160,6 +160,9 @@ def get_profile_registry() -> ProviderProfileRegistry:
 #
 # Metadata policy: grounded minimal fields only. Unverified fields
 # (context_window, max_output_tokens, quantization, VRAM) use defaults.
+#
+# runtime_model_id: verified Ollama daemon tags from live `ollama list`
+# output (2026-04-14). These are the actual dispatch tags, NOT placeholders.
 
 _GEMMA4_PROFILES = (
     ProviderProfile(
@@ -169,6 +172,7 @@ _GEMMA4_PROFILES = (
         display_name="Gemma 4 E2B (local)",
         local_execution=True,
         workload_class=WorkloadClass.LOCAL,
+        runtime_model_id="gemma4:e2b",
     ),
     ProviderProfile(
         profile_id="ollama/gemma4-e4b",
@@ -177,6 +181,7 @@ _GEMMA4_PROFILES = (
         display_name="Gemma 4 E4B (local)",
         local_execution=True,
         workload_class=WorkloadClass.LOCAL,
+        runtime_model_id="gemma4:e4b",
     ),
     ProviderProfile(
         profile_id="ollama/gemma4-26b",
@@ -185,6 +190,7 @@ _GEMMA4_PROFILES = (
         display_name="Gemma 4 26B (local)",
         local_execution=True,
         workload_class=WorkloadClass.LOCAL,
+        runtime_model_id="gemma4:26b",
     ),
     ProviderProfile(
         profile_id="ollama/gemma4-31b",
@@ -193,6 +199,7 @@ _GEMMA4_PROFILES = (
         display_name="Gemma 4 31B (local)",
         local_execution=True,
         workload_class=WorkloadClass.LOCAL,
+        runtime_model_id="gemma4:31b",
     ),
 )
 
