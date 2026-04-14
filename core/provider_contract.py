@@ -23,6 +23,8 @@ from __future__ import annotations
 from dataclasses import dataclass, field
 from enum import StrEnum
 
+from core.types import ProviderConfig, Turn
+
 # -- Enums -----------------------------------------------------------------
 
 
@@ -200,3 +202,37 @@ class ProviderProfile:
     supports_sampling: bool = True
     requires_developer_role: bool = False
     requires_mutually_exclusive_samplers: bool = False
+
+
+# -- Packet Execution Types ------------------------------------------------
+# Canonical execution envelope and result for the packet-based provider API.
+# Replaces the positional-parameter pattern in generate()/generate_stream().
+
+
+@dataclass(frozen=True, slots=True)
+class TaskPacket:
+    """Execution unit for the packet-based provider API.
+
+    Carries conversation context, provider config, and dispatch metadata
+    as a single frozen envelope.
+    """
+
+    system_prompt: str
+    model_id: str = ""
+    transcript: tuple[Turn, ...] = ()
+    objective: str = ""
+    max_output_tokens: int = 1200
+    context_turns: int = 20
+    provider_config: ProviderConfig = field(default_factory=ProviderConfig)
+    stream: bool = False
+    metadata: dict[str, object] = field(default_factory=dict)
+
+
+@dataclass(frozen=True, slots=True)
+class ProviderResult:
+    """Normalized return type from packet execution."""
+
+    text: str
+    output_tokens: int
+    input_tokens: int | None = None
+    finish_reason: str | None = None

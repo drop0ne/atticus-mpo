@@ -1,73 +1,31 @@
-"""tests/test_provider_contracts.py — Patch 5/6 provider contract types."""
+"""tests/test_provider_contracts.py — Canonical provider contract types."""
 from __future__ import annotations
 
 import threading
 
 import pytest
 
+from core.provider_contract import ProviderResult, TaskPacket
 from core.types import ProviderConfig, Role, Speaker, Turn
 from providers.base import BaseProvider
-from providers.contracts import (
-    ModelProfile,
-    ProviderFeatures,
-    ProviderResult,
-    TaskPacket,
-)
-
-
-class TestProviderFeatures:
-    def test_defaults(self) -> None:
-        f = ProviderFeatures()
-        assert f.streaming is True
-        assert f.system_messages is True
-        assert f.tools is False
-        assert f.local_execution is False
-
-    def test_frozen(self) -> None:
-        f = ProviderFeatures()
-        with pytest.raises(AttributeError):
-            f.streaming = False  # type: ignore[misc]
-
-
-class TestModelProfile:
-    def test_construction(self) -> None:
-        f = ProviderFeatures(local_execution=True)
-        p = ModelProfile(
-            provider_id="ollama",
-            model_id="gemma4:27b",
-            display_name="Gemma 4 27B",
-            features=f,
-            context_window=128_000,
-            tags=("local", "reasoning"),
-        )
-        assert p.provider_id == "ollama"
-        assert p.features.local_execution is True
-        assert "local" in p.tags
-
-    def test_frozen(self) -> None:
-        p = ModelProfile(
-            provider_id="openai",
-            model_id="gpt-5.4",
-            display_name="GPT 5.4",
-            features=ProviderFeatures(),
-        )
-        with pytest.raises(AttributeError):
-            p.model_id = "other"  # type: ignore[misc]
 
 
 class TestTaskPacket:
     def test_minimal_construction(self) -> None:
         packet = TaskPacket(
             system_prompt="You are a test assistant.",
-            transcript=(),
-            objective="Test objective.",
-            max_output_tokens=1200,
-            context_turns=20,
-            provider_config=ProviderConfig(),
         )
         assert packet.stream is False
         assert packet.metadata == {}
         assert packet.transcript == ()
+        assert packet.model_id == ""
+
+    def test_with_model_id(self) -> None:
+        packet = TaskPacket(
+            system_prompt="sys",
+            model_id="gemma3:2b",
+        )
+        assert packet.model_id == "gemma3:2b"
 
     def test_with_turns(self) -> None:
         t = Turn(speaker=Speaker.USER, role=Role.USER, text="hello")
@@ -85,11 +43,6 @@ class TestTaskPacket:
     def test_frozen(self) -> None:
         packet = TaskPacket(
             system_prompt="sys",
-            transcript=(),
-            objective="obj",
-            max_output_tokens=500,
-            context_turns=10,
-            provider_config=ProviderConfig(),
         )
         with pytest.raises(AttributeError):
             packet.system_prompt = "new"  # type: ignore[misc]
@@ -118,7 +71,16 @@ class TestProviderResult:
             r.text = "new"  # type: ignore[misc]
 
 
-# ── Patch 6: BaseProvider packet methods ──────────────────────────────────
+class TestReExportShimCompatibility:
+    """providers.contracts re-export shim must resolve to canonical types."""
+
+    def test_task_packet_shim(self) -> None:
+        from providers.contracts import TaskPacket as ShimPacket
+        assert ShimPacket is TaskPacket
+
+    def test_provider_result_shim(self) -> None:
+        from providers.contracts import ProviderResult as ShimResult
+        assert ShimResult is ProviderResult
 
 
 class TestBaseProviderPacketMethods:
@@ -126,8 +88,6 @@ class TestBaseProviderPacketMethods:
     NotImplementedError on any subclass that hasn't overridden them."""
 
     def _make_stub_provider(self) -> BaseProvider:
-        """Minimal concrete subclass implementing only the legacy API."""
-
         class StubProvider(BaseProvider):
             def generate(self, **kw: object) -> tuple[str, int]:
                 return ("stub", 1)
@@ -139,27 +99,13 @@ class TestBaseProviderPacketMethods:
 
     def test_execute_packet_raises(self) -> None:
         provider = self._make_stub_provider()
-        packet = TaskPacket(
-            system_prompt="sys",
-            transcript=(),
-            objective="obj",
-            max_output_tokens=500,
-            context_turns=10,
-            provider_config=ProviderConfig(),
-        )
+        packet = TaskPacket(system_prompt="sys")
         with pytest.raises(NotImplementedError, match="execute_packet"):
             provider.execute_packet(packet)
 
     def test_execute_packet_stream_raises(self) -> None:
         provider = self._make_stub_provider()
-        packet = TaskPacket(
-            system_prompt="sys",
-            transcript=(),
-            objective="obj",
-            max_output_tokens=500,
-            context_turns=10,
-            provider_config=ProviderConfig(),
-        )
+        packet = TaskPacket(system_prompt="sys")
         with pytest.raises(NotImplementedError, match="execute_packet_stream"):
             provider.execute_packet_stream(
                 packet, lambda t: None, lambda t, n: None, threading.Event(),
