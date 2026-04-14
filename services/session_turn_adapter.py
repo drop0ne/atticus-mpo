@@ -196,9 +196,19 @@ class ProviderTurnAdapter:
             # fall through to legacy generate()/generate_stream().
             if self._supports_packet_api(client):
                 resolved_profile = self._resolve_profile_id()
+
+                # Resolve verified daemon model tag from profile, if available.
+                # Falls back to legacy self._model_id when no profile or no
+                # runtime_model_id is set (cloud providers, unverified local).
+                dispatch_model_id = self._model_id
+                if resolved_profile is not None:
+                    profile_obj = get_profile_registry().get_profile(resolved_profile)
+                    if profile_obj is not None and profile_obj.runtime_model_id:
+                        dispatch_model_id = profile_obj.runtime_model_id
+
                 packet = TaskPacket(
                     system_prompt=final_system_prompt,
-                    model_id=self._model_id,
+                    model_id=dispatch_model_id,
                     transcript=tuple(transcript),
                     objective=objective,
                     max_output_tokens=self._max_output_tokens,
@@ -209,7 +219,7 @@ class ProviderTurnAdapter:
                 )
                 log.info(
                     "Packet dispatch: provider=%s model=%s stream=%s profile=%s  %s",
-                    self._provider_name.value, self._model_id,
+                    self._provider_name.value, dispatch_model_id,
                     self._stream, resolved_profile, trace_fields(),
                 )
                 if self._stream:
