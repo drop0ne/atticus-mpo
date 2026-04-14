@@ -15,4 +15,4 @@ Provider Contract Unification Sprint.
 """
 from core.provider_contract import ProviderResult, TaskPacket
 
-__all__ = ["TaskPacket", "ProviderResult"]
+__all__ = ["ProviderResult", "TaskPacket"]

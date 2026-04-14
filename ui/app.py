@@ -1495,6 +1495,7 @@ class DualLLMWorkbench(tk.Tk):
             cell_ids=tuple(cfg.active_memory_cells),
             ollama_timeout_seconds=cfg.ollama_timeout_seconds,
             seed_turns=seed_turns,
+            profile_ids=cfg.provider_profiles,
         )
 
     def _launch_headless_session(
