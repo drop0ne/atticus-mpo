@@ -6,9 +6,10 @@ Gemma 4 profile family definitions under the Ollama provider.
 Sprint B2 — Gemma 4 is a profile family, NOT a top-level provider.
 All profiles have provider_id="ollama".
 
-Note: Ollama tags use "gemma3:" prefix currently. When Gemma 4 tags
-land in the Ollama registry, update the model_tag field. The profile
-IDs use "gemma4" as the target naming.
+Note: Ollama daemon tags are verified as "gemma4:*" (2026-04-14).
+The canonical runtime dispatch mapping lives on ProviderProfile.runtime_model_id
+in providers/registry.py. This file provides extended profile metadata
+and a legacy tag dict for backward compatibility.
 """
 from __future__ import annotations
 
@@ -92,13 +93,17 @@ GEMMA4_31B = ProviderProfile(
     prompt_transcoder_id="gemma4",
 )
 
-# ── Ollama model tags (placeholder — update when Gemma 4 lands) ──
+# ── Ollama model tags (VERIFIED from live `ollama list` 2026-04-14) ──
+#
+# NOT the authoritative runtime dispatch surface. The canonical
+# runtime_model_id lives on ProviderProfile in providers/registry.py.
+# This dict is retained for backward compatibility with test_b2_ollama.py.
 
 GEMMA4_MODEL_TAGS: dict[str, str] = {
-    "ollama/gemma4-e2b": "gemma3:2b",
-    "ollama/gemma4-e4b": "gemma3:4b",
-    "ollama/gemma4-26b": "gemma3:27b",
-    "ollama/gemma4-31b": "gemma3:27b",  # placeholder until 31b tag exists
+    "ollama/gemma4-e2b": "gemma4:e2b",
+    "ollama/gemma4-e4b": "gemma4:e4b",
+    "ollama/gemma4-26b": "gemma4:26b",
+    "ollama/gemma4-31b": "gemma4:31b",
 }
 
 # ── Exported collections ─────────────────────────────────────────────
