@@ -5,7 +5,7 @@
 This file is append-only (new entries at top). It is the project's institutional memory. Every completed sprint, packet, or significant change must be recorded here. See `templates/WORK_LOG_ENTRY_TEMPLATE.md` for the entry format.
 
 Updated: 2026-04-12
-Baseline: v5.0.0b6
+Baseline: v5.0.1
 
 ---
 
