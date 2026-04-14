@@ -195,6 +195,7 @@ class ProviderTurnAdapter:
             # and dispatch through the canonical packet API. Otherwise
             # fall through to legacy generate()/generate_stream().
             if self._supports_packet_api(client):
+                resolved_profile = self._resolve_profile_id()
                 packet = TaskPacket(
                     system_prompt=final_system_prompt,
                     model_id=self._model_id,
@@ -204,11 +205,12 @@ class ProviderTurnAdapter:
                     context_turns=self._context_turns,
                     provider_config=dispatch_config,
                     stream=self._stream,
+                    target_profile=resolved_profile,
                 )
                 log.info(
-                    "Packet dispatch: provider=%s model=%s stream=%s  %s",
+                    "Packet dispatch: provider=%s model=%s stream=%s profile=%s  %s",
                     self._provider_name.value, self._model_id,
-                    self._stream, trace_fields(),
+                    self._stream, resolved_profile, trace_fields(),
                 )
                 if self._stream:
                     return self._execute_packet_stream(
