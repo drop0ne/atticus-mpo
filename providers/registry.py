@@ -149,3 +149,54 @@ _PROFILE_REGISTRY = ProviderProfileRegistry()
 
 def get_profile_registry() -> ProviderProfileRegistry:
     return _PROFILE_REGISTRY
+
+
+# ── Gemma 4 Ollama Profile Registration (ORCH-20260414-017) ──────────
+#
+# Canonical Gemma 4 profiles for Ollama-hosted local models.
+# profile_id is the registry key; the Ollama daemon tag (model_id)
+# may differ at runtime (e.g. "gemma4:e2b" vs "gemma3:2b").
+# Daemon-tag mapping is resolved at dispatch time, not here.
+#
+# Metadata policy: grounded minimal fields only. Unverified fields
+# (context_window, max_output_tokens, quantization, VRAM) use defaults.
+
+from core.provider_contract import WorkloadClass
+
+_GEMMA4_PROFILES = (
+    ProviderProfile(
+        profile_id="ollama/gemma4-e2b",
+        provider_id="ollama",
+        model_family="gemma4",
+        display_name="Gemma 4 E2B (local)",
+        local_execution=True,
+        workload_class=WorkloadClass.LOCAL,
+    ),
+    ProviderProfile(
+        profile_id="ollama/gemma4-e4b",
+        provider_id="ollama",
+        model_family="gemma4",
+        display_name="Gemma 4 E4B (local)",
+        local_execution=True,
+        workload_class=WorkloadClass.LOCAL,
+    ),
+    ProviderProfile(
+        profile_id="ollama/gemma4-26b",
+        provider_id="ollama",
+        model_family="gemma4",
+        display_name="Gemma 4 26B (local)",
+        local_execution=True,
+        workload_class=WorkloadClass.LOCAL,
+    ),
+    ProviderProfile(
+        profile_id="ollama/gemma4-31b",
+        provider_id="ollama",
+        model_family="gemma4",
+        display_name="Gemma 4 31B (local)",
+        local_execution=True,
+        workload_class=WorkloadClass.LOCAL,
+    ),
+)
+
+for _profile in _GEMMA4_PROFILES:
+    _PROFILE_REGISTRY.register_profile(_profile)
