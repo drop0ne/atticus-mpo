@@ -203,6 +203,11 @@ class ProviderProfile:
     requires_developer_role: bool = False
     requires_mutually_exclusive_samplers: bool = False
 
+    # Verified daemon model tag for local providers (e.g. "gemma4:e2b").
+    # Distinct from profile_id (registry key). Populated only after live
+    # daemon tag verification. None = unverified / cloud provider.
+    runtime_model_id: str | None = None
+
 
 # -- Packet Execution Types ------------------------------------------------
 # Canonical execution envelope and result for the packet-based provider API.

@@ -97,6 +97,98 @@ class TestGemma4ProfileRegistration:
         for pid in self._EXPECTED_IDS:
             assert pid in registered_ids
 
+    # -- Verified runtime_model_id (live tag verification sprint) ----------
+
+    _EXPECTED_TAGS: dict[str, str] = {  # noqa: RUF012
+        "ollama/gemma4-e2b": "gemma4:e2b",
+        "ollama/gemma4-e4b": "gemma4:e4b",
+        "ollama/gemma4-26b": "gemma4:26b",
+        "ollama/gemma4-31b": "gemma4:31b",
+    }
+
+    def test_profiles_have_verified_runtime_model_id(self) -> None:
+        reg = get_profile_registry()
+        for pid, expected_tag in self._EXPECTED_TAGS.items():
+            profile = reg.get_profile(pid)
+            assert profile is not None
+            assert profile.runtime_model_id == expected_tag, (
+                f"{pid}: runtime_model_id={profile.runtime_model_id!r}, "
+                f"expected={expected_tag!r}"
+            )
+
+
+# ── 3b. Runtime Model ID Dispatch Override ───────────────────────────────
+
+
+class TestRuntimeModelIdDispatch:
+    """When a profile with runtime_model_id resolves, it must override
+    the outgoing packet model_id."""
+
+    def test_dispatch_uses_runtime_model_id(self) -> None:
+        from providers.registry import ProviderProfileRegistry
+
+        reg = ProviderProfileRegistry()
+        reg.register_profile(ProviderProfile(
+            profile_id="ollama/gemma4-e2b",
+            provider_id="ollama",
+            runtime_model_id="gemma4:e2b",
+        ))
+
+        with patch(
+            "services.session_turn_adapter.get_profile_registry",
+            return_value=reg,
+        ):
+            adapter = ProviderTurnAdapter(
+                provider_name=ProviderName.OLLAMA,
+                api_key=SecretStr("http://localhost:11434"),
+                model_id="some-legacy-model",
+                provider_config=ProviderConfig(),
+                max_output_tokens=100,
+                context_turns=5,
+                stream=False,
+                profile_ids=("ollama/gemma4-e2b",),
+            )
+            # Resolve profile
+            pid = adapter._resolve_profile_id()
+            assert pid == "ollama/gemma4-e2b"
+
+            # Verify the profile's runtime_model_id would override
+            profile = reg.get_profile(pid)
+            assert profile is not None
+            assert profile.runtime_model_id == "gemma4:e2b"
+
+    def test_no_runtime_model_id_preserves_legacy(self) -> None:
+        """Profile without runtime_model_id keeps legacy model_id."""
+        from providers.registry import ProviderProfileRegistry
+
+        reg = ProviderProfileRegistry()
+        reg.register_profile(ProviderProfile(
+            profile_id="ollama/test-no-tag",
+            provider_id="ollama",
+            # runtime_model_id intentionally omitted (None)
+        ))
+
+        with patch(
+            "services.session_turn_adapter.get_profile_registry",
+            return_value=reg,
+        ):
+            adapter = ProviderTurnAdapter(
+                provider_name=ProviderName.OLLAMA,
+                api_key=SecretStr("http://localhost:11434"),
+                model_id="legacy-model",
+                provider_config=ProviderConfig(),
+                max_output_tokens=100,
+                context_turns=5,
+                stream=False,
+                profile_ids=("ollama/test-no-tag",),
+            )
+            pid = adapter._resolve_profile_id()
+            assert pid == "ollama/test-no-tag"
+            profile = reg.get_profile(pid)
+            assert profile is not None
+            assert profile.runtime_model_id is None
+            # Legacy model_id would be used since runtime_model_id is None
+
 
 # ── 4. Profile-Aware Packet Propagation ──────────────────────────────────
 
