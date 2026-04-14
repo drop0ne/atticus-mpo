@@ -18,6 +18,7 @@ import httpx
 
 from core.errors import ProviderError
 from core.logging_config import get_logger
+from core.provider_contract import ProviderResult, TaskPacket
 from core.trace_context import trace_fields
 from core.types import ProviderConfig, Turn
 from providers.base import BaseProvider
@@ -76,6 +77,33 @@ class OllamaProvider(BaseProvider):
             opts["top_p"] = provider_config.top_p
         return opts
 
+    def _build_payload(
+        self,
+        *,
+        model: str,
+        system_prompt: str,
+        transcript: list[Turn],
+        context_turns: int,
+        provider_config: ProviderConfig,
+        max_output_tokens: int,
+        stream: bool,
+    ) -> dict[str, object]:
+        """Build the /api/chat payload dict.
+
+        Shared between legacy generate()/generate_stream() and
+        packet-based execute_packet()/execute_packet_stream().
+        """
+        messages = self._build_messages(system_prompt, transcript, context_turns)
+        options = self._build_options(provider_config)
+        if max_output_tokens:
+            options["num_predict"] = max_output_tokens
+        return {
+            "model": model,
+            "messages": messages,
+            "stream": stream,
+            "options": options,
+        }
+
     # ── generate (sync) ──────────────────────────────────────────
 
     def generate(
@@ -94,37 +122,17 @@ class OllamaProvider(BaseProvider):
         if not model:
             raise ProviderError("Ollama model not configured")
 
-        messages = self._build_messages(system_prompt, transcript, context_turns)
-        options = self._build_options(provider_config)
-        if max_output_tokens:
-            options["num_predict"] = max_output_tokens
+        payload = self._build_payload(
+            model=model,
+            system_prompt=system_prompt,
+            transcript=transcript,
+            context_turns=context_turns,
+            provider_config=provider_config,
+            max_output_tokens=max_output_tokens,
+            stream=False,
+        )
 
-        payload = {
-            "model": model,
-            "messages": messages,
-            "stream": False,
-            "options": options,
-        }
-
-        url = f"{self._endpoint}/api/chat"
-        try:
-            resp = httpx.post(url, json=payload, timeout=self._timeout_seconds)
-            resp.raise_for_status()
-        except httpx.ConnectError as exc:
-            raise ProviderError(
-                f"Cannot connect to Ollama at {self._endpoint}: {exc}"
-            ) from exc
-        except httpx.HTTPStatusError as exc:
-            raise ProviderError(
-                f"Ollama returned HTTP {exc.response.status_code}: {exc.response.text[:200]}"
-            ) from exc
-        except httpx.TimeoutException as exc:
-            raise ProviderError(
-                f"Ollama timeout after {self._timeout_seconds:.0f}s (sync) for model={model} "
-                f"at {self._endpoint}: {exc}"
-            ) from exc
-
-        data = resp.json()
+        data = self._post_sync(model, payload)
         content = data.get("message", {}).get("content", "")
         # Ollama returns token counts when available
         eval_count = data.get("eval_count", 0)
@@ -159,17 +167,15 @@ class OllamaProvider(BaseProvider):
         if not model:
             raise ProviderError("Ollama model not configured")
 
-        messages = self._build_messages(system_prompt, transcript, context_turns)
-        options = self._build_options(provider_config)
-        if max_output_tokens:
-            options["num_predict"] = max_output_tokens
-
-        payload = {
-            "model": model,
-            "messages": messages,
-            "stream": True,
-            "options": options,
-        }
+        payload = self._build_payload(
+            model=model,
+            system_prompt=system_prompt,
+            transcript=transcript,
+            context_turns=context_turns,
+            provider_config=provider_config,
+            max_output_tokens=max_output_tokens,
+            stream=True,
+        )
 
         url = f"{self._endpoint}/api/chat"
         full_text = ""
@@ -233,5 +239,140 @@ class OllamaProvider(BaseProvider):
 
         if not token_count:
             log.warning("Ollama did not return token counts for model=%s  %s", model, trace_fields())
+
+        on_done(full_text, token_count)
+
+    # ── shared HTTP helpers ─────────────────────────────────────
+
+    def _post_sync(self, model: str, payload: dict[str, object]) -> dict:
+        """POST to /api/chat synchronously, return parsed JSON."""
+        url = f"{self._endpoint}/api/chat"
+        try:
+            resp = httpx.post(url, json=payload, timeout=self._timeout_seconds)
+            resp.raise_for_status()
+        except httpx.ConnectError as exc:
+            raise ProviderError(
+                f"Cannot connect to Ollama at {self._endpoint}: {exc}"
+            ) from exc
+        except httpx.HTTPStatusError as exc:
+            raise ProviderError(
+                f"Ollama returned HTTP {exc.response.status_code}: {exc.response.text[:200]}"
+            ) from exc
+        except httpx.TimeoutException as exc:
+            raise ProviderError(
+                f"Ollama timeout after {self._timeout_seconds:.0f}s (sync) for model={model} "
+                f"at {self._endpoint}: {exc}"
+            ) from exc
+        return resp.json()
+
+    # ── packet-based API (Provider Contract Unification Sprint) ──
+
+    def execute_packet(self, packet: TaskPacket) -> ProviderResult:
+        """Execute a TaskPacket via POST /api/chat (sync)."""
+        log.debug(
+            "execute_packet: model=%s context_turns=%d max_tokens=%d  %s",
+            packet.model_id, packet.context_turns, packet.max_output_tokens,
+            trace_fields(),
+        )
+        if not packet.model_id:
+            raise ProviderError("Ollama model not configured in TaskPacket")
+
+        payload = self._build_payload(
+            model=packet.model_id,
+            system_prompt=packet.system_prompt,
+            transcript=list(packet.transcript),
+            context_turns=packet.context_turns,
+            provider_config=packet.provider_config,
+            max_output_tokens=packet.max_output_tokens,
+            stream=False,
+        )
+
+        data = self._post_sync(packet.model_id, payload)
+        content = data.get("message", {}).get("content", "")
+        eval_count = data.get("eval_count", 0)
+        prompt_count = data.get("prompt_eval_count")
+        done_reason = data.get("done_reason", "stop")
+
+        return ProviderResult(
+            text=content,
+            output_tokens=eval_count if eval_count else 0,
+            input_tokens=prompt_count if prompt_count else None,
+            finish_reason=done_reason,
+        )
+
+    def execute_packet_stream(
+        self,
+        packet: TaskPacket,
+        on_token: Callable[[str], None],
+        on_done: Callable[[str, int], None],
+        stop_event: threading.Event,
+    ) -> None:
+        """Stream variant of execute_packet via POST /api/chat NDJSON."""
+        log.debug(
+            "execute_packet_stream: model=%s context_turns=%d  %s",
+            packet.model_id, packet.context_turns, trace_fields(),
+        )
+        if not packet.model_id:
+            raise ProviderError("Ollama model not configured in TaskPacket")
+
+        payload = self._build_payload(
+            model=packet.model_id,
+            system_prompt=packet.system_prompt,
+            transcript=list(packet.transcript),
+            context_turns=packet.context_turns,
+            provider_config=packet.provider_config,
+            max_output_tokens=packet.max_output_tokens,
+            stream=True,
+        )
+
+        url = f"{self._endpoint}/api/chat"
+        full_text = ""
+        token_count = 0
+
+        timeout = httpx.Timeout(
+            connect=self._timeout_seconds,
+            read=_STREAM_READ_TIMEOUT,
+            write=30.0,
+            pool=30.0,
+        )
+        stream_started = False
+        try:
+            with httpx.stream("POST", url, json=payload, timeout=timeout) as resp:
+                resp.raise_for_status()
+                for line in resp.iter_lines():
+                    if stop_event.is_set():
+                        log.info("Ollama packet stream cancelled by stop_event")
+                        break
+                    if not line.strip():
+                        continue
+                    try:
+                        chunk = json.loads(line)
+                    except json.JSONDecodeError:
+                        log.warning("Ollama: malformed NDJSON line: %s", line[:100])
+                        continue
+                    msg = chunk.get("message", {})
+                    text = msg.get("content", "")
+                    if text:
+                        stream_started = True
+                        full_text += text
+                        on_token(text)
+                    if chunk.get("done", False):
+                        token_count = chunk.get("eval_count", 0)
+                        break
+        except httpx.ConnectError as exc:
+            raise ProviderError(
+                f"Cannot connect to Ollama at {self._endpoint}: {exc}"
+            ) from exc
+        except httpx.HTTPStatusError as exc:
+            raise ProviderError(
+                f"Ollama returned HTTP {exc.response.status_code}"
+            ) from exc
+        except httpx.TimeoutException as exc:
+            phase = "mid-stream" if stream_started else "connection/model-load"
+            timeout_val = _STREAM_READ_TIMEOUT if stream_started else self._timeout_seconds
+            raise ProviderError(
+                f"Ollama timeout after {timeout_val:.0f}s ({phase}) "
+                f"for model={packet.model_id} at {self._endpoint}: {exc}"
+            ) from exc
 
         on_done(full_text, token_count)

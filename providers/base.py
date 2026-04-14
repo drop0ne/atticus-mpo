@@ -11,8 +11,8 @@ from collections.abc import Callable
 from typing import Final
 
 from core.logging_config import get_logger
+from core.provider_contract import ProviderResult, TaskPacket
 from core.types import ProviderConfig, Turn
-from providers.contracts import ProviderResult, TaskPacket
 
 log = get_logger("base_provider")
 

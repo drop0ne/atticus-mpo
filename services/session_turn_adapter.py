@@ -29,6 +29,7 @@ from dataclasses import replace
 
 from core.logging_config import get_logger
 from core.memory_cells import compile_system_prompt
+from core.provider_contract import TaskPacket
 from core.session_executor import SessionTurnResult
 from core.trace_context import trace_fields
 from core.types import (
@@ -40,7 +41,7 @@ from core.types import (
     Turn,
 )
 from providers.model_catalog import ModelCatalogService, ModelOption
-from providers.registry import create_provider
+from providers.registry import create_provider, get_profile_registry
 from services.sampling_resolver import resolve_sampling
 
 log = get_logger("session_turn_adapter")
@@ -73,6 +74,7 @@ class ProviderTurnAdapter:
         cell_ids: tuple[str, ...] = (),
         ollama_timeout_seconds: float = 360.0,
         seed_turns: tuple[Turn, ...] = (),
+        profile_ids: tuple[str, ...] = (),
     ) -> None:
         self._provider_name = provider_name
         self._api_key = api_key
@@ -83,6 +85,7 @@ class ProviderTurnAdapter:
         self._stream = stream
         self._cell_ids = cell_ids
         self._ollama_timeout_seconds = ollama_timeout_seconds
+        self._profile_ids = profile_ids
         # Typed seed: committed history from the continuity seam with
         # per-turn speaker identity preserved.  Consumed directly in
         # __call__ WITHOUT routing through _context_to_turns(), so
@@ -187,6 +190,33 @@ class ProviderTurnAdapter:
                 len(seeded), len(in_session), trace_fields(),
             )
 
+            # ── Packet dispatch (Provider Contract Unification Sprint) ──
+            # If the provider implements execute_packet, build a TaskPacket
+            # and dispatch through the canonical packet API. Otherwise
+            # fall through to legacy generate()/generate_stream().
+            if self._supports_packet_api(client):
+                packet = TaskPacket(
+                    system_prompt=final_system_prompt,
+                    model_id=self._model_id,
+                    transcript=tuple(transcript),
+                    objective=objective,
+                    max_output_tokens=self._max_output_tokens,
+                    context_turns=self._context_turns,
+                    provider_config=dispatch_config,
+                    stream=self._stream,
+                )
+                log.info(
+                    "Packet dispatch: provider=%s model=%s stream=%s  %s",
+                    self._provider_name.value, self._model_id,
+                    self._stream, trace_fields(),
+                )
+                if self._stream:
+                    return self._execute_packet_stream(
+                        client, packet, on_chunk, stop_event,
+                    )
+                return self._execute_packet_sync(client, packet)
+
+            # Legacy dispatch path for providers without packet API.
             if self._stream:
                 return self._execute_stream(
                     client, final_system_prompt, transcript,
@@ -344,6 +374,123 @@ class ProviderTurnAdapter:
             finish_reason=finish_reason,
             complete=is_complete,
         )
+
+    # ── Packet dispatch helpers (Provider Contract Unification Sprint) ──
+
+    @staticmethod
+    def _supports_packet_api(client: object) -> bool:
+        """Check if the provider implements execute_packet (not just the stub)."""
+        from providers.base import BaseProvider
+
+        if not isinstance(client, BaseProvider):
+            return False
+        # The default BaseProvider.execute_packet raises NotImplementedError.
+        # Return True only if the concrete class overrides it.
+        return type(client).execute_packet is not BaseProvider.execute_packet
+
+    def _resolve_profile_id(self) -> str | None:
+        """Resolve profile ID from config, if configured.
+
+        Returns the first profile_id from provider_profiles that matches
+        the current provider, or None if no match.
+        """
+        if not self._profile_ids:
+            return None
+        registry = get_profile_registry()
+        for pid in self._profile_ids:
+            profile = registry.get_profile(pid)
+            if profile is not None and profile.provider_id == self._provider_name.value:
+                return pid
+        return None
+
+    def _execute_packet_sync(
+        self,
+        client: object,
+        packet: TaskPacket,
+    ) -> SessionTurnResult:
+        """Non-streaming packet dispatch path."""
+        from providers.base import BaseProvider
+
+        assert isinstance(client, BaseProvider)
+        result = client.execute_packet(packet)
+
+        is_complete = result.finish_reason not in ("length",) or not result.text
+
+        return SessionTurnResult(
+            success=True,
+            text=result.text,
+            output_tokens=result.output_tokens,
+            input_tokens=result.input_tokens,
+            provider=self._provider_name.value,
+            model_id=self._model_id,
+            finish_reason=result.finish_reason,
+            complete=is_complete,
+        )
+
+    def _execute_packet_stream(
+        self,
+        client: object,
+        packet: TaskPacket,
+        on_chunk: Callable[[str], None] | None,
+        stop_event: threading.Event | None,
+    ) -> SessionTurnResult:
+        """Streaming packet dispatch path."""
+        from providers.base import BaseProvider
+
+        assert isinstance(client, BaseProvider)
+
+        full_text = ""
+        token_count = 0
+        done_event = threading.Event()
+        effective_stop = stop_event or threading.Event()
+
+        def _on_token(chunk: str) -> None:
+            if on_chunk is not None:
+                on_chunk(chunk)
+
+        def _on_done(text: str, tokens: int) -> None:
+            nonlocal full_text, token_count
+            full_text = text
+            token_count = tokens
+            done_event.set()
+
+        try:
+            client.execute_packet_stream(
+                packet, _on_token, _on_done, effective_stop,
+            )
+        except Exception:  # DEBT-02: packet stream execution boundary
+            if effective_stop.is_set():
+                return SessionTurnResult(
+                    success=False,
+                    text=full_text,
+                    output_tokens=token_count,
+                    error="Cancelled mid-stream",
+                    provider=self._provider_name.value,
+                    model_id=self._model_id,
+                    cancelled=True,
+                )
+            raise
+
+        if not done_event.is_set():
+            log.warning(
+                "Packet stream completed without done signal: provider=%s model=%s  %s",
+                self._provider_name.value, self._model_id, trace_fields(),
+            )
+
+        finish_reason = getattr(client, "_last_finish_reason", None)
+        is_complete = finish_reason not in ("length",) or not full_text
+
+        return SessionTurnResult(
+            success=True,
+            text=full_text,
+            output_tokens=token_count,
+            provider=self._provider_name.value,
+            model_id=self._model_id,
+            finish_reason=finish_reason,
+            complete=is_complete,
+        )
+
+    # ── Legacy dispatch helpers ──────────────────────────────────
 
     def _execute_sync(
         self,
