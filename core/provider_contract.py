@@ -225,6 +225,7 @@ class TaskPacket:
     context_turns: int = 20
     provider_config: ProviderConfig = field(default_factory=ProviderConfig)
     stream: bool = False
+    target_profile: str | None = None
     metadata: dict[str, object] = field(default_factory=dict)
 
 

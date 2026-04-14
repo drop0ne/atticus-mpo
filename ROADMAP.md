@@ -1,7 +1,7 @@
 # ATTICUS Roadmap
 
 Updated: 2026-04-12
-Baseline: v5.0.0b6
+Baseline: v5.0.1
 
 ---
 
@@ -15,7 +15,7 @@ AI models joining mid-stream: read this file to understand where the project is 
 
 ## Current Pipeline Phase
 
-**Phase: Post-Recovery Implementation Program (v5.0.0-beta series)**
+**Phase: Post-Recovery Implementation Program (v5.0.1 stable)**
 
 The staged Recovery Program (Phases 0–7) is complete. All core seam repairs are landed and regression-tested. The application is feature-complete for v5.0.0 scope. Current focus:
 
@@ -23,7 +23,7 @@ The staged Recovery Program (Phases 0–7) is complete. All core seam repairs ar
 - Addressing findings from the April 2026 deep research review (project readiness: 6/10)
 - Preparing for live-provider integration verification (blocks RC)
 
-No new user-facing features are being added in the beta series.
+Rolling stable updates on top of the v5.0.1 core.
 
 ---
 

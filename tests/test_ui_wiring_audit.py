@@ -164,16 +164,16 @@ class TestSendButtonsConvergeOnUnifiedSeam:
         )
 
     def test_bridge_auto_uses_build_adapter(self) -> None:
-        """bridge_auto must delegate to _build_adapter via factory."""
-        source = inspect.getsource(DualLLMWorkbench.bridge_auto)
+        """bridge_auto (via _bridge_auto_inner) must use _build_adapter."""
+        source = inspect.getsource(DualLLMWorkbench._bridge_auto_inner)
         assert "_build_adapter" in source, (
             "bridge_auto does not use _build_adapter — "
             "adapter construction not unified"
         )
 
     def test_bridge_auto_uses_launch_headless(self) -> None:
-        """bridge_auto must delegate to _launch_headless_session."""
-        source = inspect.getsource(DualLLMWorkbench.bridge_auto)
+        """bridge_auto (via _bridge_auto_inner) must use _launch_headless_session."""
+        source = inspect.getsource(DualLLMWorkbench._bridge_auto_inner)
         assert "_launch_headless_session" in source, (
             "bridge_auto does not use _launch_headless_session — "
             "session launch not unified"

@@ -4,7 +4,7 @@ build-backend = "setuptools.build_meta"
 
 [project]
 name = "atticus"
-version = "5.0.0b6"
+version = "5.0.1"
 description = "Atticus multi-provider orchestration desktop console"
 requires-python = ">=3.11"
 dependencies = [

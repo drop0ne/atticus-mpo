@@ -1,7 +1,7 @@
-# KNOWN_ISSUES.md — ATTICUS v5.0.0b6
+# KNOWN_ISSUES.md — ATTICUS v5.0.1
 
 Updated: 2026-04-12
-Baseline: v5.0.0b6 on `release-candidate`
+Baseline: v5.0.1 on `release-candidate`
 
 ---
 

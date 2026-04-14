@@ -2459,6 +2459,17 @@ class DualLLMWorkbench(tk.Tk):
             if not self._validate_provider(provider, cfg):
                 return
 
+        # Trace context for Bridge Auto — propagated to worker thread
+        # (ORCH-20260414-017: observability hardening).
+        with bind_trace(session_id=self._svc.session_id, actor="bridge_auto"):
+            self._bridge_auto_inner(cfg, participants)
+
+    def _bridge_auto_inner(
+        self,
+        cfg: ProgramSettings,
+        participants: list[ProviderName],
+    ) -> None:
+        """Bridge Auto construction and launch (inside trace context)."""
         # Build deterministic rotation order
         ordered_participants: list[str] = []
         for p_name in cfg.participant_order:
@@ -2504,15 +2515,10 @@ class DualLLMWorkbench(tk.Tk):
 
         # Typed seed from committed history — preserves per-turn speaker
         # identity across providers on the Bridge Auto continuity seam
-        # (ORCH-20260410-008, extends ORCH-20260409-001).  The seed is
-        # consumed read-only: both the per-turn adapter factory and the
-        # WorkerSession itself receive the same typed tuple, so the
-        # first Bridge Auto turn sees prior committed history without
-        # routing through the legacy _context_to_turns() string path.
+        # (ORCH-20260410-008, extends ORCH-20260409-001).
         seed_turns = self._transcript_mgr.get_committed_typed_turns()
 
         # Executor factory delegates to _build_adapter (ORCH-20260411-012).
-        # Captures cfg snapshot at construction time (frozen config discipline).
         cfg_snapshot = cfg
 
         def _make_executor(provider_name_str: str) -> ProviderTurnAdapter:

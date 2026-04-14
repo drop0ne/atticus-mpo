@@ -147,14 +147,15 @@ class TestBridgeAutoFirstTurnSeesCommittedHistory:
             captured_adapter_kwargs.append(kwargs)
             return MagicMock(spec=ProviderTurnAdapter)
 
-        # Wire _build_adapter to the real method so the ProviderTurnAdapter
-        # patch can capture kwargs through the unified construction site
-        # (ORCH-20260411-012).
+        # Wire internal methods to real implementations so module-level
+        # patches (WorkerSession, ProviderTurnAdapter) can capture kwargs.
+        wb._bridge_auto_inner = lambda cfg, parts: DualLLMWorkbench._bridge_auto_inner(wb, cfg, parts)
         wb._build_adapter = lambda prov, c, st: DualLLMWorkbench._build_adapter(wb, prov, c, st)
         wb._launch_headless_session = MagicMock()
 
         with patch("ui.app.WorkerSession", side_effect=_capture_worker), \
-             patch("ui.app.ProviderTurnAdapter", side_effect=_capture_adapter):
+             patch("ui.app.ProviderTurnAdapter", side_effect=_capture_adapter), \
+             patch("ui.app.bind_trace"):
             DualLLMWorkbench.bridge_auto(wb)
 
             # 1. WorkerSession was constructed with seed_turns kwarg
@@ -232,13 +233,14 @@ class TestBridgeAutoSeedNotRecommitted:
             mock_session.start = MagicMock()
             return mock_session
 
-        # Wire _build_adapter and _launch_headless_session so the mock
-        # passes through to real adapter construction (ORCH-20260411-012).
+        # Wire internal methods for module-level patch capture.
+        wb._bridge_auto_inner = lambda cfg, parts: DualLLMWorkbench._bridge_auto_inner(wb, cfg, parts)
         wb._build_adapter = lambda prov, c, st: DualLLMWorkbench._build_adapter(wb, prov, c, st)
         wb._launch_headless_session = MagicMock()
 
         with patch("ui.app.WorkerSession", side_effect=_capture_worker), \
-             patch("ui.app.ProviderTurnAdapter", side_effect=lambda **k: MagicMock()):
+             patch("ui.app.ProviderTurnAdapter", side_effect=lambda **k: MagicMock()), \
+             patch("ui.app.bind_trace"):
             DualLLMWorkbench.bridge_auto(wb)
 
         # 1. Seed was passed to WorkerSession (guard: the fix is in place)

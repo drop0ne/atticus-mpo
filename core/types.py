@@ -18,7 +18,7 @@ from enum import StrEnum
 from typing import Any, Final, Literal, NotRequired, TypedDict
 
 SCHEMA_VERSION: Final[int] = 8
-APP_VERSION: Final[str] = "v5.0.0b6"
+APP_VERSION: Final[str] = "v5.0.1"
 FRAMEWORK_VERSION: Final[str] = "ATTICUS v6.4.1-HCII"
 
 

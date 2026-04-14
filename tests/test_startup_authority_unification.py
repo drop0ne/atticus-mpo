@@ -162,6 +162,7 @@ class TestBuildAdapterIsShared:
             build_adapter_calls.append((prov, c, st))
             return MagicMock(spec=ProviderTurnAdapter)
 
+        wb._bridge_auto_inner = lambda cfg, parts: DualLLMWorkbench._bridge_auto_inner(wb, cfg, parts)
         wb._build_adapter = _tracking_build_adapter
         wb._launch_headless_session = MagicMock()
 
@@ -174,7 +175,8 @@ class TestBuildAdapterIsShared:
             mock.session_id = "test-id"
             return mock
 
-        with patch("ui.app.WorkerSession", side_effect=_capture_ws):
+        with patch("ui.app.WorkerSession", side_effect=_capture_ws), \
+             patch("ui.app.bind_trace"):
             DualLLMWorkbench.bridge_auto(wb)
 
         # Invoke the factory to trigger _build_adapter
@@ -218,12 +220,14 @@ class TestLaunchHeadlessSessionIsShared:
         cfg = _make_cfg()
         wb = _make_bridge_auto_stub(committed_turns=committed, cfg=cfg)
 
+        wb._bridge_auto_inner = lambda cfg, parts: DualLLMWorkbench._bridge_auto_inner(wb, cfg, parts)
         wb._build_adapter = MagicMock(
             return_value=MagicMock(spec=ProviderTurnAdapter),
         )
         wb._launch_headless_session = MagicMock()
 
-        with patch("ui.app.WorkerSession") as mock_ws:
+        with patch("ui.app.WorkerSession") as mock_ws, \
+             patch("ui.app.bind_trace"):
             mock_ws.return_value = MagicMock(spec=WorkerSession)
             mock_ws.return_value.session_id = "test-id"
             DualLLMWorkbench.bridge_auto(wb)
@@ -309,11 +313,13 @@ class TestContinuityPreservedThroughUnifiedPath:
             mock.session_id = "test-id"
             return mock
 
+        wb._bridge_auto_inner = lambda cfg, parts: DualLLMWorkbench._bridge_auto_inner(wb, cfg, parts)
         wb._build_adapter = lambda prov, c, st: DualLLMWorkbench._build_adapter(wb, prov, c, st)
         wb._launch_headless_session = MagicMock()
 
         with patch("ui.app.ProviderTurnAdapter", side_effect=_capture_adapter), \
-             patch("ui.app.WorkerSession", side_effect=_capture_ws):
+             patch("ui.app.WorkerSession", side_effect=_capture_ws), \
+             patch("ui.app.bind_trace"):
             DualLLMWorkbench.bridge_auto(wb)
 
             # WorkerSession received seed_turns

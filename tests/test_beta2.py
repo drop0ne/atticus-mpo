@@ -243,4 +243,4 @@ class TestProcessPipeline:
 
 class TestBeta2Version:
     def test_app_version(self) -> None:
-        assert APP_VERSION == "v5.0.0b6"
+        assert APP_VERSION == "v5.0.1"

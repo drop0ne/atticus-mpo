@@ -276,4 +276,4 @@ class TestConversationServiceHierarchy:
 
 class TestAlpha3Version:
     def test_app_version(self) -> None:
-        assert APP_VERSION.startswith("v5.0.0")
+        assert APP_VERSION.startswith("v5.0")
