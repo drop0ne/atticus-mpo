@@ -3,7 +3,7 @@ from __future__ import annotations
 
 from core.errors import ProviderError
 from core.logging_config import get_logger
-from core.provider_contract import ProviderProfile
+from core.provider_contract import ProviderProfile, WorkloadClass
 from core.trace_context import trace_fields
 from core.types import ProviderCapabilities, ProviderName, SecretStr
 from providers.anthropic_provider import AnthropicGuardedProvider, AnthropicLegacyProvider
@@ -160,8 +160,6 @@ def get_profile_registry() -> ProviderProfileRegistry:
 #
 # Metadata policy: grounded minimal fields only. Unverified fields
 # (context_window, max_output_tokens, quantization, VRAM) use defaults.
-
-from core.provider_contract import WorkloadClass
 
 _GEMMA4_PROFILES = (
     ProviderProfile(
