@@ -39,7 +39,7 @@ class TestSchemaVersionAlignment:
         assert SCHEMA_VERSION == CURRENT_VERSION == 8
 
     def test_app_version_is_alpha1(self) -> None:
-        assert APP_VERSION.startswith("v5.0.0")
+        assert APP_VERSION.startswith("v5.0")
 
 
 class TestMigrationV7AuditLog:

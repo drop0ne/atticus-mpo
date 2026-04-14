@@ -189,7 +189,7 @@ class TestVersionSourceDiscipline:
 
     def test_app_version_unchanged(self) -> None:
         from core.types import APP_VERSION
-        assert APP_VERSION == "v5.0.0b6"
+        assert APP_VERSION == "v5.0.1"
 
     def test_bootstrap_imports_from_types(self) -> None:
         """bootstrap/console_renderer.py must import versions from core.types."""

@@ -226,4 +226,4 @@ class TestVerificationHooks:
 
 class TestBeta11Version:
     def test_app_version(self) -> None:
-        assert APP_VERSION.startswith("v5.0.0b")
+        assert APP_VERSION.startswith("v5.0")
