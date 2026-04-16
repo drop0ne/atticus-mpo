@@ -21,7 +21,7 @@ from core.logging_config import get_logger
 
 log = get_logger("migrations")
 
-CURRENT_VERSION: Final[int] = 8
+CURRENT_VERSION: Final[int] = 9
 
 # ─────────────────────────────────────────────────────────────────────────────
 # Migration functions — one per schema version step
@@ -148,6 +148,27 @@ def _migration_v8(conn: sqlite3.Connection) -> None:
     """)
 
 
+def _migration_v9(conn: sqlite3.Connection) -> None:
+    """Add compact context-bearing fields to stored_memory_cells.
+
+    v5.0.1 memory-engine upgrade:
+    - preserves backward compatibility with existing stored cells
+    - stores bounded reusable context for safer retrieval/rehydration
+    - keeps existing content field as the primary finding payload
+    """
+    conn.execute("ALTER TABLE stored_memory_cells ADD COLUMN context_summary TEXT NOT NULL DEFAULT ''")
+    conn.execute("ALTER TABLE stored_memory_cells ADD COLUMN context_scope TEXT NOT NULL DEFAULT 'session'")
+    conn.execute("ALTER TABLE stored_memory_cells ADD COLUMN context_tags_json TEXT NOT NULL DEFAULT '[]'")
+    conn.execute("ALTER TABLE stored_memory_cells ADD COLUMN baseline_app_version TEXT NOT NULL DEFAULT ''")
+    conn.execute("ALTER TABLE stored_memory_cells ADD COLUMN baseline_framework_version TEXT NOT NULL DEFAULT ''")
+    conn.execute("ALTER TABLE stored_memory_cells ADD COLUMN active_pack_id TEXT")
+    conn.execute("ALTER TABLE stored_memory_cells ADD COLUMN parent_cell_id TEXT")
+    conn.execute("ALTER TABLE stored_memory_cells ADD COLUMN source_turn_start INTEGER")
+    conn.execute("ALTER TABLE stored_memory_cells ADD COLUMN source_turn_end INTEGER")
+    conn.execute("ALTER TABLE stored_memory_cells ADD COLUMN context_fingerprint TEXT NOT NULL DEFAULT ''")
+    conn.execute("CREATE INDEX IF NOT EXISTS idx_smc_scope ON stored_memory_cells(context_scope)")
+
+
 # Registry: list of (target_version, migration_fn)
 # Append new entries here when schema changes.
 _MIGRATIONS: list[tuple[int, Callable[[sqlite3.Connection], None]]] = [
@@ -159,6 +180,7 @@ _MIGRATIONS: list[tuple[int, Callable[[sqlite3.Connection], None]]] = [
     (6, _migration_v6),
     (7, _migration_v7),
     (8, _migration_v8),
+    (9, _migration_v9),
 ]
 
 

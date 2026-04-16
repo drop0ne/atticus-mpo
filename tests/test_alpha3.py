@@ -3,7 +3,7 @@ tests/test_alpha3.py
 ────────────────────
 v5.0.0-alpha.3 acceptance tests:
   Part 1 — Domain models (SessionInfo.parent_session_id, StoredMemoryCell)
-  Part 2 — Schema v8 migration
+  Part 2 — Schema v9 migration
   Part 3 — Persistence: parent_session_id round-trip, StoredMemoryCell CRUD
   Part 4 — ConversationService: new_session with parent, memory cell methods
 """
@@ -17,6 +17,7 @@ import pytest
 
 from core.types import (
     APP_VERSION,
+    FRAMEWORK_VERSION,
     SCHEMA_VERSION,
     SessionInfo,
     StoredMemoryCell,
@@ -68,6 +69,11 @@ class TestStoredMemoryCell:
         assert cell.content == "test finding"
         assert cell.source_worker_id is None
         assert cell.created_at  # auto-generated
+        assert cell.context_scope == "session"
+        assert cell.context_summary == "test finding"
+        assert cell.baseline_app_version == APP_VERSION
+        assert cell.baseline_framework_version == FRAMEWORK_VERSION
+        assert cell.context_fingerprint
 
     def test_with_worker_id(self) -> None:
         cell = StoredMemoryCell(
@@ -75,6 +81,27 @@ class TestStoredMemoryCell:
             source_worker_id="w42",
         )
         assert cell.source_worker_id == "w42"
+
+    def test_extended_context_fields(self) -> None:
+        cell = StoredMemoryCell(
+            id="mcx",
+            session_id="s1",
+            content="finding",
+            context_summary="summary",
+            context_scope="project",
+            context_tags=("memory", "project"),
+            active_pack_id="engineering_standard",
+            parent_cell_id="parent-1",
+            source_turn_start=5,
+            source_turn_end=8,
+        )
+        assert cell.context_summary == "summary"
+        assert cell.context_scope == "project"
+        assert cell.context_tags == ("memory", "project")
+        assert cell.active_pack_id == "engineering_standard"
+        assert cell.parent_cell_id == "parent-1"
+        assert cell.source_turn_start == 5
+        assert cell.source_turn_end == 8
 
     def test_frozen(self) -> None:
         cell = StoredMemoryCell(id="mc3", session_id="s1", content="x")
@@ -88,14 +115,14 @@ class TestStoredMemoryCell:
         assert StoredMemoryCell.__name__ == "StoredMemoryCell"
 
 
-# ─────────────────────────── Part 2: Schema v8 migration ─────────────────────
+# ─────────────────────────── Part 2: Schema v9 migration ─────────────────────
 
 
-class TestMigrationV8:
-    """Schema v8 must add parent_session_id column and stored_memory_cells table."""
+class TestMigrationV9:
+    """Schema v9 must add context-bearing stored_memory_cells fields."""
 
-    def test_schema_version_is_8(self) -> None:
-        assert SCHEMA_VERSION == CURRENT_VERSION == 8
+    def test_schema_version_is_9(self) -> None:
+        assert SCHEMA_VERSION == CURRENT_VERSION == 9
 
     def test_migration_creates_parent_column(self, tmp_path: Path) -> None:
         conn = sqlite3.connect(str(tmp_path / "test.db"))
@@ -103,7 +130,7 @@ class TestMigrationV8:
         run_migrations(conn)
         columns = {row[1] for row in conn.execute("PRAGMA table_info(sessions)").fetchall()}
         assert "parent_session_id" in columns
-        assert get_current_version(conn) == 8
+        assert get_current_version(conn) == 9
         conn.close()
 
     def test_migration_creates_stored_memory_cells_table(self, tmp_path: Path) -> None:
@@ -117,7 +144,7 @@ class TestMigrationV8:
         assert "stored_memory_cells" in tables
         conn.close()
 
-    def test_migration_creates_smc_index(self, tmp_path: Path) -> None:
+    def test_migration_creates_indexes(self, tmp_path: Path) -> None:
         conn = sqlite3.connect(str(tmp_path / "test.db"))
         run_migrations(conn)
         indexes = conn.execute(
@@ -125,13 +152,19 @@ class TestMigrationV8:
         ).fetchall()
         index_names = {row[0] for row in indexes}
         assert "idx_smc_session" in index_names
+        assert "idx_smc_scope" in index_names
         conn.close()
 
     def test_stored_memory_cells_columns(self, tmp_path: Path) -> None:
         conn = sqlite3.connect(str(tmp_path / "test.db"))
         run_migrations(conn)
         columns = {row[1] for row in conn.execute("PRAGMA table_info(stored_memory_cells)").fetchall()}
-        expected = {"id", "session_id", "source_worker_id", "content", "created_at"}
+        expected = {
+            "id", "session_id", "source_worker_id", "content", "created_at",
+            "context_summary", "context_scope", "context_tags_json",
+            "baseline_app_version", "baseline_framework_version", "active_pack_id",
+            "parent_cell_id", "source_turn_start", "source_turn_end", "context_fingerprint",
+        }
         assert expected.issubset(columns)
         conn.close()
 
@@ -186,6 +219,13 @@ class TestStoredMemoryCellPersistence:
                 session_id=sid,
                 content="Test finding from worker",
                 source_worker_id="w1",
+                context_summary="worker summary",
+                context_scope="project",
+                context_tags=("worker", "finding"),
+                active_pack_id="engineering_standard",
+                parent_cell_id="parent-a",
+                source_turn_start=1,
+                source_turn_end=3,
             )
             store.save_memory_cell(cell)
             cells = store.get_memory_cells(sid)
@@ -193,6 +233,14 @@ class TestStoredMemoryCellPersistence:
             assert cells[0].id == cell.id
             assert cells[0].content == "Test finding from worker"
             assert cells[0].source_worker_id == "w1"
+            assert cells[0].context_summary == "worker summary"
+            assert cells[0].context_scope == "project"
+            assert cells[0].context_tags == ("worker", "finding")
+            assert cells[0].active_pack_id == "engineering_standard"
+            assert cells[0].parent_cell_id == "parent-a"
+            assert cells[0].source_turn_start == 1
+            assert cells[0].source_turn_end == 3
+            assert cells[0].context_fingerprint
 
     def test_empty_session_returns_empty_list(self, tmp_path: Path) -> None:
         with SqliteStore(tmp_path / "test.db") as store:
@@ -264,11 +312,13 @@ class TestConversationServiceHierarchy:
             cell = StoredMemoryCell(
                 id="svc-mc1", session_id=sid,
                 content="Service layer finding",
+                context_scope="project",
             )
             svc.save_memory_cell(cell)
             cells = svc.get_memory_cells(sid)
             assert len(cells) == 1
             assert cells[0].id == "svc-mc1"
+            assert cells[0].context_scope == "project"
 
 
 # ─────────────────────────── Version guard ───────────────────────────────────
