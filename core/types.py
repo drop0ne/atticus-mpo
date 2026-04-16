@@ -12,12 +12,13 @@ Design principles:
 """
 from __future__ import annotations
 
+import hashlib
 from dataclasses import dataclass, field
 from datetime import UTC, datetime
 from enum import StrEnum
 from typing import Any, Final, Literal, NotRequired, TypedDict
 
-SCHEMA_VERSION: Final[int] = 8
+SCHEMA_VERSION: Final[int] = 9
 APP_VERSION: Final[str] = "v5.0.1"
 FRAMEWORK_VERSION: Final[str] = "ATTICUS v6.4.1-HCII"
 
@@ -435,9 +436,10 @@ class SessionInfo:
 class StoredMemoryCell:
     """Persisted agentic finding produced by a worker session.
 
-    v5.0.0-alpha.3: Data layer only — not displayed in UI yet.
-    Named ``StoredMemoryCell`` to avoid collision with the existing
-    ``MemoryCell`` class in the memory-cell registry / prompt-pack system.
+    v5.0.1 memory-engine upgrade:
+    - preserved alpha.3 thin cell fields for backward compatibility
+    - adds compact reusable context for safer retrieval/rehydration
+    - does NOT attempt to store full raw transcript context
     """
 
     id: str
@@ -445,6 +447,40 @@ class StoredMemoryCell:
     content: str
     created_at: str = field(default_factory=now_iso)
     source_worker_id: str | None = None
+    context_summary: str = ""
+    context_scope: str = "session"
+    context_tags: tuple[str, ...] = ()
+    baseline_app_version: str = APP_VERSION
+    baseline_framework_version: str = FRAMEWORK_VERSION
+    active_pack_id: str | None = None
+    parent_cell_id: str | None = None
+    source_turn_start: int | None = None
+    source_turn_end: int | None = None
+    context_fingerprint: str = ""
+
+    def __post_init__(self) -> None:
+        if not isinstance(self.context_tags, tuple):
+            object.__setattr__(self, "context_tags", tuple(str(tag) for tag in self.context_tags))
+        if not self.context_summary.strip():
+            summary = " ".join(self.content.strip().split())[:200]
+            object.__setattr__(self, "context_summary", summary)
+        if not self.context_scope.strip():
+            object.__setattr__(self, "context_scope", "session")
+        if not self.context_fingerprint:
+            seed = "|".join([
+                self.session_id,
+                self.source_worker_id or "",
+                self.created_at,
+                self.content[:200],
+                self.context_summary[:120],
+                self.context_scope,
+                ",".join(self.context_tags),
+            ])
+            object.__setattr__(
+                self,
+                "context_fingerprint",
+                hashlib.sha256(seed.encode("utf-8")).hexdigest()[:16],
+            )
 
 
 @dataclass(frozen=True, slots=True)

@@ -32,6 +32,33 @@ MAX_INJECTED_CELLS: Final[int] = 20
 # Maximum total characters of injected content
 MAX_INJECTED_CHARS: Final[int] = 8000
 
+_SCOPE_WEIGHT: Final[dict[str, int]] = {
+    "session": 40,
+    "task_packet": 35,
+    "branch": 30,
+    "project": 20,
+    "global": 10,
+}
+
+
+def _cell_score(cell: StoredMemoryCell) -> tuple[int, int, str]:
+    """Deterministic ranking for bounded context injection.
+
+    Relevance is approximated using:
+    - explicit scope
+    - number of tags present
+    - recency fallback via created_at string ordering
+
+    This avoids relying on pure recency while preserving a stable output.
+    """
+    scope_weight = _SCOPE_WEIGHT.get(cell.context_scope, 0)
+    tag_weight = len(cell.context_tags)
+    return (scope_weight, tag_weight, cell.created_at)
+
+
+def _rank_cells(cells: list[StoredMemoryCell]) -> list[StoredMemoryCell]:
+    return sorted(cells, key=_cell_score, reverse=True)
+
 
 def format_memory_cells_for_prompt(cells: list[StoredMemoryCell]) -> str:
     """Format StoredMemoryCells into a deterministic, bounded context block.
@@ -41,18 +68,27 @@ def format_memory_cells_for_prompt(cells: list[StoredMemoryCell]) -> str:
     if not cells:
         return ""
 
-    bounded = cells[-MAX_INJECTED_CELLS:]  # most recent cells
-    lines: list[str] = ["\n[Child Worker Findings]"]
+    ranked = _rank_cells(cells)
+    bounded = ranked[:MAX_INJECTED_CELLS]
+    lines: list[str] = ["\n[Memory Context]"]
     total_chars = 0
 
-    for cell in bounded:
+    for idx, cell in enumerate(bounded, start=1):
         worker = cell.source_worker_id or "unknown"
+        tags = ", ".join(cell.context_tags) if cell.context_tags else "none"
+        baseline_parts = [p for p in (cell.baseline_app_version, cell.baseline_framework_version) if p]
+        baseline = " / ".join(baseline_parts) if baseline_parts else "unknown"
+        summary = cell.context_summary.strip() or "(no summary)"
         entry = (
-            f"- Source Worker: {worker} | Date: {cell.created_at}\n"
-            f"  {cell.content.strip()}"
+            f"- Cell {idx}: {cell.id}\n"
+            f"  Scope: {cell.context_scope} | Worker: {worker} | Date: {cell.created_at}\n"
+            f"  Baseline: {baseline}\n"
+            f"  Tags: {tags}\n"
+            f"  Summary: {summary}\n"
+            f"  Finding: {cell.content.strip()}"
         )
         if total_chars + len(entry) > MAX_INJECTED_CHARS:
-            lines.append(f"- [truncated: {len(cells) - len(lines) + 1} more cells]")
+            lines.append(f"- [truncated: {len(bounded) - idx + 1} more cells]")
             break
         lines.append(entry)
         total_chars += len(entry)

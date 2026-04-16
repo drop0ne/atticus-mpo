@@ -401,21 +401,34 @@ class SqliteStore:
             with self._db:
                 self._db.execute(
                     "INSERT INTO stored_memory_cells "
-                    "(id, session_id, source_worker_id, content, created_at) "
-                    "VALUES (?,?,?,?,?)",
+                    "(id, session_id, source_worker_id, content, created_at, context_summary,"
+                    " context_scope, context_tags_json, baseline_app_version,"
+                    " baseline_framework_version, active_pack_id, parent_cell_id,"
+                    " source_turn_start, source_turn_end, context_fingerprint) "
+                    "VALUES (?,?,?,?,?,?,?,?,?,?,?,?,?,?,?)",
                     (
                         cell.id,
                         cell.session_id,
                         cell.source_worker_id,
                         cell.content,
                         cell.created_at,
+                        cell.context_summary,
+                        cell.context_scope,
+                        json.dumps(list(cell.context_tags), ensure_ascii=False),
+                        cell.baseline_app_version,
+                        cell.baseline_framework_version,
+                        cell.active_pack_id,
+                        cell.parent_cell_id,
+                        cell.source_turn_start,
+                        cell.source_turn_end,
+                        cell.context_fingerprint,
                     ),
                 )
         except sqlite3.Error as exc:
             raise PersistenceError("Failed to save memory cell", detail=str(exc)) from exc
         log.info(
-            "Saved StoredMemoryCell %s for session %s  %s",
-            cell.id, cell.session_id, trace_fields(),
+            "Saved StoredMemoryCell %s for session %s scope=%s  %s",
+            cell.id, cell.session_id, cell.context_scope, trace_fields(),
         )
         self.audit.record(
             action="memory_cell.save",
@@ -425,24 +438,44 @@ class SqliteStore:
                 "session_id": cell.session_id,
                 "source_worker_id": cell.source_worker_id,
                 "content_length": len(cell.content),
+                "context_scope": cell.context_scope,
+                "context_tags_count": len(cell.context_tags),
+                "context_fingerprint": cell.context_fingerprint,
             },
         )
 
     def get_memory_cells(self, session_id: str) -> list[StoredMemoryCell]:
         """Retrieve all StoredMemoryCells for a session, ordered by creation time."""
         rows = self._db.execute(
-            "SELECT id, session_id, source_worker_id, content, created_at "
+            "SELECT id, session_id, source_worker_id, content, created_at, context_summary,"
+            " context_scope, context_tags_json, baseline_app_version, baseline_framework_version,"
+            " active_pack_id, parent_cell_id, source_turn_start, source_turn_end, context_fingerprint "
             "FROM stored_memory_cells WHERE session_id=? ORDER BY created_at ASC",
             (session_id,),
         ).fetchall()
         cells = []
         for r in rows:
+            raw_tags = r["context_tags_json"]
+            try:
+                parsed_tags = tuple(json.loads(raw_tags or "[]"))
+            except (TypeError, json.JSONDecodeError):
+                parsed_tags = ()
             cells.append(StoredMemoryCell(
                 id=r["id"],
                 session_id=r["session_id"],
                 source_worker_id=r["source_worker_id"],
                 content=r["content"],
                 created_at=r["created_at"],
+                context_summary=r["context_summary"] or "",
+                context_scope=r["context_scope"] or "session",
+                context_tags=parsed_tags,
+                baseline_app_version=r["baseline_app_version"] or "",
+                baseline_framework_version=r["baseline_framework_version"] or "",
+                active_pack_id=r["active_pack_id"],
+                parent_cell_id=r["parent_cell_id"],
+                source_turn_start=r["source_turn_start"],
+                source_turn_end=r["source_turn_end"],
+                context_fingerprint=r["context_fingerprint"] or "",
             ))
         log.debug(
             "Loaded %d StoredMemoryCells for session %s  %s",
