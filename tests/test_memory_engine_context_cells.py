@@ -51,6 +51,50 @@ class TestMemoryCellPromptFormatting:
         formatted = format_memory_cells_for_prompt([newer_global, older_session])
         assert formatted.index("older-session") < formatted.index("newer-global")
 
+    def test_query_hint_ranks_relevant_cell_above_scope_default(self) -> None:
+        high_scope_generic = StoredMemoryCell(
+            id="generic-session",
+            session_id="s1",
+            content="General session note with no retrieval language.",
+            created_at="2026-04-16T12:00:00+00:00",
+            context_scope="session",
+        )
+        lower_scope_relevant = StoredMemoryCell(
+            id="relevant-project",
+            session_id="s1",
+            content="Implements query aware retrieval ranking for memory cells.",
+            created_at="2026-04-15T12:00:00+00:00",
+            context_scope="project",
+            context_tags=("retrieval", "ranking"),
+        )
+        formatted = format_memory_cells_for_prompt(
+            [high_scope_generic, lower_scope_relevant],
+            query_text="query aware retrieval ranking",
+            objective="improve memory-cell retrieval quality",
+        )
+        assert formatted.index("relevant-project") < formatted.index("generic-session")
+
+    def test_pack_and_scope_hints_are_accepted(self) -> None:
+        packet_cell = StoredMemoryCell(
+            id="packet-cell",
+            session_id="s1",
+            content="Task packet finding.",
+            context_scope="task_packet",
+            active_pack_id="engineering_standard",
+        )
+        project_cell = StoredMemoryCell(
+            id="project-cell",
+            session_id="s1",
+            content="Project note.",
+            context_scope="project",
+        )
+        formatted = format_memory_cells_for_prompt(
+            [project_cell, packet_cell],
+            active_pack_id="engineering_standard",
+            preferred_scope="task_packet",
+        )
+        assert formatted.index("packet-cell") < formatted.index("project-cell")
+
     def test_default_summary_and_fingerprint_are_usable(self) -> None:
         cell = StoredMemoryCell(
             id="auto",
