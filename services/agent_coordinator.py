@@ -200,8 +200,20 @@ class AgentCoordinator:
                 f"[child worker {child_db_session_id[:8]} completed — "
                 f"findings distilled and injected]"
             )
-            # Fetch all accumulated memory cells for parent context
-            cell_context = fetch_and_format_context(self._store, parent_db_session_id)
+            # Fetch all accumulated memory cells for parent context.
+            # Pass query/task hints when available, but preserve backward
+            # compatibility if the session record cannot be loaded.
+            parent_info = self._store.get_session(parent_db_session_id)
+            if parent_info is not None:
+                cell_context = fetch_and_format_context(
+                    self._store,
+                    parent_db_session_id,
+                    objective=parent_info.objective,
+                    active_pack_id=parent_info.active_pack_id,
+                    preferred_scope="project",
+                )
+            else:
+                cell_context = fetch_and_format_context(self._store, parent_db_session_id)
             if cell_context:
                 resume_msg = f"{resume_msg}\n{cell_context}"
         else:
