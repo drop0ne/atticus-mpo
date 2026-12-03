@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import math
 import sqlite3
 
 from PySide6.QtCore import QObject, QTimer, Signal, Slot
@@ -16,7 +17,8 @@ from persistence.sqlite_store import SqliteStore
 from services.command_dispatch import dispatch, is_command
 from services.conversation_service import ConversationService
 from services.cost_service import estimate_turn_cost
-from services.manual_turn import build_turn_adapter, manual_turn_mission
+from services.manual_turn import build_turn_adapter, eligible_bridge_providers, manual_turn_mission
+from services.orchestrator import TurnPolicy
 from services.transcript_manager import TranscriptManager
 
 
@@ -36,6 +38,7 @@ class ManualTurns(QObject):
         self._worker: WorkerSession | None = None
         self._session_id: str | None = None
         self._provider: ProviderName | None = None
+        self._dispatching = False
         self._outcome = ""
         self._timer = QTimer(self)
         self._timer.setInterval(50)
@@ -46,15 +49,37 @@ class ManualTurns(QObject):
         return self._worker is not None
 
     def send(self, provider: ProviderName, config: ProgramSettings, text: str) -> None:
-        text = text.strip()
-        if self.busy:
+        self._dispatch(config, text, provider)
+
+    def next_bridge_provider(self, config: ProgramSettings) -> ProviderName:
+        participants = eligible_bridge_providers(config)
+        if not participants:
+            raise ValueError("Configure an enabled provider with a model and connection in Settings.")
+        if config.starter_provider not in participants:
+            raise ValueError("Select an eligible Bridge starter in Settings.")
+        return self._svc.next_bridge_provider(config.starter_provider, participants)
+
+    def bridge_step(self, config: ProgramSettings, text: str) -> None:
+        if config.turn_policy == TurnPolicy.SINGLE:
+            raise ValueError("Bridge Step requires the Bridge turn policy.")
+        self._dispatch(config, text, None)
+
+    def _dispatch(self, config: ProgramSettings, text: str, provider: ProviderName | None) -> None:
+        if self.busy or self._dispatching:
             raise ValueError("Wait for the current request to finish.")
-        if not text:
-            raise ValueError("Enter a message.")
+        self._dispatching = True
+        try:
+            self._start_turn(config, text.strip(), provider)
+        finally:
+            self._dispatching = False
+
+    def _start_turn(self, config: ProgramSettings, text: str, provider: ProviderName | None) -> None:
         sid = self._svc.session_id
         info = self._store.get_session(sid) if sid else None
         if info is None:
             raise ValueError("Select or create a session first.")
+        if not text and (provider is not None or not self._svc.get_transcript()):
+            raise ValueError("Enter a message to begin.")
 
         if is_command(text):
             result = dispatch(
@@ -67,9 +92,11 @@ class ManualTurns(QObject):
             self.status.emit("Command completed locally.")
             return
 
+        if provider is None:
+            provider = self.next_bridge_provider(config)
         self._validate(provider, config, info)
-        self._svc.add_user_turn(text)
-        self.changed.emit()
+        if text:
+            self._svc.add_user_turn(text)
         try:
             with bind_trace(session_id=sid, actor="operator"):
                 seed = self._transcript.get_committed_typed_turns()
@@ -78,6 +105,7 @@ class ManualTurns(QObject):
                 worker = WorkerSession(chunk, profile, executor=adapter, seed_turns=seed)
                 worker.start()
         except Exception as exc:  # DEBT-02: worker initialization and thread startup boundary
+            self.changed.emit()
             self.status.emit(f"Could not start {provider.value}: {exc}")
             return
 
@@ -88,6 +116,7 @@ class ManualTurns(QObject):
         if config.stream:
             self._transcript.begin_stream(provider)
         self.busy_changed.emit(True)
+        self.changed.emit()
         self.status.emit(f"Waiting for {provider.value}…")
         self._timer.start()
 
@@ -103,6 +132,8 @@ class ManualTurns(QObject):
         if not model.strip():
             raise ValueError(f"Select a {provider.value} model in Settings first.")
         if config.max_spend_usd is not None and provider != ProviderName.OLLAMA:
+            if not (math.isfinite(config.max_spend_usd) and math.isfinite(session.total_cost_usd)):
+                raise ValueError("Cannot evaluate the session spend limit.")
             if session.total_cost_usd >= config.max_spend_usd:
                 raise ValueError("This session has reached its estimated spend limit.")
             if estimate_turn_cost(provider.value, model, 1, 1) == 0.0:

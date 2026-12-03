@@ -116,6 +116,10 @@ class QtWorkbench(QMainWindow):
         actions = QHBoxLayout()
         actions.addStretch()
         self.stop_button = QPushButton("Stop")
+        self.step_button = QPushButton("Bridge Step")
+        self.step_hint = QLabel()
+        actions.addWidget(self.step_hint)
+        actions.addWidget(self.step_button)
         self.send_button = QPushButton("Send")
         actions.addWidget(self.stop_button)
         actions.addWidget(self.send_button)
@@ -131,6 +135,7 @@ class QtWorkbench(QMainWindow):
         self.filter.textChanged.connect(self._apply_filter)
         self.export_button.clicked.connect(self._export)
         self.send_button.clicked.connect(self._send)
+        self.step_button.clicked.connect(self._bridge_step)
         self.stop_button.clicked.connect(self.turns.stop)
         self.turns.changed.connect(self._render)
         self.turns.status.connect(self.statusBar().showMessage)
@@ -267,6 +272,16 @@ class QtWorkbench(QMainWindow):
         self.provider.setEnabled(active and not busy)
         self.composer.setEnabled(active and not busy)
         self.send_button.setEnabled(active and not busy and self.provider.count() > 0)
+        bridge = self.session_config.turn_policy != "single"
+        self.step_button.setEnabled(active and not busy and bridge)
+        hint = ""
+        if active and bridge:
+            try:
+                next_provider = self.turns.next_bridge_provider(self.session_config)
+                hint = f"Starter: {self.session_config.starter_provider} · Next: {next_provider.value}"
+            except ValueError as exc:
+                hint = str(exc)
+        self.step_hint.setText(hint)
         self.stop_button.setEnabled(busy)
 
     def _apply_filter(self) -> None:
@@ -295,6 +310,16 @@ class QtWorkbench(QMainWindow):
             self.preview.verticalScrollBar().setValue(self.preview.verticalScrollBar().maximum())
         else:
             self.preview.clear()
+
+    def _bridge_step(self) -> None:
+        if not self.service.session_id or self.turns.busy:
+            return
+        try:
+            self.turns.bridge_step(self.session_config, self.composer.toPlainText())
+        except (ValueError, RuntimeError, WorkbenchError, sqlite3.Error) as exc:
+            self.statusBar().showMessage(str(exc))
+            return
+        self.composer.clear()
 
     def _send(self) -> None:
         provider = self.provider.currentData()

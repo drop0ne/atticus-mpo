@@ -9,6 +9,15 @@ Baseline: v5.0.1
 
 ---
 
+## 2026-12-03 — Native Qt Bridge Step
+
+- ORCH-20261203-001 / MPO-DEV-201, based on PR #106 merge `1feb3cc04f28f23f35039041f59c462ec96716c9`. Rechecked the shared execution paths after the Windows diagnostic correction.
+- The Qt workbench supports one provider response per Step. A saved conversation can continue with an empty composer. New conversations require text and an eligible starter. The settings dialog holds starter changes for this run. The workbench reports the next eligible speaker and retains ordinary input on preflight rejection.
+- Provider requests share the manual worker, typed history, usage, cancellation and streaming handling. The tests exercise real workers with deterministic adapters, two same-named SQLite sessions, wraparound after reload, local commands, startup failure, duplicate clicks and authoritative and interrupted responses.
+- ChatGPT workspace audit on x64 CPython 3.15.2 with Qt and a Linux virtual display. The five targeted modules passed 73 tests. Full pytest passed 1,639 with 28 skips. Ruff and mypy passed. Native Windows and installed-wheel gates run on the PR. Operator desktop retest is tracked separately.
+
+---
+
 ## 2026-12-03 — Windows process working-set diagnostic
 
 - ORCH-20261203-002 / MPO-DEV-208, based on `8cab144aff2c4e80a252eea578f61e159aed5090`. The [Windows run for PR #105](https://github.com/drop0ne/atticus-mpo/actions/runs/47180753390/job/144519035542) completed its wheel checks and reported one full-suite failure. Reading the current process working set returned unavailable.
