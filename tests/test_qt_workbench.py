@@ -28,9 +28,9 @@ def app() -> Iterator[QApplication]:
 
 
 def select(window: qt_workbench.QtWorkbench, session_id: str) -> None:
-    for row in range(window.sessions.count()):
-        if window.sessions.item(row).data(Qt.ItemDataRole.UserRole) == session_id:
-            window.sessions.setCurrentRow(row)
+    for row in range(window.pane.sessions.count()):
+        if window.pane.sessions.item(row).data(Qt.ItemDataRole.UserRole) == session_id:
+            window.pane.sessions.setCurrentRow(row)
             return
     pytest.fail(f"missing session {session_id}")
 
@@ -83,27 +83,27 @@ def test_switch_send_stop_and_export_use_selected_session(
         store.append_turn(other, Turn(Speaker.USER, Role.USER, "other history"))
         window = qt_workbench.QtWorkbench(store, ProgramSettings())
         select(window, other)
-        window.composer.setPlainText("keep this draft")
+        window.pane.composer.setPlainText("keep this draft")
         select(window, first)
         assert window.session_config.active_pack_id == "bridge_critic"
-        assert window.composer.toPlainText() == ""
-        assert "first history" in window.history.toPlainText()
-        assert "internal control" not in window.history.toPlainText()
+        assert window.pane.composer.toPlainText() == ""
+        assert "first history" in window.pane.history.toPlainText()
+        assert "internal control" not in window.pane.history.toPlainText()
 
-        window.composer.setPlainText("send this")
-        window.send_button.click()
+        window.pane.composer.setPlainText("send this")
+        window.pane.send_button.click()
         assert window.turns.sent == [(ProviderName.OPENAI, "First objective", "send this")]
-        assert "partial reply" in window.preview.toPlainText()
-        assert window.composer.toPlainText() == ""
-        assert not window.sessions.isEnabled()
+        assert "partial reply" in window.pane.preview.toPlainText()
+        assert window.pane.composer.toPlainText() == ""
+        assert not window.pane.sessions.isEnabled()
         select(window, other)
         assert window.service.session_id == first
-        assert window.sessions.currentItem().data(Qt.ItemDataRole.UserRole) == first
+        assert window.pane.sessions.currentItem().data(Qt.ItemDataRole.UserRole) == first
         window.create_session("should not be created", "")
         assert len(store.list_sessions()) == 2
 
-        window.filter.setText("first history")
-        assert "send this" not in window.history.toPlainText()
+        window.pane.filter.setText("first history")
+        assert "send this" not in window.pane.history.toPlainText()
         destination = tmp_path / "first.md"
         window.export_markdown(destination)
         exported = destination.read_text(encoding="utf-8")
@@ -112,15 +112,15 @@ def test_switch_send_stop_and_export_use_selected_session(
         assert "send this" in exported
         assert all(text not in exported for text in ("internal control", "other history", "partial reply"))
 
-        window.stop_button.click()
-        assert not window.preview.toPlainText()
-        assert window.sessions.isEnabled()
+        window.pane.stop_button.click()
+        assert not window.pane.preview.toPlainText()
+        assert window.pane.sessions.isEnabled()
         select(window, other)
-        assert window.composer.toPlainText() == "keep this draft"
+        assert window.pane.composer.toPlainText() == "keep this draft"
         assert window.session_config.active_pack_id == ProgramSettings().active_pack_id
-        assert window.filter.text() == ""
-        assert "other history" in window.history.toPlainText()
-        assert "send this" not in window.history.toPlainText()
+        assert window.pane.filter.text() == ""
+        assert "other history" in window.pane.history.toPlainText()
+        assert "send this" not in window.pane.history.toPlainText()
         window.close()
         assert window.turns.closed
 
@@ -132,16 +132,16 @@ def test_empty_store_and_new_session_persist(
     database = tmp_path / "transcripts.db"
     with SqliteStore(database) as store:
         window = qt_workbench.QtWorkbench(store, ProgramSettings())
-        assert not window.send_button.isEnabled()
+        assert not window.pane.send_button.isEnabled()
         window.create_session("Research", "Find an answer")
         created = window.service.session_id
-        assert created and window.send_button.isEnabled()
+        assert created and window.pane.send_button.isEnabled()
         assert window.session_config.objective == "Find an answer"
         window.close()
     with SqliteStore(database) as store:
         reopened = qt_workbench.QtWorkbench(store, ProgramSettings())
         assert reopened.service.session_id == created
-        assert reopened.objective.text() == "Find an answer"
+        assert reopened.pane.objective.text() == "Find an answer"
         reopened.close()
 
 
@@ -157,15 +157,16 @@ def test_provider_editor_preserves_secret_and_session_on_accept_and_cancel(app, 
         window.create_session("Provider setup", "Keep this objective")
 
         def edit(dialog):
-            assert dialog.credentials[ProviderName.OPENAI].text() == ""
-            dialog.enabled[ProviderName.OLLAMA].setChecked(True)
-            dialog.models[ProviderName.OLLAMA].setCurrentText("local-model")
-            dialog.prompts[ProviderName.OLLAMA].setPlainText("Custom prompt")
-            return dialog.DialogCode.Accepted
+            assert dialog.pages[ProviderName.OPENAI].connection.text() == ""
+            dialog.pages[ProviderName.OLLAMA].enabled.setChecked(True)
+            dialog.pages[ProviderName.OLLAMA].model.setCurrentText("local-model")
+            dialog.pages[ProviderName.OLLAMA].prompt.setPlainText("Custom prompt")
+            dialog.apply()
+            return dialog.DialogCode.Rejected
 
         with patch.object(ProviderSettingsDialog, "exec", edit):
             window._edit_providers()
-        assert window.provider.findData("ollama") >= 0
+        assert window.pane.provider.findData("ollama") >= 0
         assert window.session_config.ollama_model == "local-model"
         assert window.session_config.ollama_system_prompt == "Custom prompt"
         assert window.session_config.objective == "Keep this objective"
@@ -173,7 +174,7 @@ def test_provider_editor_preserves_secret_and_session_on_accept_and_cancel(app, 
         assert original.ollama_model == ""
 
         def cancel(dialog):
-            dialog.models[ProviderName.OLLAMA].setCurrentText("unused")
+            dialog.pages[ProviderName.OLLAMA].model.setCurrentText("unused")
             return dialog.DialogCode.Rejected
 
         with patch.object(ProviderSettingsDialog, "exec", cancel):
@@ -187,20 +188,19 @@ def test_step_preserves_rejected_draft_and_runs_command_locally(app, tmp_path):
 
     with SqliteStore(tmp_path / "step.db") as store:
         window = qt_workbench.QtWorkbench(store, ProgramSettings(enabled_providers=()))
-        assert not window.step_button.isEnabled()
+        assert not window.pane.step_button.isEnabled()
         window.create_session("Bridge", "Selected objective")
         sid = window.service.session_id
-        window.composer.setPlainText("keep this")
-        window.step_button.click()
-        assert window.composer.toPlainText() == "keep this"
+        window.pane.composer.setPlainText("keep this")
+        window.pane.step_button.click()
+        assert window.pane.composer.toPlainText() == "keep this"
         assert not store.load_turns(sid)
-        window.composer.setPlainText("/help")
-        window.step_button.click()
-        assert window.composer.toPlainText() == ""
+        window.pane.composer.setPlainText("/help")
+        window.pane.step_button.click()
+        assert window.pane.composer.toPlainText() == ""
         assert len(store.load_turns(sid)) == 2
-        window.session_config = replace(window.session_config, turn_policy="single")
-        window._sync_controls()
-        assert not window.step_button.isEnabled()
+        window._apply_settings(replace(window.settings, turn_policy="single"))
+        assert not window.pane.step_button.isEnabled()
         window.close()
 
 
@@ -221,14 +221,14 @@ def test_step_uses_selected_session_objective_and_locks_selection(app, tmp_path,
         second = store.new_session("Duplicate", "Second objective")
         window = qt_workbench.QtWorkbench(store, cfg)
         select(window, second)
-        window.composer.setPlainText("other draft")
+        window.pane.composer.setPlainText("other draft")
         select(window, first)
-        window.composer.setPlainText("question")
-        window.step_button.click()
-        window.step_button.click()
+        window.pane.composer.setPlainText("question")
+        window.pane.step_button.click()
+        window.pane.step_button.click()
         select(window, second)
         assert window.service.session_id == first
-        assert not window.step_button.isEnabled()
+        assert not window.pane.step_button.isEnabled()
         deadline = time.monotonic() + 5
         while window.turns.busy and time.monotonic() < deadline:
             app.processEvents()
@@ -240,7 +240,7 @@ def test_step_uses_selected_session_objective_and_locks_selection(app, tmp_path,
         assert not store.load_turns(second)
         assert store.get_session(second).total_input_tokens == 0
         select(window, second)
-        assert window.composer.toPlainText() == "other draft"
+        assert window.pane.composer.toPlainText() == "other draft"
         window.close()
 
 
@@ -251,14 +251,91 @@ def test_starter_editor_rejects_unconfigured_choice(app):
 
     parent = QWidget()
     original = ProgramSettings()
-    dialog = ProviderSettingsDialog(original, parent)
-    dialog.starter.setCurrentIndex(dialog.starter.findData(ProviderName.OLLAMA.value))
+    from services.settings_controller import SettingsController
+
+    controller = SettingsController()
+    dialog = ProviderSettingsDialog(original, parent, apply=controller.apply_native_draft,
+                                    save=controller.apply_native_draft)
+    dialog.execution.starter.setCurrentIndex(dialog.execution.starter.findData(ProviderName.OLLAMA.value))
     dialog.accept()
     assert dialog.result() != dialog.DialogCode.Accepted
-    assert dialog.validation.text()
-    dialog.enabled[ProviderName.OLLAMA].setChecked(True)
-    dialog.models[ProviderName.OLLAMA].setCurrentText("fixture")
+    assert dialog.feedback.text()
+    dialog.pages[ProviderName.OLLAMA].enabled.setChecked(True)
+    dialog.pages[ProviderName.OLLAMA].model.setCurrentText("fixture")
     dialog.accept()
     assert dialog.result() == dialog.DialogCode.Accepted
-    assert dialog.apply_to(original).starter_provider == ProviderName.OLLAMA
+    assert controller.settings.starter_provider == ProviderName.OLLAMA
     assert original.starter_provider == ProviderName.OPENAI
+
+
+def test_menu_commands_share_shortcuts_and_button_availability(app, tmp_path, monkeypatch):
+    from unittest.mock import Mock
+
+    from core.types import APP_VERSION, FRAMEWORK_VERSION
+
+    monkeypatch.setattr(qt_workbench, "ManualTurns", FakeTurns)
+    about = Mock()
+    monkeypatch.setattr(qt_workbench.QMessageBox, "about", about)
+    with SqliteStore(tmp_path / "menu.db") as store:
+        window = qt_workbench.QtWorkbench(store, ProgramSettings())
+        window.show()
+        app.processEvents()
+        commands, pane = window.commands, window.pane
+        actions = [action for menu in window.menuBar().actions() for action in menu.menu().actions()]
+        assert {a.objectName() for a in actions} == {
+            "session.new", "session.export", "app.quit", "transcript.find", "turn.send",
+            "turn.step", "turn.stop", "settings.edit", "help.about",
+        }
+        assert all(a.shortcut().toString() for a in actions)
+        assert pane.send_button.defaultAction() is commands["turn.send"]
+        assert pane.step_button.defaultAction() is commands["turn.step"]
+        assert pane.export_button.defaultAction() is commands["session.export"]
+        assert pane.new_button.defaultAction() is commands["session.new"]
+        assert not commands["turn.send"].isEnabled()
+        assert not commands["transcript.find"].isEnabled()
+        assert APP_VERSION in window.windowTitle()
+        commands["help.about"].trigger()
+        assert APP_VERSION in about.call_args.args[-1]
+        assert FRAMEWORK_VERSION in about.call_args.args[-1]
+        window.create_session("Test", "Keep objective")
+        pane.filter.setText("term")
+        commands["transcript.find"].trigger()
+        assert pane.filter.selectedText() == "term"
+        pane.composer.setPlainText("Question")
+        commands["turn.send"].trigger()
+        assert window.turns.busy
+        assert not pane.send_button.isEnabled()
+        assert not commands["settings.edit"].isEnabled()
+        assert not commands["session.new"].isEnabled()
+        assert commands["turn.stop"].isEnabled()
+        commands["turn.stop"].trigger()
+        assert commands["turn.send"].isEnabled()
+        commands["app.quit"].trigger()
+        assert window.turns.closed
+
+
+def test_session_settings_projection_without_widgets(tmp_path):
+    from dataclasses import replace
+
+    from services.session_workspace import SessionWorkspace
+    from services.settings_controller import SettingsController
+
+    settings = SettingsController()
+    with SqliteStore(tmp_path / "state.db") as store:
+        first = store.new_session("Same name", "First", active_pack_id="bridge_critic")
+        second = store.new_session("Same name", "Second")
+        session = SessionWorkspace(store, settings)
+        try:
+            assert session.select(first, "") == ""
+            settings.apply_native_draft(replace(settings.settings, max_output_tokens=77))
+            session.refresh_settings()
+            assert settings.settings.objective != "First"
+            assert session.view.config.objective == "First"
+            assert session.view.config.active_pack_id == "bridge_critic"
+            assert session.view.config.max_output_tokens == 77
+            assert session.select(second, "first draft") == ""
+            assert session.view.config.objective == "Second"
+            assert session.view.config.active_pack_id == settings.settings.active_pack_id
+            assert session.select(first, "second draft") == "first draft"
+        finally:
+            session.conversation.close()

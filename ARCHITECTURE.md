@@ -4,7 +4,7 @@
 
 ATTICUS is a governed multi-provider AI orchestrator with two desktop entry paths during the PySide6 migration. The architecture is intentionally layered and flat to keep imports predictable, testing practical, and provider logic separate from UI code.
 
-Current baseline: **v5.0.1** — Schema: **v9** — Framework: **ATTICUS v6.4.1-HCII**
+Application build **v5.1.0b1** · SQLite schema **9** · Embedded framework **ATTICUS v6.4.1-HCII**. The MPO development packet specification remains 1.3.
 
 ---
 
@@ -44,13 +44,17 @@ atticus/
 │   ├── transcript_manager.py   # Authoritative in-memory transcript source of truth
 │   ├── session_turn_adapter.py # ProviderTurnAdapter, typed turn conversion
 │   ├── viewmodel.py            # UI state boundary (WorkbenchViewModel)
+│   ├── session_workspace.py    # Session context and composer drafts
+│   ├── settings_controller.py  # Process settings, validation and durable saves
 │   ├── cost_service.py         # Token cost attribution
 │   ├── tts_service.py          # Text-to-speech pipeline
 │   └── audit_service.py        # Durable audit trail [PROTECTED]
 ├── ui/
-│   ├── qt_workbench.py         # Qt session list, transcript, input and export
+│   ├── qt_workbench.py         # Desktop startup and window composition
+│   ├── qt_actions.py           # Shared menu and control actions
+│   ├── qt_conversation.py      # Conversation presentation
 │   ├── qt_turns.py             # Qt event-loop binding to headless manual turns
-│   ├── qt_provider_settings.py # In-memory provider and prompt drafts
+│   ├── qt_provider_settings.py # Provider and execution settings editor
 │   ├── app.py                  # Full Tk operator console, bridge and worker controls
 │   ├── settings_dialog.py      # Settings panel
 │   └── boot_screen.py          # Launch screen
@@ -82,7 +86,7 @@ Items marked `[PROTECTED]` must not be modified without explicit sprint scope au
 
 ---
 
-## Runtime Flow: Top-Down Stack
+## Tk console runtime flow
 
 ```
 ┌──────────────────────────────────────────────────────────────┐
@@ -174,11 +178,45 @@ Provider prompts are assembled from: locked runtime cells → selected packs/cel
 
 ---
 
-## Native Qt manual turns
+## Native Qt workbench
 
-`main.py --qt` validates the installation root and opens the PySide6 workbench. The Qt window uses the same configuration loader, session IDs, memory packs, SQLite store and transcript formatter as the Tk console. Both front ends build manual missions and provider adapters via `services/manual_turn.py`. Each send captures typed committed turns so provider identities survive a session reload.
+The Qt entry point composes a settings controller, an SQLite store, session services and the window. The store remains open until the window has stopped its worker. The Tk entry point shares the same storage format and execution contracts.
 
-The provider worker runs off the GUI thread. A Qt timer drains its event queue on the GUI thread. Streaming text appears in a separate preview. On turn completion the workbench records the final provider text and updates session usage. On Stop or transport failure it retains received partial text and reports the outcome. Session switching is disabled until the active request ends. Markdown export reads the entire stored session, filters internal turns, and commits the file with `QSaveFile`.
+| State or responsibility | Owner and lifetime |
+|---|---|
+| Persistent defaults and credentials | `SettingsController` loads a `ProgramSettings` snapshot through the configuration store and existing credential policy. Save validates the draft and reports persistence failures. The configuration file and keyring can succeed or fail separately. |
+| Run-only settings | Apply accepts a draft into the process's settings controller. A later Cancel discards edits made since the last successful Apply or Save. |
+| Selected session | `SessionWorkspace` uses the selected SQLite session ID to recover its objective and memory pack and keeps composer drafts by session ID. Global settings edits preserve these session-specific values. |
+| Presentation and actions | The window composes `ConversationPane` and `WorkbenchActions`. The pane presents transcript, pending stream and composer. Actions bind menus, controls and shortcuts to shared operations. |
+| Active turn | `ManualTurns` takes the effective settings and typed committed history at dispatch. Shared mission and adapter factories construct the worker inputs. `WorkerSession` executes the request off the GUI thread through `ProviderTurnAdapter` and the selected provider's adapter. |
+| Transcript and usage | A Qt timer drains worker events. Streamed text appears in a separate preview. The shared conversation service commits the authoritative response and the turn controller records usage. Interrupted streams retain available partial text. Markdown export reads the full saved session and filters internal turns. |
+
+### Settings state
+
+```mermaid
+flowchart TD
+    A["Accepted settings"] -->|Open editor| D["Editable draft"]
+    D -->|Cancel| A
+    D -->|Apply succeeds| A
+    D -->|Save| S["Credential and configuration stores"]
+    S -->|Success| A
+    S -->|Failure reported| D
+    A -->|Combine with selected session| E["Effective settings"]
+    E -->|Dispatch one turn| R["Request snapshot"]
+```
+
+In Qt, `ManualTurns` projects the active worker's busy state into actions. This keeps stop and session switching tied to the same worker that receives the command.
+
+### Action inventory
+
+| IDs | Availability |
+|---|---|
+| `session.new`, `settings.edit` | Available while idle. |
+| `turn.send` | Requires a selected session and an enabled provider while idle. The dispatch path validates credentials, model and budget. |
+| `turn.step` | Requires an idle, selected session under a compatible turn policy. Registered commands run locally. Ordinary turns validate eligible participants, starter and budget before consuming input. |
+| `turn.stop` | Available while a worker is active. Session switching is locked during the request. |
+| `transcript.find`, `session.export` | Operate on the selected conversation. |
+| `app.quit`, `help.about` | Close the desktop or display its build identity. |
 
 ## Transcript Management
 

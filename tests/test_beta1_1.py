@@ -219,11 +219,3 @@ class TestVerificationHooks:
             sid = store.new_session("no-turn")
             snapshot = capture_verification_snapshot(store=store, session_id=sid)
             assert "turn" not in snapshot
-
-
-# ─────────────────── Version guard ───────────────────────────────────────────
-
-
-class TestBeta11Version:
-    def test_app_version(self) -> None:
-        assert APP_VERSION.startswith("v5.0")

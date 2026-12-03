@@ -6,10 +6,11 @@ import importlib.util
 import json
 import os
 import stat
+import tempfile
 import warnings
 from pathlib import Path
 
-from core.errors import WorkbenchError
+from core.errors import ConfigError, WorkbenchError
 from core.logging_config import get_logger
 from core.trace_context import trace_fields
 from core.types import ProgramSettings, SecretStr, settings_from_dict, settings_to_storable_dict
@@ -50,7 +51,7 @@ def _keyring_get(username: str) -> str:
         value = keyring.get_password(_KEYRING_SERVICE, username)
         return value or ""
     except Exception as exc:  # pragma: no cover  # keyring SDK boundary — can raise arbitrary backend errors
-        log.debug("keyring get failed for %r: %s", username, exc)
+        log.debug("keyring get failed for %r (%s)", username, type(exc).__name__)
         return ""
 
 
@@ -61,11 +62,11 @@ def _keyring_set(username: str, value: str) -> None:
 
         keyring.set_password(_KEYRING_SERVICE, username, value)
     except Exception as exc:  # pragma: no cover  # keyring SDK boundary — can raise arbitrary backend errors
-        log.warning("keyring set failed for %r: %s", username, exc)
+        log.warning("keyring set failed for %r (%s)", username, type(exc).__name__)
         raise SecretStorageUnavailableError(
             "OS keyring write failed. Install/configure a keyring backend "
-            "or set ATTICUS_INSECURE_PLAINTEXT=1 (or legacy WORKBENCH_INSECURE_PLAINTEXT=1) to use plaintext fallback.",
-            detail=str(exc),
+            "and retry. Earlier credential writes in this save may already have completed.",
+            detail=type(exc).__name__,
         ) from exc
 
 
@@ -130,31 +131,44 @@ def load_config() -> ProgramSettings:
 
 
 
-def save_config(cfg: ProgramSettings) -> Path:
+def save_config(cfg: ProgramSettings, *, require_all: bool = False) -> Path:
     APP_DIR.mkdir(parents=True, exist_ok=True)
     storable = settings_to_storable_dict(cfg)
 
-    openai_from_env = bool(_env_value("ATTICUS_OPENAI_KEY"))
-    anthropic_from_env = bool(_env_value("ATTICUS_ANTHROPIC_KEY"))
-    gemini_from_env = bool(_env_value("ATTICUS_GEMINI_KEY"))
-    insecure_opted_in = _insecure_plaintext_opted_in()
-
-    has_openai_key = bool(cfg.openai_key) and not openai_from_env
-    has_anthropic_key = bool(cfg.anthropic_key) and not anthropic_from_env
-    has_gemini_key = bool(cfg.gemini_key) and not gemini_from_env
+    credentials = {"openai_key": cfg.openai_key, "anthropic_key": cfg.anthropic_key, "gemini_key": cfg.gemini_key}
+    environment_fields: list[str] = []
+    keys_to_store: dict[str, SecretStr] = {}
+    for field, key in credentials.items():
+        external = _env_value(f"ATTICUS_{field.upper()}")
+        if external:
+            if require_all and key.get_secret() != external:
+                raise ConfigError(
+                    f"The {field.removesuffix('_key')} credential is supplied by the environment. Use Apply "
+                    "for a run-only override, or update that environment variable before saving."
+                )
+            environment_fields.append(field)
+            storable[field] = ""
+        elif key:
+            keys_to_store[field] = key
 
     if _keyring_available():
-        if has_openai_key:
-            _keyring_set("openai_key", cfg.openai_key.get_secret())
-        if has_anthropic_key:
-            _keyring_set("anthropic_key", cfg.anthropic_key.get_secret())
-        if has_gemini_key:
-            _keyring_set("gemini_key", cfg.gemini_key.get_secret())
-        storable["openai_key"] = ""
-        storable["anthropic_key"] = ""
-        storable["gemini_key"] = ""
+        for name, key in keys_to_store.items():
+            _keyring_set(name, key.get_secret())
+        storable.update(dict.fromkeys(credentials, ""))
         log.info("API keys saved to OS keyring  %s", trace_fields())
-    elif insecure_opted_in:
+    elif _insecure_plaintext_opted_in():
+        if environment_fields and CONFIG_PATH.exists():
+            # An environment override is temporary. Preserve the explicitly opted-in
+            # credential already on disk instead of copying the override or erasing it.
+            try:
+                previous = json.loads(CONFIG_PATH.read_text(encoding="utf-8"))
+            except ValueError as exc:
+                raise ConfigError("Cannot read stored credentials to preserve environment overrides.") from exc
+            if not isinstance(previous, dict):
+                raise ConfigError("Expected a settings object when preserving stored credentials.")
+            for name in environment_fields:
+                if isinstance(previous.get(name), str):
+                    storable[name] = previous[name]
         warnings.warn(
             "API keys are being stored in plaintext at "
             f"{CONFIG_PATH} because ATTICUS_INSECURE_PLAINTEXT=1 (or legacy WORKBENCH_INSECURE_PLAINTEXT=1) is set. "
@@ -164,25 +178,34 @@ def save_config(cfg: ProgramSettings) -> Path:
         )
         log.warning("API keys written to plaintext config: %s", CONFIG_PATH)
     else:
-        storable["openai_key"] = ""
-        storable["anthropic_key"] = ""
-        storable["gemini_key"] = ""
-        CONFIG_PATH.write_text(json.dumps(storable, indent=2), encoding="utf-8")
-        _set_restrictive_permissions(CONFIG_PATH)
-        if has_openai_key or has_anthropic_key or has_gemini_key:
+        storable.update(dict.fromkeys(credentials, ""))
+        if keys_to_store:
+            if not require_all:
+                # Legacy callers persist non-secret settings even when credentials cannot be stored.
+                _write_config_file(storable)
             raise SecretStorageUnavailableError(
                 "No secure key storage is available. Install the 'keyring' package, "
                 "use ATTICUS_OPENAI_KEY / ATTICUS_ANTHROPIC_KEY / ATTICUS_GEMINI_KEY "
-                "environment variables, or set ATTICUS_INSECURE_PLAINTEXT=1 "
-                "(developer use only). Your API keys have NOT been saved — they remain active for this session only.",
+                "environment variables, or explicitly opt into developer plaintext storage. Your API keys have NOT been saved.",
                 detail="keyring not available, ATTICUS_INSECURE_PLAINTEXT / WORKBENCH_INSECURE_PLAINTEXT not set",
             )
-        return CONFIG_PATH
 
-    CONFIG_PATH.write_text(json.dumps(storable, indent=2), encoding="utf-8")
-    _set_restrictive_permissions(CONFIG_PATH)
+    _write_config_file(storable)
     return CONFIG_PATH
 
+
+
+def _write_config_file(data: dict[str, object]) -> None:
+    """Replace the JSON file only after the complete candidate has been written."""
+    fd, name = tempfile.mkstemp(dir=CONFIG_PATH.parent, prefix=".config-")
+    temp_path = Path(name)
+    try:
+        with os.fdopen(fd, "w", encoding="utf-8") as stream:
+            json.dump(data, stream, indent=2)
+        _set_restrictive_permissions(temp_path)
+        temp_path.replace(CONFIG_PATH)
+    finally:
+        temp_path.unlink(missing_ok=True)
 
 
 def key_storage_status() -> dict[str, str]:

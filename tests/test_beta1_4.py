@@ -22,7 +22,6 @@ from core.launch_guard import (
     validate_stage_a,
     validate_stage_b,
 )
-from core.types import APP_VERSION
 
 # ─────────────────── Part 1: Early Launch Validation ─────────────────────────
 
@@ -188,11 +187,3 @@ class TestProjectManagementFiles:
         content = readme.read_text()
         assert "DEV_LIFECYCLE.md" in content
         assert "ROADMAP.md" in content
-
-
-# ─────────────────── Version guard ───────────────────────────────────────────
-
-
-class TestBeta14Version:
-    def test_app_version(self) -> None:
-        assert APP_VERSION.startswith("v5.0")

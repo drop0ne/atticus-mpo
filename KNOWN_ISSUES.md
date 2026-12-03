@@ -1,7 +1,7 @@
-# KNOWN_ISSUES.md — ATTICUS v5.0.1
+# KNOWN_ISSUES.md — ATTICUS v5.1.0b1
 
 Updated: 2026-12-03
-Baseline: v5.0.1 on `release-candidate`
+Build under verification: v5.1.0b1
 
 ---
 
@@ -27,7 +27,7 @@ Baseline: v5.0.1 on `release-candidate`
 - Installer acceptance on the operator’s Windows machine includes rerunning setup, opening each desktop, reopening an existing session and reading a positive process working set. PR #105 exposed the Windows RSS diagnostic failure. The corrective tests exercise both Windows APIs and retain the positive-memory assertion.
 
 - The PySide6 workbench covers manual turns, single-step provider rotation and session workflows. The roadmap lists controls still available only in the Tk console.
-- Qt provider settings are held in memory for the current run. The full console continues to manage persistent settings and profiles.
+- Qt supports run-only changes and explicit saves of provider and turn settings. The configuration file and OS credential store are separate writes. If a save reports a failure, check its status and retry before relying on the settings after restart. Full profile management remains in the Tk console.
 - Qt automated checks cover offscreen Linux and simulated providers. Native Windows presentation and real provider behavior require separate acceptance.
 - Interrupted streams retain received text. The desktop currently reports partial status in the UI. The SQLite turn schema has no durable completion flag.
 - The common conversation service logs an append failure and can retain an in-memory turn that was never saved. A follow-up should surface a durable-write failure to the operator and cover response/usage consistency.
@@ -70,7 +70,7 @@ The December 3 migration fix keeps each schema change and its version marker in 
 
 ---
 
-## Gate Summary (Last Full Run)
+## Earlier Qt workbench verification (December 3, 2026)
 
 | Gate | Status |
 |------|--------|

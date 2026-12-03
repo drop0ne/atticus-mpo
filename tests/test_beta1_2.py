@@ -13,7 +13,6 @@ from __future__ import annotations
 import pytest
 
 from core.types import (
-    APP_VERSION,
     HeatLevel,
     ProviderConfig,
     TopPLevel,
@@ -262,11 +261,3 @@ class TestAntiRegression:
         )
         assert callable(capture_verification_snapshot)
         assert len(get_live_verification_checklist()) >= 5
-
-
-# ─────────────────── Version guard ───────────────────────────────────────────
-
-
-class TestBeta12Version:
-    def test_app_version(self) -> None:
-        assert APP_VERSION.startswith("v5.0")

@@ -17,7 +17,6 @@ import pytest
 
 from core.session_executor import SessionTurnResult
 from core.types import (
-    APP_VERSION,
     HeatLevel,
     ProviderConfig,
     ProviderName,
@@ -303,11 +302,3 @@ class TestAntiRegression:
     def test_beta12_enums_exist(self) -> None:
         assert HeatLevel.HOT_SAFE == "hot_safe"
         assert TopPLevel.DEFAULT_OFF == "default_off"
-
-
-# ─────────────────── Version guard ───────────────────────────────────────────
-
-
-class TestBeta13Version:
-    def test_app_version(self) -> None:
-        assert APP_VERSION.startswith("v5.0")

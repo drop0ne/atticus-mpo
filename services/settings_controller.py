@@ -16,9 +16,11 @@ Sprint: B5 — Settings / State / Catalog Consolidation
 """
 from __future__ import annotations
 
+import math
 from dataclasses import replace
 from typing import TYPE_CHECKING
 
+from core.errors import ConfigError
 from core.logging_config import get_logger
 from core.trace_context import trace_fields
 from core.types import (
@@ -32,6 +34,8 @@ from persistence.config_store import (
     load_config,
     save_config,
 )
+from services.manual_turn import eligible_bridge_providers
+from services.orchestrator import TurnPolicy
 
 if TYPE_CHECKING:
     from pathlib import Path
@@ -100,6 +104,50 @@ class SettingsController:
         self._settings = normalized
         self._dirty = True
         log.info("Draft committed as authoritative settings  %s", trace_fields())
+
+    def apply_native_draft(self, draft: ProgramSettings) -> None:
+        """Accept a Qt draft for this application run without writing either store."""
+        self.update(self._validated_native_draft(draft))
+
+    def save_native_draft(self, draft: ProgramSettings) -> Path:
+        """Persist the candidate before promoting it to the accepted run settings."""
+        candidate = self._validated_native_draft(draft)
+        try:
+            path = save_config(candidate, require_all=True)
+        except OSError as exc:
+            raise ConfigError(
+                "Could not write the settings file. Previously applied settings remain active. "
+                "The OS keyring may already contain credential changes."
+            ) from exc
+        self._settings = candidate
+        self._dirty = False
+        return path
+
+    def _validated_native_draft(self, draft: ProgramSettings) -> ProgramSettings:
+        """Validate editable native controls, including intentional zero participants."""
+        if draft.max_output_tokens < 1 or draft.context_turns < 1:
+            raise ValueError("Output token and context turn limits must be positive.")
+        if draft.max_spend_usd is not None and (
+            not math.isfinite(draft.max_spend_usd) or draft.max_spend_usd < 0
+        ):
+            raise ValueError("Enter a finite, nonnegative spend limit or leave it empty.")
+        if not math.isfinite(draft.ollama_timeout_seconds) or draft.ollama_timeout_seconds <= 0:
+            raise ValueError("The Ollama timeout must be a positive duration.")
+        if draft.turn_policy not in {policy.value for policy in TurnPolicy}:
+            raise ValueError("Select a supported turn policy.")
+        if not set(draft.enabled_providers).issubset({p.value for p in ProviderName}):
+            raise ValueError("Select only supported providers.")
+        # Empty secret editors mean keep the accepted value, including on repeated Apply.
+        candidate = replace(
+            draft,
+            openai_key=draft.openai_key or self.settings.openai_key,
+            anthropic_key=draft.anthropic_key or self.settings.anthropic_key,
+            gemini_key=draft.gemini_key or self.settings.gemini_key,
+        )
+        if (candidate.starter_provider != self.settings.starter_provider
+                and candidate.starter_provider not in eligible_bridge_providers(candidate)):
+            raise ValueError("Enable the selected starter and configure its model and connection.")
+        return candidate
 
     # ── Validation / normalization ───────────────────────────────────
 

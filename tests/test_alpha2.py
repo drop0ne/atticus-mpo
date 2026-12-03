@@ -14,7 +14,6 @@ import pytest
 
 from core.session import SessionState
 from core.types import (
-    APP_VERSION,
     ProgramSettings,
     WorkerConfigOverride,
     parse_optional_nonnegative_float,
@@ -228,11 +227,3 @@ class TestCanSendToMainChatPortable:
         # No content = always disabled
         for state in SessionState:
             assert _can_send(state, False) is False, f"Expected False (no content) for {state}"
-
-
-# ─────────────────────────── Version guard ───────────────────────────────────
-
-
-class TestAlpha2Version:
-    def test_app_version(self) -> None:
-        assert APP_VERSION.startswith("v5.0")

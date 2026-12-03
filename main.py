@@ -7,7 +7,10 @@ from pathlib import Path
 
 
 def main() -> int:
+    from core.types import APP_VERSION
+
     parser = argparse.ArgumentParser(description="ATTICUS Multi-Provider Orchestrator")
+    parser.add_argument("--version", action="version", version=f"ATTICUS {APP_VERSION}")
     parser.add_argument("--qt", action="store_true", help="start the PySide6 session workbench")
     args = parser.parse_args()
 

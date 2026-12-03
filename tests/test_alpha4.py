@@ -17,7 +17,7 @@ from core.events import OUTPUT_CHUNK
 from core.profiles import MissionProfile
 from core.session import SessionState, WorkerSession
 from core.session_executor import SessionTurnResult
-from core.types import APP_VERSION, ProgramSettings, SecretStr, WorkerConfigOverride
+from core.types import ProgramSettings, SecretStr, WorkerConfigOverride
 from core.work_chunk import WorkChunk
 from persistence.sqlite_store import SqliteStore
 from services.worker_registry import WorkerRegistry
@@ -383,11 +383,3 @@ def _make_test_config() -> ProgramSettings:
         anthropic_key=SecretStr("test-key"),
         gemini_key=SecretStr("test-key"),
     )
-
-
-# ─────────────────── Version guard ───────────────────────────────────────────
-
-
-class TestAlpha4Version:
-    def test_app_version(self) -> None:
-        assert APP_VERSION.startswith("v5.0")

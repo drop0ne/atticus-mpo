@@ -1,170 +1,31 @@
-# VERSIONING.md
+# ATTICUS build versioning
 
-Versioning policy for ATTICUS.
+The native reconstruction begins at **5.1.0b1**. PR #107 delivered Qt Bridge Step on the preceding 5.0.1 build. Each subsequent program-changing increment advances the application version once. Retries and fixes within the same undelivered PR can keep its proposed version.
 
-Purpose:
-- keep runtime versioning consistent across UI and packaging
-- tell builders exactly what to bump and when
-- prevent drift between in-code version constants and packaging metadata
+## Build identity
 
----
+| Surface | Value or source |
+| --- | --- |
+| Distribution and installed wheel metadata | `pyproject.toml`, `project.version`, in canonical PEP 440 form |
+| Runtime and UI | `core.types.APP_VERSION`, the distribution version with a leading `v` |
+| Root module | `__version__` matches the distribution and `APP_VERSION` matches the runtime |
+| CLI, window titles and About | Display the runtime version. Both installed launchers support `--version` before desktop initialization. |
 
-## 1) Canonical version surfaces
+The embedded framework has its own `FRAMEWORK_VERSION`. SQLite migrations govern `SCHEMA_VERSION`. MPO packets identify their own specification version.
 
-ATTICUS currently exposes version information in two app-facing places and one framework-facing place:
+## Advancing an increment
 
-### App version
-These two values must stay synchronized:
+1. Pin the actual `release-candidate` base. For the next reconstruction build after 5.1.0b1, use 5.1.0b2 if that number is still available. Recheck after concurrent merges.
+2. Synchronize the package, root module, runtime constants and current baseline references. Historical observations and fixture versions keep the build recorded at the time.
+3. Record the class (prerelease, patch, minor or major), previous and proposed versions, reason, base and reviewed head in the PR. Record the actual merge separately. Release publication requires the operator's release decision.
+4. Run the version gate and consistency tests from the repository root using the project interpreter. Supply the full base commit SHA.
 
-1. `pyproject.toml`
-   - `[project].version`
-   - canonical packaging version
-
-2. `core/types.py`
-   - `APP_VERSION`
-   - canonical runtime/UI display version
-
-### Framework version
-This is separate from the app/package version:
-
-3. `core/types.py`
-   - `FRAMEWORK_VERSION`
-   - version of the ATTICUS framework/governance baseline
-
-Rule:
-- `pyproject.toml:[project].version` and `core/types.py:APP_VERSION` must match in the same patch.
-- `FRAMEWORK_VERSION` changes only when the framework baseline actually changes.
-
----
-
-## 2) Current version shape
-
-Examples:
-- prerelease app version: `5.0.0b6`
-- runtime display version: `v5.0.0b6`
-- framework version: `ATTICUS v6.4.1-HCII`
-
-Normalization rule:
-- packaging version in `pyproject.toml` has no leading `v`
-- runtime `APP_VERSION` in `core/types.py` includes leading `v`
-
-Example pair:
-- `pyproject.toml` → `5.0.0b7`
-- `APP_VERSION` → `v5.0.0b7`
-
----
-
-## 3) Increment policy
-
-### A. Prerelease / internal sprint builds
-Use beta-style increments when the app is still in an active prerelease line.
-
-Examples:
-- `5.0.0b6` → `5.0.0b7`
-- `5.0.0b7` → `5.0.0b8`
-
-Use this when:
-- the change is an internal sprint patch
-- release stability is still being hardened
-- the build is not being declared as the next stable patch release
-
-### B. Patch release
-Examples:
-- `5.0.0` → `5.0.1`
-- `5.0.1` → `5.0.2`
-
-Use this when:
-- changes are bugfixes only
-- no intended breaking changes
-- no substantial new feature surface
-
-### C. Minor release
-Examples:
-- `5.0.2` → `5.1.0`
-- `5.1.0` → `5.2.0`
-
-Use this when:
-- backward-compatible features are added
-- contributor-visible capabilities expand materially
-- the release meaningfully advances the product surface
-
-### D. Major release
-Examples:
-- `5.2.0` → `6.0.0`
-
-Use this when:
-- breaking changes are introduced
-- persistence or config compatibility changes require explicit migration
-- architecture shifts invalidate prior assumptions for operators or contributors
-
----
-
-## 4) Builder rule
-
-When a patch changes the app version, the builder must:
-
-1. update `pyproject.toml:[project].version`
-2. update `core/types.py:APP_VERSION`
-3. leave `FRAMEWORK_VERSION` unchanged unless the framework baseline changed
-4. state the bump class explicitly in the PR summary:
-   - prerelease
-   - patch
-   - minor
-   - major
-5. state the reason for the bump in one line
-
-Required PR note format:
-
-```text
-Version bump:
-- class: <prerelease|patch|minor|major>
-- from: <old_version>
-- to: <new_version>
-- reason: <one-line justification>
+```sh
+python scripts/check_build_version.py BASE_COMMIT_SHA
+python -m pytest tests/test_version_metadata.py
+python main.py --version
 ```
 
----
+The Build version workflow runs on PRs targeting `release-candidate`. It compares the proposed merge tree against its GitHub PR base, including deleted or renamed program files. Changes to application packages, root Python modules, the Windows installer, interpreter pin, distribution metadata or build inputs require a higher PEP 440 version. Documentation, test-only and developer-tool edits can retain the existing version. Downgrades fail the gate.
 
-## 5) Default rule for current repo state
-
-If ATTICUS remains on the active prerelease track and a sprint lands without declaring a stable release, default to:
-
-- `5.0.0bN` → `5.0.0bN+1`
-
-Example:
-- current: `5.0.0b6`
-- next default prerelease bump: `5.0.0b7`
-
----
-
-## 6) Framework version rule
-
-`FRAMEWORK_VERSION` is not the same as the app version.
-
-Change `FRAMEWORK_VERSION` only when one of the following is true:
-- the ATTICUS framework/governance baseline changed
-- a named framework release or patch was adopted
-- the framework label shown to operators should intentionally change
-
-Do not bump `FRAMEWORK_VERSION` just because the app received a code patch.
-
----
-
-## 7) Contributor checklist
-
-Before merging a version-changing patch, verify:
-- [ ] `pyproject.toml` version updated
-- [ ] `core/types.py:APP_VERSION` updated to match
-- [ ] `FRAMEWORK_VERSION` changed only if intentional
-- [ ] PR summary includes bump class and reason
-- [ ] no version drift remains in the repo
-
----
-
-## 8) Future improvement
-
-Preferred long-term improvement:
-- move to a single-source versioning model where `APP_VERSION` is derived from packaging metadata or a single version module
-- keep runtime display formatting (`v...`) as a presentation concern rather than a second independent source of truth
-
-Until then, this file is the governing policy.
+For installed-wheel acceptance, run `atticus --version` and `workbench --version` outside the checkout in a clean wheel environment, compare to `importlib.metadata.version("atticus")`, and verify the Qt title and About display. A passing build gate records a build identity independently of release publication.

@@ -19,7 +19,7 @@ from enum import StrEnum
 from typing import Any, Final, Literal, NotRequired, TypedDict
 
 SCHEMA_VERSION: Final[int] = 9
-APP_VERSION: Final[str] = "v5.0.1"
+APP_VERSION: Final[str] = "v5.1.0b1"
 FRAMEWORK_VERSION: Final[str] = "ATTICUS v6.4.1-HCII"
 
 
@@ -197,9 +197,15 @@ class ProviderConfig:
                 return value
             return str(value).lower() in ("true", "1", "yes")
 
+        def _sampling_value(key: str, default: float) -> float:
+            value = raw.get(key)
+            if isinstance(value, (int, float)) and not isinstance(value, bool):
+                return float(value)
+            return float(value or default)
+
         return cls(
-            temperature=float(raw.get("temperature") or 0.7),
-            top_p=float(raw.get("top_p") or 1.0),
+            temperature=_sampling_value("temperature", 0.7),
+            top_p=_sampling_value("top_p", 1.0),
             presence_penalty=float(raw.get("presence_penalty") or 0.0),
             frequency_penalty=float(raw.get("frequency_penalty") or 0.0),
             temperature_enabled=_bool("temperature_enabled", True),
