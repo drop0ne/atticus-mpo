@@ -4,6 +4,12 @@ ATTICUS is a governed desktop orchestrator for multi-provider AI workflows. It l
 
 **Application baseline** v5.0.1 · **Embedded framework** ATTICUS v6.4.1-HCII · **SQLite schema** v9. Development targets the `release-candidate` branch.
 
+## Documentation
+
+The operator maintains the project guides, rebuild plan and verification notes in the [MPO project documentation on Google Drive](https://drive.google.com/drive/folders/1ZD33_QxpNga8q6lb0INqJSwET3vA-qyc). Access is restricted to approved readers.
+
+For a public guide to the code, release records and contributor instructions, see the [repository index](INDEX.md). Installation and launch commands follow below.
+
 ---
 
 ## Features
