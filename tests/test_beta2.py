@@ -232,11 +232,3 @@ class TestProcessPipeline:
         content = self.archive_path.read_text(encoding="utf-8")
         assert "ROADMAP.md" in content
         assert "DEV_LIFECYCLE.md" in content
-
-
-# ─────────────────── Version guard ───────────────────────────────────────────
-
-
-class TestBeta2Version:
-    def test_app_version(self) -> None:
-        assert APP_VERSION == "v5.0.1"

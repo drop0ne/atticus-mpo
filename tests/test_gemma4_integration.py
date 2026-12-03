@@ -7,21 +7,9 @@ from unittest.mock import patch
 import pytest
 
 from core.provider_contract import ProviderProfile, TaskPacket, WorkloadClass
-from core.types import APP_VERSION, ProviderConfig, ProviderName, SecretStr
+from core.types import ProviderConfig, ProviderName, SecretStr
 from providers.registry import get_profile_registry
 from services.session_turn_adapter import ProviderTurnAdapter
-
-# ── 1. Stable Promotion ──────────────────────────────────────────────────
-
-
-class TestStablePromotion:
-    def test_app_version_is_stable(self) -> None:
-        assert APP_VERSION == "v5.0.1"
-
-    def test_no_beta_in_version(self) -> None:
-        assert "beta" not in APP_VERSION.lower()
-        assert "b" not in APP_VERSION.split(".")[-1]
-
 
 # ── 2. Bridge Auto Trace Hardening ───────────────────────────────────────
 

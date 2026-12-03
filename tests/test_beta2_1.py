@@ -348,12 +348,7 @@ class TestWindowsRSSDiagnostic:
 # ─────────────── Version Gate ────────────────────────────────────────────────
 
 
-class TestVersionBump:
-    """Version must be bumped to v5.0.0b6."""
-
-    def test_app_version_is_b6(self) -> None:
-        assert APP_VERSION == "v5.0.1"
-
+class TestSchemaVersion:
     def test_schema_matches_release(self) -> None:
         from core.types import SCHEMA_VERSION
         from persistence.migrations import CURRENT_VERSION

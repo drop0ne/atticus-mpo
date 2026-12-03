@@ -5,7 +5,17 @@
 This file is append-only (new entries at top). It is the project's institutional memory. Every completed sprint, packet, or significant change must be recorded here. See `templates/WORK_LOG_ENTRY_TEMPLATE.md` for the entry format.
 
 Updated: 2026-12-03
-Baseline: v5.0.1
+Baseline: v5.1.0b1
+
+---
+
+## 2026-12-03 — Versioned native reconstruction foundation
+
+- ORCH-20261203-004 / MPO-DEV-203. Branch `feature/2026-12-03-versioned-qt-workbench` from `5f089617916e4b3daa0703386e8c35555985cb91`. Build 5.0.1 → 5.1.0b1 (prerelease). This increment adds the native application shell and persistent settings. The packet, embedded framework and SQLite schema retain independent versions.
+- File, View, Run, Tools and Help menus share nine actions with controls and shortcuts. Startup composes a long-lived settings controller, session coordinator, transcript and the existing worker adapter. The scoped settings editor supports Apply for this run, Save to persist, and Cancel for unaccepted edits. It preserves blank credentials, stored zero-valued sampling parameters and each selected session’s objective and pack. Failure feedback distinguishes possible earlier keyring writes from config-file success.
+- Workspace self-audit covered version progression, credential storage and failure paths, selected-session state, enabled actions, wheel provenance and the unchanged execution path. The full Linux suite exposed old version assertions and a discard test that sampled the intermediate CANCELLED state. Its test now waits for the specified DISCARDED outcome.
+- CPython 3.15.2 x64 on Linux. Ten targeted modules passed 117 tests. Full pytest passed 1,643 with 28 skips and one Tcl interpreter cleanup warning in a Tk worker-window test. Ruff, mypy (94 sources), pip check, the version-advance check and git diff --check passed. Source Tk/Qt and clean installed-wheel launchers opened and closed. Installed metadata, both CLI versions, title and native About agreed. Offscreen controls and keyboard navigation exercised at 100% and 150% scale.
+- The PR’s Windows workflow checks the actual installer, full tests and both installed GUIs. Native operator retest covers visual layout, keyboard controls, settings Save/relaunch, draft isolation and Manual Send/Bridge Step on an authorized test profile. Bridge Auto remains a separate packet.
 
 ---
 

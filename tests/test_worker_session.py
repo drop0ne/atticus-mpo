@@ -218,12 +218,12 @@ class TestCancelAndDiscard:
     def test_cancel_from_paused(self) -> None:
         session = WorkerSession(_make_chunk(), _make_profile())
         session.start()
-        _wait_for_state(session, SessionState.RUNNING)
+        assert _wait_for_state(session, SessionState.RUNNING)
         session.request_interrupt()
-        _wait_for_state(session, SessionState.PAUSED_FOR_OPERATOR)
+        assert _wait_for_state(session, SessionState.PAUSED_FOR_OPERATOR)
         session.cancel_and_discard()
-        assert _wait_for_terminal(session)
-        assert session.state == SessionState.DISCARDED
+        # A discard passes through CANCELLED before reaching the requested state.
+        assert _wait_for_state(session, SessionState.DISCARDED)
 
     def test_cancel_produces_discarded_result(self) -> None:
         session = WorkerSession(_make_chunk(), _make_profile())

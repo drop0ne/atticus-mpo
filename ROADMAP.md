@@ -1,7 +1,7 @@
 # ATTICUS Roadmap
 
 Updated: 2026-12-03
-Baseline: v5.0.1
+Reconstruction build: v5.1.0b1
 
 ---
 
@@ -15,19 +15,20 @@ AI models joining mid-stream: read this file to understand where the project is 
 
 ## PySide6 migration
 
-The first branch exposes session browsing, creation, transcript filtering, Markdown export, local commands, manual provider sends, cancellation and per-run provider settings in PySide6. Both front ends use the same worker and SQLite data model. The release-candidate console remains the default during the transition.
+Native reconstruction proceeds in versioned increments on `release-candidate`. PR #107 at v5.0.1 delivered Bridge Step. ORCH-20261203-004 / MPO-DEV-203 establishes the v5.1.0b1 shell, shared actions and persistent settings foundation. Both desktops use the existing provider, worker and SQLite contracts. Tk remains the default desktop during operator testing.
 
 | Next milestone | Acceptance check |
 |---|---|
 | Python development environment (MPO-DEV-208) | Track native Windows RSS, full regression and clean-wheel results in CI. Record the operator's repeat setup, both launchers and retained-profile retest separately. |
 | Bridge Step (MPO-DEV-201) | Native Step uses the configured starter and rotates through eligible participants. Operator acceptance covers initial send, continuation after reload, cancellation and spend rejection. |
+| Versioned native shell (first increment of MPO-DEV-203) | Compare CLI, About and installed build metadata. Verify action availability, Apply, Save, Cancel, failure feedback and restart with an existing session. |
 | Bridge Auto | After Step acceptance, verify bounded rotation, within-run speaker identity, stop conditions and per-provider usage. |
-| Worker windows and remaining controls | Exercise interruption, resume, discard, send-to-main, persistent settings, prompt packs, cost dashboard, JSONL, diagnostics, attachments and TTS. |
+| Worker windows and remaining controls | Exercise interruption, resume, discard, send-to-main, remaining settings and profiles, prompt packs, cost dashboard, JSONL, diagnostics, attachments and TTS. |
 | Desktop cutover | Run the source and installed launchers on Windows, verify existing profiles and sessions, and run operator-approved live provider checks before changing the default. |
 
 ## Current Pipeline Phase
 
-**Phase: Post-Recovery Implementation Program (v5.0.1 stable)**
+**Phase: Versioned native reconstruction following the v5.0.1 recovery baseline**
 
 The staged Recovery Program (Phases 0–7) is complete. All core seam repairs are landed and regression-tested. The application is feature-complete for v5.0.0 scope. Current focus:
 
@@ -35,7 +36,7 @@ The staged Recovery Program (Phases 0–7) is complete. All core seam repairs ar
 - Addressing findings from the April 2026 deep research review (project readiness: 6/10)
 - Preparing for live-provider integration verification (blocks RC)
 
-Rolling stable updates on top of the v5.0.1 core.
+Subsequent program-changing increments advance the application build under [VERSIONING.md](VERSIONING.md).
 
 ---
 

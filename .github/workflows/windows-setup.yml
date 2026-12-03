@@ -7,15 +7,7 @@ on:
       - .github/workflows/windows-setup.yml
       - .python-version
       - install_atticus_windows_requirements.cmd
-      - scripts/setup_windows.py
-      - services/introspection_service.py
-      - ui/qt_turns.py
-      - ui/qt_workbench.py
-      - ui/qt_provider_settings.py
-      - tests/test_qt_turns.py
-      - tests/test_qt_workbench.py
-      - tests/test_beta2_1.py
-      - tests/test_windows_setup.py
+      - '**/*.py'
       - pyproject.toml
 
 permissions:
@@ -116,6 +108,39 @@ jobs:
           & $python -I -c "import sys, main, ui.qt_workbench, ui.app; from pathlib import Path; assert all(Path(m.__file__).resolve().is_relative_to(sys.prefix) for m in (main, ui.qt_workbench, ui.app))"
           if ($LASTEXITCODE -ne 0) { throw 'Imports did not come from the installed wheel.' }
 
+          $version = & $python -I -c "from importlib.metadata import version; from core.types import APP_VERSION; assert APP_VERSION == 'v' + version('atticus'); print(APP_VERSION)"
+          if ($LASTEXITCODE -ne 0) { throw 'Installed metadata does not match APP_VERSION.' }
+          foreach ($launcher in @('atticus.exe', 'workbench.exe')) {
+            $identity = & (Join-Path $scripts $launcher) --version
+            if ($LASTEXITCODE -ne 0 -or $identity -cne "ATTICUS $version") {
+              throw "$launcher reported unexpected build identity: $identity"
+            }
+          }
+
+          @'
+          from importlib.metadata import version
+          from pathlib import Path
+          from tempfile import TemporaryDirectory
+          from unittest.mock import patch
+
+          from PySide6.QtWidgets import QApplication, QMessageBox
+          from core.types import ProgramSettings
+          from persistence.sqlite_store import SqliteStore
+          from ui.qt_workbench import QtWorkbench
+
+          app = QApplication([])
+          with TemporaryDirectory() as directory, SqliteStore(Path(directory) / "check.db") as store:
+              window = QtWorkbench(store, ProgramSettings())
+              identity = "v" + version("atticus")
+              assert identity in window.windowTitle()
+              with patch.object(QMessageBox, "about") as about:
+                  window.commands["help.about"].trigger()
+                  about.assert_called_once()
+                  assert identity in about.call_args.args[2]
+              window.close()
+          '@ | & $python -I -
+          if ($LASTEXITCODE -ne 0) { throw 'Installed Qt About identity check failed.' }
+
           # The pip-generated console executable can start a separate python.exe.
           # Locate the window in that process tree and close it through WM_CLOSE.
           foreach ($mode in @('qt', 'tk')) {
@@ -166,6 +191,9 @@ jobs:
               }
               # Hold the GUI process handle before WM_CLOSE, even when the
               # launcher delegates to a separate python.exe that exits first.
+              if (-not $window.MainWindowTitle.Contains($version)) {
+                throw "$mode window did not show the installed build $version."
+              }
               $guiHandle = $window.Handle
               Write-Host "$mode window '$($window.MainWindowTitle)' mapped by PID $($window.Id), handle $guiHandle."
               if (-not $window.CloseMainWindow()) { throw "$mode GUI PID $($window.Id) rejected WM_CLOSE." }

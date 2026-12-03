@@ -16,7 +16,6 @@ import pytest
 
 from core.trace_context import bind_trace, current_trace, trace_fields
 from core.types import (
-    APP_VERSION,
     SCHEMA_VERSION,
     ProgramSettings,
     Role,
@@ -37,9 +36,6 @@ class TestSchemaVersionAlignment:
 
     def test_schema_version_matches_migration(self) -> None:
         assert SCHEMA_VERSION == CURRENT_VERSION
-
-    def test_app_version_is_alpha1(self) -> None:
-        assert APP_VERSION.startswith("v5.0")
 
 
 class TestMigrationV7AuditLog:

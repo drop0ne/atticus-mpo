@@ -4,7 +4,7 @@ build-backend = "setuptools.build_meta"
 
 [project]
 name = "atticus"
-version = "5.0.1"
+version = "5.1.0b1"
 description = "Atticus multi-provider orchestration desktop console"
 # The development interpreter is pinned in .python-version. This is the runtime floor.
 requires-python = ">=3.11"
@@ -19,6 +19,7 @@ dependencies = [
 qt = ["PySide6-Essentials>=6.6,<7"]
 secure = ["keyring>=25.0.0"]
 dev = [
+    "packaging>=23",
     "pytest>=8.0.0",
     "pytest-cov>=5.0.0",
     "mypy>=1.10.0",

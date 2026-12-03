@@ -335,11 +335,3 @@ class TestTurnInterceptor:
             return parse_spawn_signal(text) is not None
 
         assert _fake_interceptor("Just a regular assistant response.") is False
-
-
-# ─────────────────── Version guard ───────────────────────────────────────────
-
-
-class TestBeta1Version:
-    def test_app_version(self) -> None:
-        assert APP_VERSION.startswith("v5.0")

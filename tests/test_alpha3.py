@@ -319,11 +319,3 @@ class TestConversationServiceHierarchy:
             assert len(cells) == 1
             assert cells[0].id == "svc-mc1"
             assert cells[0].context_scope == "project"
-
-
-# ─────────────────────────── Version guard ───────────────────────────────────
-
-
-class TestAlpha3Version:
-    def test_app_version(self) -> None:
-        assert APP_VERSION.startswith("v5.0")
