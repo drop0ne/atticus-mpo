@@ -222,6 +222,10 @@ These are explicitly deferred, NOT canceled. They preserve the long-term vision 
 
 ---
 
+## Database upgrade reliability
+
+PR #102 covers rollback and retry on interrupted upgrades and serializes concurrent migration writers. It preserves the schema-9 format. Recovery tooling for databases already left in a partially upgraded state remains open.
+
 ## Instrumentation Rollout Policy
 
 | Stage | Scope | Overhead | Example |

@@ -55,6 +55,12 @@ Baseline: v5.0.1 on `release-candidate`
 
 ---
 
+## SQLite upgrade recovery
+
+The December 3 migration fix keeps each schema change and its version marker in one transaction. A failed upgrade can retry after the cause is cleared. A database damaged by an earlier partial upgrade needs an assessment of its actual tables, indexes and version marker before recovery.
+
+---
+
 ## Recently Resolved (Earlier Sprints)
 
 - **Settings draft isolation:** SettingsDialog and DoD overlay use true local-draft Tk vars. Cancel/close is non-destructive.
