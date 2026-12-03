@@ -1,37 +1,47 @@
-"""ATTICUS desktop entry point.
+"""ATTICUS desktop launcher for source checkouts and installed console scripts."""
+from __future__ import annotations
 
-Run: python main.py
+import argparse
+import logging
+from pathlib import Path
 
-beta.1.4: Launch provenance guard runs before broad internal imports.
-beta.2:   Durable logging configured BEFORE launch guard so bootstrap
-          provenance logs reach the app.log file and live-log ring buffer.
-"""
-import sys
 
-# Part 1 (beta.2): Configure durable logging FIRST.
-# core.logging_config is stdlib-only, safe to import before broad internals.
-# If this import fails, core/ itself is missing — the guard would also fail.
-try:
-    from core.logging_config import configure_logging, install_exception_bridges
-    configure_logging()
-    install_exception_bridges()
-except ImportError:
-    # Fractured tree — fall back to stderr so the guard's error message is visible
-    import logging
-    logging.basicConfig(
-        level=logging.INFO,
-        format="%(levelname)-8s %(name)s: %(message)s",
-        stream=sys.stderr,
-    )
+def main() -> int:
+    parser = argparse.ArgumentParser(description="ATTICUS Multi-Provider Orchestrator")
+    parser.add_argument("--qt", action="store_true", help="start the PySide6 session workbench")
+    args = parser.parse_args()
 
-# Stage A + B: validate launch context.
-# Now uses get_logger() so logs reach the durable sink.
-from core.launch_guard import validate_launch_context
+    try:
+        from core.logging_config import configure_logging, install_exception_bridges
+        from persistence.path_migration import ensure_atticus_dir
+    except ImportError:
+        # Keep structural errors visible even in a partially extracted installation.
+        logging.basicConfig(level=logging.INFO)
+    else:
+        # Opening app.log creates ~/.atticus. Give existing legacy data the first
+        # chance to populate it on a first launch.
+        ensure_atticus_dir()
+        configure_logging()
+        install_exception_bridges()
 
-_app_root = validate_launch_context()
+    from core.launch_guard import validate_launch_context
 
-# Safe to import broad internals now
-from ui.app import main  # noqa: E402
+    # Console-script wrappers live under bin/ or Scripts/, outside the packages.
+    validate_launch_context(Path(__file__).resolve().parent)
+    if args.qt:
+        try:
+            from ui.qt_workbench import main as run_qt
+        except ModuleNotFoundError as exc:
+            if exc.name == "PySide6":
+                parser.exit(2, 'Install the Qt workbench with: python -m pip install -e ".[qt]"\n')
+            raise
+        return run_qt()
+
+    from ui.app import main as run_tk
+
+    run_tk()
+    return 0
+
 
 if __name__ == "__main__":
-    main()
+    raise SystemExit(main())

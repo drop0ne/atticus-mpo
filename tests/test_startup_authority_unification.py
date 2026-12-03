@@ -268,7 +268,7 @@ class TestContinuityPreservedThroughUnifiedPath:
         wb._build_adapter = lambda prov, c, st: DualLLMWorkbench._build_adapter(wb, prov, c, st)
         wb._launch_headless_session = MagicMock()
 
-        with patch("ui.app.ProviderTurnAdapter", side_effect=_capture_adapter), \
+        with patch("services.manual_turn.ProviderTurnAdapter", side_effect=_capture_adapter), \
              patch("ui.app.WorkerSession", side_effect=_capture_ws), \
              patch("ui.app.bind_trace"):
             DualLLMWorkbench._start_session_send(wb, ProviderName.OPENAI, cfg)
@@ -317,7 +317,7 @@ class TestContinuityPreservedThroughUnifiedPath:
         wb._build_adapter = lambda prov, c, st: DualLLMWorkbench._build_adapter(wb, prov, c, st)
         wb._launch_headless_session = MagicMock()
 
-        with patch("ui.app.ProviderTurnAdapter", side_effect=_capture_adapter), \
+        with patch("services.manual_turn.ProviderTurnAdapter", side_effect=_capture_adapter), \
              patch("ui.app.WorkerSession", side_effect=_capture_ws), \
              patch("ui.app.bind_trace"):
             DualLLMWorkbench.bridge_auto(wb)

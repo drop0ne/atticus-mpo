@@ -36,7 +36,7 @@ class TestSchemaVersionAlignment:
     """SCHEMA_VERSION in types.py must match CURRENT_VERSION in migrations.py."""
 
     def test_schema_version_matches_migration(self) -> None:
-        assert SCHEMA_VERSION == CURRENT_VERSION == 8
+        assert SCHEMA_VERSION == CURRENT_VERSION
 
     def test_app_version_is_alpha1(self) -> None:
         assert APP_VERSION.startswith("v5.0")

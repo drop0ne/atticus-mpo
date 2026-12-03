@@ -17,9 +17,9 @@ from core.types import (
     APP_VERSION,
     ProgramSettings,
     WorkerConfigOverride,
+    parse_optional_nonnegative_float,
     settings_from_dict,
     settings_to_storable_dict,
-    parse_optional_nonnegative_float,
 )
 
 _HAS_TK = importlib.util.find_spec("tkinter") is not None

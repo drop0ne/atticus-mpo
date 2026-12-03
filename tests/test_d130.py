@@ -173,8 +173,10 @@ class TestTurnVisibility:
 
 class TestMigrationV5:
 
-    def test_current_version_is_5(self) -> None:
-        assert CURRENT_VERSION == 8
+    def test_v5_migration_is_registered(self) -> None:
+        from persistence.migrations import _MIGRATIONS, _migration_v5
+
+        assert (5, _migration_v5) in _MIGRATIONS
 
     def test_migration_adds_visibility_column(self) -> None:
         """Run migrations on a fresh DB and verify visibility column exists."""
@@ -184,7 +186,7 @@ class TestMigrationV5:
             conn.row_factory = sqlite3.Row
             run_migrations(conn)
 
-            assert get_current_version(conn) == 8
+            assert get_current_version(conn) == CURRENT_VERSION
 
             # Insert a turn and verify visibility column
             conn.execute(
@@ -243,9 +245,9 @@ class TestMigrationV5:
 
             assert get_current_version(conn) == 4
 
-            # Now run v5 migration
+            # Upgrade from v4 through the current schema, including the v5 backfill.
             run_migrations(conn)
-            assert get_current_version(conn) == 8
+            assert get_current_version(conn) == CURRENT_VERSION
 
             row = conn.execute(
                 "SELECT visibility FROM turns WHERE session_id='s1'"

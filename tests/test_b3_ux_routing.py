@@ -7,19 +7,15 @@ from __future__ import annotations
 
 from unittest.mock import MagicMock, patch
 
-import pytest
-
-from core.provider_contract import Message, ProviderRequest, TaskType
+from core.provider_contract import ProviderRequest, TaskType
 from core.types import ProviderName, Speaker, speaker_for_provider
 from providers.gemma4_profiles import GEMMA4_PROFILES
-from providers.registry import PROVIDER_CAPABILITIES, get_capabilities
+from providers.registry import get_capabilities
 from services.meta_routing import (
-    RoutingDecision,
     build_routing_request,
     execute_routing_hook,
     parse_routing_response,
 )
-
 
 # -- 1. UI/Config Tests ---------------------------------------------------
 
@@ -28,32 +24,32 @@ class TestOllamaUiWiring:
     """Verify Ollama Tk variables and color tag exist in ui/app.py source."""
 
     def test_ollama_tag_color_configured(self) -> None:
-        with open("ui/app.py", "r", encoding="utf-8") as f:
+        with open("ui/app.py", encoding="utf-8") as f:
             src = f.read()
         assert '("ollama", "#ff6600")' in src
 
     def test_ollama_send_button_in_button_row(self) -> None:
-        with open("ui/app.py", "r", encoding="utf-8") as f:
+        with open("ui/app.py", encoding="utf-8") as f:
             src = f.read()
         assert '"→ Ollama"' in src
 
     def test_send_to_ollama_method_exists(self) -> None:
-        with open("ui/app.py", "r", encoding="utf-8") as f:
+        with open("ui/app.py", encoding="utf-8") as f:
             src = f.read()
         assert "def send_to_ollama(self)" in src
 
     def test_ollama_endpoint_var_exists(self) -> None:
-        with open("ui/app.py", "r", encoding="utf-8") as f:
+        with open("ui/app.py", encoding="utf-8") as f:
             src = f.read()
         assert "self.ollama_endpoint_var" in src
 
     def test_settings_dialog_has_ollama_model_row(self) -> None:
-        with open("ui/settings_dialog.py", "r", encoding="utf-8") as f:
+        with open("ui/settings_dialog.py", encoding="utf-8") as f:
             src = f.read()
         assert '"Ollama model"' in src
 
     def test_settings_dialog_has_ollama_starter(self) -> None:
-        with open("ui/settings_dialog.py", "r", encoding="utf-8") as f:
+        with open("ui/settings_dialog.py", encoding="utf-8") as f:
             src = f.read()
         assert '"ollama"' in src
         assert "ollama" in src  # in starter/fallback combobox values
@@ -131,7 +127,6 @@ class TestMetaRoutingHook:
 
     @patch("providers.ollama_provider.httpx.post")
     def test_execute_hook_handles_failure(self, mock_post: MagicMock) -> None:
-        from core.errors import ProviderError
         mock_post.side_effect = Exception("no ollama")
 
         decision = execute_routing_hook("test")
@@ -140,24 +135,24 @@ class TestMetaRoutingHook:
 
     def test_hook_does_not_import_conversation_service(self) -> None:
         """CRITICAL: meta_routing must NOT depend on ConversationService."""
-        with open("services/meta_routing.py", "r", encoding="utf-8") as f:
-            lines = [l for l in f.readlines() if not l.strip().startswith("#") and not l.strip().startswith('"""') and "ISOLATION" not in l and "Does NOT" not in l]
+        with open("services/meta_routing.py", encoding="utf-8") as f:
+            lines = [line for line in f.readlines() if not line.strip().startswith("#") and not line.strip().startswith('"""') and "ISOLATION" not in line and "Does NOT" not in line]
         code = "".join(lines)
         assert "from services.conversation_service" not in code
         assert "import ConversationService" not in code
 
     def test_hook_does_not_import_transcript_manager(self) -> None:
         """CRITICAL: meta_routing must NOT depend on TranscriptManager."""
-        with open("services/meta_routing.py", "r", encoding="utf-8") as f:
-            lines = [l for l in f.readlines() if not l.strip().startswith("#") and not l.strip().startswith('"""') and "ISOLATION" not in l and "Does NOT" not in l]
+        with open("services/meta_routing.py", encoding="utf-8") as f:
+            lines = [line for line in f.readlines() if not line.strip().startswith("#") and not line.strip().startswith('"""') and "ISOLATION" not in line and "Does NOT" not in line]
         code = "".join(lines)
         assert "from services.transcript_manager" not in code
         assert "import TranscriptManager" not in code
 
     def test_hook_does_not_call_add_turn(self) -> None:
         """CRITICAL: meta_routing must NOT call add_user_turn or add_system_turn."""
-        with open("services/meta_routing.py", "r", encoding="utf-8") as f:
-            lines = [l for l in f.readlines() if not l.strip().startswith("#") and not l.strip().startswith("- ") and "ISOLATION" not in l and "Does NOT" not in l]
+        with open("services/meta_routing.py", encoding="utf-8") as f:
+            lines = [line for line in f.readlines() if not line.strip().startswith("#") and not line.strip().startswith("- ") and "ISOLATION" not in line and "Does NOT" not in line]
         code = "".join(lines)
         assert "add_user_turn" not in code
         assert "add_system_turn" not in code

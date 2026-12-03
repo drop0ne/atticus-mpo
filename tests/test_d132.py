@@ -168,8 +168,10 @@ class TestTurnCompletedEvent:
 
 class TestSchemaV6:
 
-    def test_current_version_is_6(self) -> None:
-        assert CURRENT_VERSION == 8
+    def test_v6_migration_is_registered(self) -> None:
+        from persistence.migrations import _MIGRATIONS, _migration_v6
+
+        assert (6, _migration_v6) in _MIGRATIONS
 
     def test_migration_adds_cost_column(self) -> None:
         """Full migration from scratch should produce cost_usd column."""
@@ -178,7 +180,7 @@ class TestSchemaV6:
             conn = sqlite3.connect(str(db_path))
             conn.row_factory = sqlite3.Row
             run_migrations(conn)
-            assert get_current_version(conn) == 8
+            assert get_current_version(conn) == CURRENT_VERSION
 
             # Verify column exists
             conn.execute(
@@ -236,7 +238,7 @@ class TestSchemaV6:
 
             assert get_current_version(conn) == 5
             run_migrations(conn)
-            assert get_current_version(conn) == 8
+            assert get_current_version(conn) == CURRENT_VERSION
 
             row = conn.execute(
                 "SELECT cost_usd FROM turns WHERE session_id='s1'"

@@ -11,7 +11,6 @@ from pathlib import Path
 from unittest.mock import patch
 
 from core.profiles import MissionProfile
-from core.types import SCHEMA_VERSION
 
 # ─────────────── DEBT-03: CodeRunner Containment ─────────────────────────────
 
@@ -172,9 +171,17 @@ class TestTranscriptCompression:
         session._compress_transcript_if_needed()
         assert len(session._transcript) == 10  # No change
 
-    def test_schema_unchanged(self) -> None:
-        """Schema must remain 8 — compression is in-memory only."""
-        assert SCHEMA_VERSION == 8
+    def test_compression_uses_no_database(self) -> None:
+        from core.session import WorkerSession
+        from core.work_chunk import WorkChunk
+
+        chunk = WorkChunk(chunk_id="c1", parent_job_id="j1", title="test", objective="test", context="")
+        session = WorkerSession(chunk=chunk, profile=self._make_profile(max_transcript_depth=1))
+        session._transcript = ["old", "recent"]
+        with patch("sqlite3.connect") as connect:
+            session._compress_transcript_if_needed()
+        connect.assert_not_called()
+        assert session._transcript == ["[compressed: 1 earlier transcript entries omitted]", "recent"]
 
 
 # ─────────────── UI Workload: Version Source Discipline ──────────────────────

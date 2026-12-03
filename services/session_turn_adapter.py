@@ -426,7 +426,7 @@ class ProviderTurnAdapter:
         assert isinstance(client, BaseProvider)
         result = client.execute_packet(packet)
 
-        is_complete = result.finish_reason not in ("length",) or not result.text
+        is_complete = result.finish_reason != "length"
 
         return SessionTurnResult(
             success=True,
@@ -483,19 +483,26 @@ class ProviderTurnAdapter:
                 )
             raise
 
-        if not done_event.is_set():
-            log.warning(
-                "Packet stream completed without done signal: provider=%s model=%s  %s",
-                self._provider_name.value, self._model_id, trace_fields(),
+        if effective_stop.is_set() or not done_event.is_set():
+            cancelled = effective_stop.is_set()
+            return SessionTurnResult(
+                success=False,
+                text=full_text,
+                output_tokens=token_count,
+                error="Cancelled mid-stream" if cancelled else "Provider stream ended without completion",
+                provider=self._provider_name.value,
+                model_id=self._model_id,
+                cancelled=cancelled,
             )
 
         finish_reason = getattr(client, "_last_finish_reason", None)
-        is_complete = finish_reason not in ("length",) or not full_text
+        is_complete = finish_reason != "length"
 
         return SessionTurnResult(
             success=True,
             text=full_text,
             output_tokens=token_count,
+            input_tokens=client._last_input_tokens,
             provider=self._provider_name.value,
             model_id=self._model_id,
             finish_reason=finish_reason,

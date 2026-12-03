@@ -12,17 +12,24 @@ import pytest
 
 from core.provider_contract import Message, ProviderProfile, WorkloadClass
 from core.types import (
-    ProviderCapabilities, ProviderConfig, ProviderName, Speaker, Turn,
+    ProviderConfig,
+    ProviderName,
+    Speaker,
+    Turn,
     speaker_for_provider,
 )
 from providers.base import BaseProvider
 from providers.gemma4_profiles import (
-    GEMMA4_26B, GEMMA4_31B, GEMMA4_E2B, GEMMA4_E4B,
-    GEMMA4_MODEL_TAGS, GEMMA4_PROFILES,
+    GEMMA4_31B,
+    GEMMA4_E2B,
+    GEMMA4_MODEL_TAGS,
+    GEMMA4_PROFILES,
 )
 from providers.ollama_provider import OllamaProvider
 from providers.prompt_transcoder import (
-    Gemma4Transcoder, PassthroughTranscoder, get_transcoder,
+    Gemma4Transcoder,
+    PassthroughTranscoder,
+    get_transcoder,
 )
 from providers.registry import PROVIDER_CAPABILITIES, get_capabilities
 

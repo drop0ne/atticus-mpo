@@ -3,13 +3,14 @@ tests/test_b3_ollama_compliance.py
 Sprint B3.1 -- Ollama dynamic daemon compliance tests.
 """
 from __future__ import annotations
-import json
+
 from unittest.mock import MagicMock, patch
-import pytest
-from core.types import ProviderName, ProviderConfig, ProgramSettings
-from providers.ollama_catalog import discover_models, show_model, get_daemon_info
+
+from core.types import ProgramSettings, ProviderConfig, ProviderName
+from providers.ollama_catalog import discover_models, get_daemon_info, show_model
 from providers.ollama_provider import OllamaProvider
 from providers.registry import get_capabilities
+
 
 class TestEndpointSemantics:
     def test_default_endpoint(self) -> None:
@@ -19,7 +20,7 @@ class TestEndpointSemantics:
         cfg = settings_from_dict({"ollama_endpoint": "http://192.168.1.100:11434"})
         assert cfg.ollama_endpoint == "http://192.168.1.100:11434"
     def test_round_trip(self) -> None:
-        from core.types import settings_to_storable_dict, settings_from_dict
+        from core.types import settings_from_dict, settings_to_storable_dict
         cfg = settings_from_dict({"ollama_endpoint": "http://myhost:11434"})
         cfg2 = settings_from_dict(settings_to_storable_dict(cfg))
         assert cfg2.ollama_endpoint == "http://myhost:11434"
@@ -31,7 +32,8 @@ class TestEndpointSemantics:
 class TestModelDiscovery:
     @patch("providers.ollama_catalog.httpx.get")
     def test_discover_parses(self, mock_get: MagicMock) -> None:
-        r = MagicMock(); r.raise_for_status = MagicMock()
+        r = MagicMock()
+        r.raise_for_status = MagicMock()
         r.json.return_value = {"models": [{"name": "gemma3:2b", "size": 1500000000, "details": {"family": "gemma", "parameter_size": "2B"}}, {"name": "llama3:8b", "size": 4800000000, "details": {"family": "llama"}}]}
         mock_get.return_value = r
         models = discover_models("http://localhost:11434")
@@ -40,22 +42,27 @@ class TestModelDiscovery:
         assert models[0].family == "gemma"
     @patch("providers.ollama_catalog.httpx.get")
     def test_discover_empty(self, mock_get: MagicMock) -> None:
-        r = MagicMock(); r.raise_for_status = MagicMock(); r.json.return_value = {"models": []}
+        r = MagicMock()
+        r.raise_for_status = MagicMock()
+        r.json.return_value = {"models": []}
         mock_get.return_value = r
         assert discover_models("http://localhost:11434") == []
     @patch("providers.ollama_catalog.httpx.get")
     def test_discover_connect_error(self, mock_get: MagicMock) -> None:
-        import httpx; mock_get.side_effect = httpx.ConnectError("refused")
+        import httpx
+        mock_get.side_effect = httpx.ConnectError("refused")
         assert discover_models("http://localhost:11434") == []
     @patch("providers.ollama_catalog.httpx.get")
     def test_discover_timeout(self, mock_get: MagicMock) -> None:
-        import httpx; mock_get.side_effect = httpx.TimeoutException("timeout")
+        import httpx
+        mock_get.side_effect = httpx.TimeoutException("timeout")
         assert discover_models("http://localhost:11434") == []
 
 class TestCapabilityDiscovery:
     @patch("providers.ollama_catalog.httpx.post")
     def test_show_parses(self, mock_post: MagicMock) -> None:
-        r = MagicMock(); r.raise_for_status = MagicMock()
+        r = MagicMock()
+        r.raise_for_status = MagicMock()
         r.json.return_value = {"details": {"family": "gemma"}, "template": "t", "system": "sys", "capabilities": ["completion"]}
         mock_post.return_value = r
         d = show_model("http://localhost:11434", "gemma3:2b")
@@ -70,7 +77,8 @@ class TestDaemonInfo:
     @patch("providers.ollama_catalog.httpx.get")
     def test_reachable(self, mock_get: MagicMock) -> None:
         def se(url, **kw):
-            r = MagicMock(); r.raise_for_status = MagicMock()
+            r = MagicMock()
+            r.raise_for_status = MagicMock()
             r.json.return_value = {"version": "0.6.2"} if "/api/version" in url else {"models": [{"name": "gemma3:2b"}]}
             return r
         mock_get.side_effect = se
@@ -79,16 +87,18 @@ class TestDaemonInfo:
         assert info.version == "0.6.2"
     @patch("providers.ollama_catalog.httpx.get")
     def test_unreachable(self, mock_get: MagicMock) -> None:
-        import httpx; mock_get.side_effect = httpx.ConnectError("refused")
+        import httpx
+        mock_get.side_effect = httpx.ConnectError("refused")
         assert get_daemon_info("http://localhost:11434").reachable is False
 
 class TestAdapterCompliance:
     @patch("providers.ollama_provider.httpx.post")
     def test_generate_uses_api_chat(self, mock_post: MagicMock) -> None:
-        r = MagicMock(); r.raise_for_status = MagicMock()
+        r = MagicMock()
+        r.raise_for_status = MagicMock()
         r.json.return_value = {"message": {"content": "Hello"}, "eval_count": 5}
         mock_post.return_value = r
-        text, tokens = OllamaProvider("http://localhost:11434").generate(model="gemma3:2b", system_prompt="", transcript=[], objective="", max_output_tokens=100, context_turns=5, provider_config=ProviderConfig())
+        text, _tokens = OllamaProvider("http://localhost:11434").generate(model="gemma3:2b", system_prompt="", transcript=[], objective="", max_output_tokens=100, context_turns=5, provider_config=ProviderConfig())
         assert text == "Hello"
         assert "/api/chat" in str(mock_post.call_args)
 
