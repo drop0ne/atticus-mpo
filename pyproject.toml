@@ -6,6 +6,7 @@ build-backend = "setuptools.build_meta"
 name = "atticus"
 version = "5.0.1"
 description = "Atticus multi-provider orchestration desktop console"
+# The development interpreter is pinned in .python-version. This is the runtime floor.
 requires-python = ">=3.11"
 dependencies = [
     "anthropic>=0.40.0",

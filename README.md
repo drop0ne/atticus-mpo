@@ -28,37 +28,43 @@ For a public guide to the code, release records and contributor instructions, se
 
 ## Install
 
-```bash
-python -m venv .venv
-source .venv/bin/activate         # Linux/macOS
-# .\.venv\Scripts\Activate.ps1    # Windows PowerShell
+Development and full regression testing target **standard 64-bit CPython 3.15.2** (see `.python-version`). The package runtime floor is Python 3.11. Ruff and mypy continue to check the 3.11 language level.
 
-pip install -e .
-pip install -e '.[dev,qt]'  # development and both desktop test paths
-pip install -e '.[secure]'
-```
+### Windows PowerShell 5.1 or later
 
-### Python Compatibility
-
-ATTICUS targets **Python 3.11+** as its floor. The codebase, tooling, and type-checking all target `py311`. Newer Python releases are supported but not required; stable compatibility across provider SDKs (`openai`, `anthropic`, `google-genai`) takes priority over chasing the newest interpreter.
-
-## Run the PySide6 workbench
-
-From the repository root on Windows PowerShell:
+Install Git and standard x64 CPython 3.15.2 with Tcl/Tk, pip and the Python launcher. In your ATTICUS checkout, run these commands one at a time. The installer uses its own checkout even when called by full path from another directory.
 
 ```powershell
-py -m venv .venv
-.\.venv\Scripts\python.exe -m pip install -e ".[qt]"
+.\install_atticus_windows_requirements.cmd --dev
+if ($LASTEXITCODE -ne 0) { throw "ATTICUS setup failed. See the error above." }
 .\.venv\Scripts\python.exe main.py --qt
 ```
 
-On Linux or macOS, use `.venv/bin/python` for the install and launch steps. An installed console script also accepts `atticus --qt`. The Qt extra installs the PySide6 modules used by the workbench.
+For desktop use, omit `--dev`. Both modes install the provider SDKs, Qt and the secure keyring integration. Development mode also installs pytest, Ruff and mypy. Run the same installer again to check or repair dependencies in the same environment. It prints the selected executable and saves pip's installation report in `.venv\install-report.json`. For a complete package inventory use `.\.venv\Scripts\python.exe -m pip freeze --all`.
+
+Setup creates `.venv` alongside `main.py`. It also accepts an isolated environment created there with the standard 3.15.2 `venv` module. If it reports a different interpreter, install the exact x64 release and check `py -3.15 --version`. If it rejects an existing directory or redirected environment, preserve it and run setup in a separate clean ATTICUS checkout. Application data remains under your user profile.
+
+### Linux and macOS development
+
+From the repository root using a CPython 3.15.2 installation with Tk:
+
+```sh
+python3.15 -c 'import sys; assert sys.version_info[:3] == (3, 15, 2)'
+python3.15 -m venv .venv
+.venv/bin/python -m pip install -e '.[qt,secure,dev]'
+.venv/bin/python -m pip check
+.venv/bin/python main.py --qt
+```
+
+## Run the PySide6 workbench
+
+An installed console script also accepts `atticus --qt` or `workbench --qt`. The Qt extra installs the PySide6 modules used by the workbench.
 
 Select a saved session or choose **New session**, pick a provider and send a message. **Provider settings** lets you enable Ollama, change a model or prompt, or enter a key for this run. At startup the workbench reads the existing ATTICUS configuration and supported environment variables. It shares the existing transcript database with the original console. Markdown export includes the selected session's saved, visible turns, regardless of the display filter.
 
 ### Full orchestration console
 
-Run `python main.py` or the installed `atticus` command for the Tk console, including Bridge Step/Auto, worker missions, TTS, JSONL export and persistent settings. The Windows dependency installer at the repository root targets this console. Use the Qt instructions above to install the optional workbench.
+On Windows run `.\.venv\Scripts\python.exe main.py` for the Tk console, including Bridge Step/Auto, worker missions, TTS, JSONL export and persistent settings. On Linux or macOS use `.venv/bin/python main.py`. The installed `atticus` and `workbench` commands also default to Tk.
 
 ---
 

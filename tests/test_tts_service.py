@@ -616,17 +616,19 @@ class TestWavValidation:
         assert OpenAITTSBackend._validate_wav("/nonexistent/path.wav") is False
 
     def test_speak_returns_none_for_invalid_wav(self) -> None:
-        backend = TestOpenAITTSBackend._make_backend(TestOpenAITTSBackend())
-        mock_response = MagicMock()
-        mock_response.read = MagicMock(return_value=b"NOT WAV")
-        mock_cm = MagicMock()
-        mock_cm.__enter__.return_value = mock_response
-        mock_cm.__exit__.return_value = False
-        backend._client.audio.speech.with_streaming_response.create = MagicMock(return_value=mock_cm)
-        backend._player_cmd = ("echo",)
+        # Exercise WAV validation even on hosts that normally request MP3.
+        with patch("services.tts_service._response_format_for_platform", return_value="wav"):
+            backend = TestOpenAITTSBackend()._make_backend()
+        create = backend._client.audio.speech.with_streaming_response.create
+        create.return_value.__enter__.return_value.read.return_value = b"NOT WAV"
+        events: list[TTSEvent] = []
+        backend.set_event_callback(events.append)
 
-        result = backend.speak("test invalid wav")
-        assert result is None
+        with patch("services.tts_service.subprocess.Popen") as player:
+            assert backend.speak("test invalid wav") is None
+        assert create.call_args.kwargs["response_format"] == "wav"
+        player.assert_not_called()
+        assert any(event.status == "cost_incurred" for event in events)
 
 
 class TestTruthfulState:

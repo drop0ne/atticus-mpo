@@ -166,7 +166,8 @@ def _detect_system_ram() -> int | None:
     try:
         # POSIX (Linux, macOS)
         if (
-            hasattr(os, "sysconf")
+            sys.platform != "win32"
+            and hasattr(os, "sysconf")
             and "SC_PHYS_PAGES" in os.sysconf_names
             and "SC_PAGE_SIZE" in os.sysconf_names
         ):

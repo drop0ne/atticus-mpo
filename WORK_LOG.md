@@ -28,6 +28,17 @@ Baseline: v5.0.1
 
 ---
 
+## 2026-12-03 — Windows development environment
+
+- ORCH-20261203-002 / MPO-DEV-208. Jake approved development on standard x64 CPython 3.15.2. The designated workspace implemented and reviewed the installer with the package floor at 3.11. [Implementation and per-file diff](https://github.com/drop0ne/atticus-mpo/commit/a67b3b6a45500a2b0fc0f55e348f38e458bb943d) · [PR #105](https://github.com/drop0ne/atticus-mpo/pull/105).
+- Changed the CMD entry point, added the checkout-local setup helper, interpreter pin, native Windows check and installer regressions, and updated packaging guidance. Default setup installs Qt and the secure extra. Development mode adds the test, lint and type tools. Checks reject mismatched interpreters, redirected or shared files, foreign editable installs and conflicting environments before package changes.
+- Linux x86-64 on CPython 3.15.2. Clean dependency resolution, repeat editable installation, SQLite, Tk, Qt, provider SDK imports and `pip check` passed. `python -m pytest tests/test_desktop_launch.py tests/test_version_metadata.py tests/test_qt_workbench.py tests/test_qt_turns.py tests/test_migration_atomicity.py tests/test_windows_setup.py -v` passed 48 with 3 Windows-only skips. Full `python -m pytest -ra` passed 1,581 with 28 skips (25 deprecated LoopEngine, 3 Windows-only). `git diff --check`, `python -m ruff check .` and `python -m mypy .` passed (90 source files).
+- Linux Xorg virtual display, Qt 6.12.1 and Tk 9.0.4. Source and both installed launchers opened each GUI and exited cleanly. The wheel ran from outside the checkout in a clean environment. The copied schema-8 fixture migrated to schema 9, reopened the saved conversation and preserved visibility on Markdown export. Wheel SHA-256 `b271f1d4c9a519a0f143014a61f515dcfd31c6c2c681ebd8b0e224bdc5415894`. CPython 3.11.18 separately passed six launch smokes.
+- The [first complete native Windows run](https://github.com/drop0ne/atticus-mpo/actions/runs/47179649075) passed clean setup, repeat setup and all 34 installer tests. Its full suite exposed a WAV-specific test using Windows' default MP3 format, and Windows mypy found eight errors in platform diagnostics. The installed Qt window appeared, but the probe failed to establish a clean exit. The workspace made the WAV fixture deterministic, separated Windows and POSIX memory probes, added a native RSS assertion and revised the GUI check to retain process handles and report separate exit codes. Provider requests, playback policy and spend accounting keep their existing behavior.
+- At this entry the PR is open. Native Windows CI and the operator’s Windows retest are separate acceptance events. Re-pin the Bridge Step packet to the target branch after the installer merges.
+
+---
+
 ## 2026-12-03 — Project documentation location
 
 - Added the restricted project folder to the README and index. The index maps operator guides and verification notes to Drive, and maps checkout-specific guidance to the repository.
