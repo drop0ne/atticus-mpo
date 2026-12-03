@@ -19,6 +19,14 @@ Baseline: v5.0.1
 
 ---
 
+## 2026-12-03 — Project documentation location
+
+- Added the restricted project folder to the README and index. The index maps operator guides and verification notes to Drive, and maps checkout-specific guidance to the repository.
+- Verified that the folder links match and that every new relative link resolves in the checkout. Only README, INDEX and this log changed.
+- [Documentation change](https://github.com/drop0ne/atticus-mpo/commit/ac543a5fa01c0e6da8cd00aab9554654c5e21e78) on `docs/mpo-project-documentation`, based on `release-candidate` after PRs #101 and #102.
+
+---
+
 ## 2026-12-03 — PySide6 session workbench
 
 - **Branch** `refactor/pyside6-session-workbench`. [PR #101](https://github.com/drop0ne/atticus-mpo/pull/101) targets `release-candidate`. The [implementation and per-file diff](https://github.com/drop0ne/atticus-mpo/commit/51b6359f533b9565d2ca8bffdea3242b0d7cd773) cover 34 source, test and packaging files.
