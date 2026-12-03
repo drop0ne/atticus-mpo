@@ -13,6 +13,8 @@ import threading
 import time
 from pathlib import Path
 
+import pytest
+
 from core.events import OUTPUT_CHUNK
 from core.profiles import MissionProfile
 from core.session import SessionState, WorkerSession
@@ -319,6 +321,26 @@ class TestBudgetEnforcement:
 
 class TestWorkerFactoryDB:
     """WorkerFactory must create child sessions linked to parent."""
+
+    @pytest.fixture(autouse=True)
+    def offline_factory(self, monkeypatch):
+        # Exercise real startup and registration without starting an SDK client.
+        from services import worker_factory
+
+        workers = []
+        start = WorkerSession.start
+
+        def record_start(worker):
+            workers.append(worker)
+            start(worker)
+
+        monkeypatch.setattr(worker_factory, "ProviderTurnAdapter", lambda **_: FakeExecutor(text="[[DONE]]"))
+        monkeypatch.setattr(WorkerSession, "start", record_start)
+        yield
+        for worker in workers:
+            worker.cancel_and_discard()
+            worker._thread.join(timeout=5)
+            assert not worker._thread.is_alive()
 
     def test_spawn_creates_child_session(self, tmp_path: Path) -> None:
         """Factory creates a DB session with parent_session_id."""

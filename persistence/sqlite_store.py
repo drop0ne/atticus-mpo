@@ -19,6 +19,7 @@ Thread safety:
 """
 from __future__ import annotations
 
+import hashlib
 import json
 import sqlite3
 import uuid
@@ -45,7 +46,7 @@ MAX_TURNS_IN_MEMORY: Final[int] = 2000
 
 
 @dataclass(frozen=True, slots=True)
-class AutoTurnReceipt:
+class TurnUsageReceipt:
     """Dispatch identity and reported usage; unknown amounts remain null in the audit row."""
 
     run_id: str
@@ -56,6 +57,10 @@ class AutoTurnReceipt:
     output_tokens: int | None
     cost_usd: float | None
     complete: bool
+
+
+# Compatibility for existing callers of the Bridge Auto transaction.
+AutoTurnReceipt = TurnUsageReceipt
 
 
 class SqliteStore:
@@ -353,21 +358,8 @@ class SqliteStore:
         db = self._db
         try:
             with db:
-                # Acquire the write lock before checking replay, so separate
-                # SQLite connections cannot both accept the same completion.
-                # Backfill legacy session output totals from their stored turns.
-                updated = db.execute(
-                    "UPDATE sessions SET "
-                    "total_tokens=COALESCE(NULLIF(total_tokens,0), "
-                    "(SELECT SUM(token_count) FROM turns WHERE session_id=sessions.id),0)+?, "
-                    "total_output_tokens=COALESCE(NULLIF(total_output_tokens,0), "
-                    "(SELECT SUM(token_count) FROM turns WHERE session_id=sessions.id),0)+?, "
-                    "total_input_tokens=total_input_tokens+?, total_cost_usd=total_cost_usd+?, "
-                    "updated_at=? WHERE id=?",
-                    (receipt.output_tokens or 0, receipt.output_tokens or 0, receipt.input_tokens or 0,
-                     receipt.cost_usd or 0.0, _now(), session_id),
-                )
-                if updated.rowcount != 1:
+                # The update takes the write lock before replay detection.
+                if not self._apply_usage_delta(session_id, receipt):
                     raise PersistenceError("The Bridge Auto session was removed.")
                 if db.execute(
                     "SELECT 1 FROM audit_log WHERE correlation_id=? "
@@ -386,10 +378,88 @@ class SqliteStore:
         except sqlite3.Error as exc:
             raise PersistenceError("Could not save the Bridge Auto response and usage.", detail=str(exc)) from exc
 
+    def _apply_usage_delta(self, session_id: str, receipt: TurnUsageReceipt) -> bool:
+        """Within the caller's transaction, backfill legacy totals and apply known usage."""
+        updated = self._db.execute(
+            "UPDATE sessions SET "
+            "total_tokens=COALESCE(NULLIF(total_tokens,0), "
+            "(SELECT SUM(token_count) FROM turns WHERE session_id=sessions.id),0)+?, "
+            "total_output_tokens=COALESCE(NULLIF(total_output_tokens,0), "
+            "(SELECT SUM(token_count) FROM turns WHERE session_id=sessions.id),0)+?, "
+            "total_input_tokens=total_input_tokens+?, total_cost_usd=total_cost_usd+?, "
+            "updated_at=? WHERE id=?",
+            (receipt.output_tokens or 0, receipt.output_tokens or 0, receipt.input_tokens or 0,
+             receipt.cost_usd or 0.0, _now(), session_id),
+        )
+        return updated.rowcount == 1
+
+    def _claim_worker_receipt(
+        self, parent_id: str, run_id: str, action: str, target: str, state: dict[str, object],
+    ) -> bool:
+        """Inside a write transaction, bind a run to one parent and reject conflicting replay."""
+        db = self._db
+        if not db.execute("SELECT 1 FROM sessions WHERE id=?", (parent_id,)).fetchone():
+            raise PersistenceError("The worker's original parent session was removed.")
+        owner = db.execute(
+            "SELECT session_id FROM audit_log WHERE correlation_id=? AND action='worker.record_usage' LIMIT 1",
+            (run_id,),
+        ).fetchone()
+        if owner is not None and owner["session_id"] != parent_id:
+            raise PersistenceError("The worker run belongs to a different parent session.")
+        if owner is None and action != "worker.record_usage":
+            raise PersistenceError("Worker handoff requires a recorded usage receipt.")
+        previous = db.execute(
+            "SELECT after_state FROM audit_log WHERE correlation_id=? AND action=? AND target_id=?",
+            (run_id, action, target),
+        ).fetchone()
+        if previous is not None:
+            if json.loads(previous["after_state"]) != state:
+                raise PersistenceError("Conflicting worker receipt for the same operation.")
+            return False
+        db.execute(
+            "INSERT INTO audit_log (timestamp_utc, correlation_id, session_id, worker_id, actor, "
+            "action, target_type, target_id, after_state) VALUES (?,?,?,?,?,?,?,?,?)",
+            (_now(), run_id, parent_id, run_id, "worker", action, "turn", target, json.dumps(state)),
+        )
+        return True
+
+    def record_worker_usage(self, parent_id: str, receipt: TurnUsageReceipt) -> bool:
+        """Account for one dispatched request, independently of transcript handoff."""
+        try:
+            with self._db as db:
+                db.execute("BEGIN IMMEDIATE")
+                if not self._claim_worker_receipt(
+                    parent_id, receipt.run_id, "worker.record_usage", str(receipt.turn_number), asdict(receipt),
+                ):
+                    return False
+                self._apply_usage_delta(parent_id, receipt)
+        except sqlite3.Error as exc:
+            raise PersistenceError("Could not record worker usage.", detail=str(exc)) from exc
+        return True
+
+    def append_worker_handoff(self, parent_id: str, run_id: str, handoff_id: str, turn: Turn) -> bool:
+        """Import staged text once. Its token and billing totals were recorded at dispatch completion."""
+        state: dict[str, object] = {
+            "visibility": turn.visibility, "text_sha256": hashlib.sha256(turn.text.encode()).hexdigest(),
+        }
+        if turn.visibility == "internal":
+            handoff_id = "completion"
+        action = "worker.merge" if turn.visibility == "internal" else "worker.export"
+        try:
+            with self._db as db:
+                db.execute("BEGIN IMMEDIATE")
+                if not self._claim_worker_receipt(parent_id, run_id, action, handoff_id, state):
+                    return False
+                self._insert_turn(parent_id, turn)
+                db.execute("UPDATE sessions SET updated_at=? WHERE id=?", (_now(), parent_id))
+        except sqlite3.Error as exc:
+            raise PersistenceError("Could not save the worker handoff.", detail=str(exc)) from exc
+        return True
+
     def has_unpriced_auto_turns(self, session_id: str) -> bool:
-        """Does the current session total omit an Auto response with unknown cost?"""
+        """Does the current session total omit an Auto or interactive worker charge?"""
         return self._db.execute(
-            "SELECT 1 FROM audit_log WHERE session_id=? AND action='bridge_auto.record_turn' "
+            "SELECT 1 FROM audit_log WHERE session_id=? AND action IN ('bridge_auto.record_turn','worker.record_usage') "
             "AND json_type(after_state,'$.cost_usd')='null' "
             "AND id>COALESCE((SELECT MAX(id) FROM audit_log WHERE action='session.clear_turns' "
             "AND target_id=?),0) LIMIT 1", (session_id, session_id),

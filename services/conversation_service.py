@@ -36,7 +36,7 @@ from core.types import (
     now_iso,
     speaker_for_provider,
 )
-from persistence.sqlite_store import AutoTurnReceipt, SqliteStore
+from persistence.sqlite_store import SqliteStore, TurnUsageReceipt
 from plugins.registry import get_plugin
 from providers.model_catalog import ModelCatalogService
 from providers.registry import create_provider
@@ -226,15 +226,8 @@ class ConversationService:
         cost_usd: float | None, complete: bool,
     ) -> Turn | None:
         """Persist one completion, preserving unknown usage even for a partial response."""
-        if not run_id.strip() or turn_number < 1 or not model_id.strip():
-            raise PersistenceError("Missing Bridge Auto dispatch identity.")
-        if any(n is not None and n < 0 for n in (input_tokens, output_tokens)):
-            raise PersistenceError("Invalid Bridge Auto token count.")
-        if cost_usd is not None and (not math.isfinite(cost_usd) or cost_usd < 0):
-            raise PersistenceError("Invalid Bridge Auto cost estimate.")
-        receipt = AutoTurnReceipt(
-            run_id, turn_number, provider.value, model_id, input_tokens, output_tokens, cost_usd, complete,
-        )
+        receipt = self._usage_receipt(run_id, turn_number, provider, model_id, input_tokens,
+                                      output_tokens, cost_usd, complete)
         turn = Turn(
             speaker=speaker_for_provider(provider), role=Role.ASSISTANT, text=text,
             session_id=session_id, token_count=output_tokens or 0, cost_usd=cost_usd or 0.0,
@@ -245,6 +238,49 @@ class ConversationService:
             if turn is not None:
                 self._remember_turn(turn)
         return turn
+
+    @staticmethod
+    def _usage_receipt(
+        run_id: str, turn_number: int, provider: ProviderName, model_id: str,
+        input_tokens: int | None, output_tokens: int | None, cost_usd: float | None, complete: bool,
+    ) -> TurnUsageReceipt:
+        if not run_id.strip() or type(turn_number) is not int or turn_number < 1 or not model_id.strip():
+            raise PersistenceError("Missing provider dispatch identity.")
+        if any(n is not None and (type(n) is not int or n < 0) for n in (input_tokens, output_tokens)):
+            raise PersistenceError("Invalid provider token count.")
+        if cost_usd is not None and (not math.isfinite(cost_usd) or cost_usd < 0):
+            raise PersistenceError("Invalid provider cost estimate.")
+        return TurnUsageReceipt(
+            run_id, turn_number, provider.value, model_id, input_tokens, output_tokens, cost_usd, complete,
+        )
+
+    def record_worker_usage(
+        self, parent_id: str, *, run_id: str, turn_number: int, provider: ProviderName,
+        model_id: str, input_tokens: int | None, output_tokens: int | None,
+        cost_usd: float | None, complete: bool,
+    ) -> bool:
+        receipt = self._usage_receipt(run_id, turn_number, provider, model_id, input_tokens,
+                                      output_tokens, cost_usd, complete)
+        return self._store.record_worker_usage(parent_id, receipt)
+
+    def handoff_worker_output(
+        self, parent_id: str, *, run_id: str, handoff_id: str, text: str, internal: bool,
+    ) -> bool:
+        """Commit against the captured parent even when the operator is reading another session."""
+        if not run_id.strip() or not handoff_id.strip() or not text.strip():
+            raise PersistenceError("Worker handoff requires a run, a handoff identity and finalized text.")
+        turn = Turn(speaker=Speaker.SYSTEM, role=Role.SYSTEM, text=text, session_id=parent_id,
+                    visibility="internal" if internal else "user")
+        with self._lock:
+            inserted = self._store.append_worker_handoff(parent_id, run_id, handoff_id, turn)
+            if self._session_id == parent_id:
+                if inserted:
+                    self._remember_turn(turn)
+                else:
+                    # A previous connection may have committed before its caller
+                    # saw confirmation. Reconcile from durable rows on replay.
+                    self._transcript = self._store.load_turns(parent_id)[-MAX_TRANSCRIPT_MEMORY:]
+        return inserted
 
     def _require_auto_session(self, session_id: str) -> None:
         if not session_id or session_id != self._session_id:

@@ -285,7 +285,7 @@ def test_menu_commands_share_shortcuts_and_button_availability(app, tmp_path, mo
         actions = [action for menu in window.menuBar().actions() for action in menu.menu().actions()]
         assert {a.objectName() for a in actions} == {
             "session.new", "session.export", "app.quit", "transcript.find", "turn.send",
-            "turn.step", "turn.auto", "turn.stop", "settings.edit", "help.about",
+            "turn.step", "turn.auto", "turn.stop", "worker.launch", "settings.edit", "help.about",
         }
         assert all(a.shortcut().toString() for a in actions)
         assert pane.send_button.defaultAction() is commands["turn.send"]
@@ -420,5 +420,65 @@ def test_close_keeps_session_until_auto_stop_finishes(app, monkeypatch, tmp_path
         assert window.turns.stop_count == 1
         assert not window.pane.isEnabled() and not window.menuBar().isEnabled()
         window.turns.finish()
+        app.processEvents()
+        assert window.turns.closed and not window.isVisible()
+
+
+def test_detached_worker_shares_execution_lock_and_drains_before_close(app, monkeypatch, tmp_path):
+    class Workers(QObject):
+        busy_changed = Signal(bool)
+        status = Signal(str)
+        changed = Signal()
+
+        def __init__(self, workspace, parent):
+            super().__init__(parent)
+            self.workspace = workspace
+            self.busy = False
+            self.cancel_requests = 0
+            self.launched = []
+
+        def launch(self, cfg):
+            self.launched.append((self.workspace.conversation.session_id, cfg.objective))
+            self.busy = True
+            self.busy_changed.emit(True)
+
+        def request_shutdown(self):
+            self.cancel_requests += int(self.busy)
+
+    monkeypatch.setattr(qt_workbench, "ManualTurns", FakeTurns)
+    monkeypatch.setattr(qt_workbench, "WorkerWindows", Workers)
+    with SqliteStore(tmp_path / "workers.db") as store:
+        window = qt_workbench.QtWorkbench(store, ProgramSettings())
+        window.show()
+        launch = window.commands["worker.launch"]
+        assert not launch.isEnabled()
+        window.create_session("Same", "Other objective")
+        other = window.service.session_id
+        window.create_session("Same", "Worker parent")
+        parent = window.service.session_id
+        window.pane.composer.setPlainText("stays in main")
+        assert launch.isEnabled()
+        window.turns.busy = True
+        window.turns.busy_changed.emit(True)
+        assert not launch.isEnabled()
+        window._launch_worker()
+        assert not window.workers.launched
+        window.turns.busy = False
+        window.turns.busy_changed.emit(False)
+        launch.trigger()
+        assert window.workers.launched == [(parent, "Worker parent")]
+        assert window.pane.composer.toPlainText() == "stays in main"
+        for key in ("worker.launch", "turn.send", "turn.step", "turn.auto", "turn.stop",
+                    "session.new", "settings.edit"):
+            assert not window.commands[key].isEnabled()
+        for dispatch in (window._send, window._launch_worker):
+            dispatch()
+        select(window, other)
+        assert window.service.session_id == parent
+        assert not window.turns.sent and len(window.workers.launched) == 1
+        assert not window.close() and not window.close()
+        assert window.workers.cancel_requests == 1 and not window.turns.closed
+        window.workers.busy = False
+        window.workers.busy_changed.emit(False)
         app.processEvents()
         assert window.turns.closed and not window.isVisible()

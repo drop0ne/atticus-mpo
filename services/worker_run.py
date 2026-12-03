@@ -1,0 +1,257 @@
+"""Owner-thread lifecycle for one operator-launched, parent-bound worker."""
+from __future__ import annotations
+
+import sqlite3
+from dataclasses import dataclass, replace
+from time import monotonic
+from typing import TYPE_CHECKING
+
+from core.errors import PersistenceError
+from core.events import OUTPUT_CHUNK, TURN_COMPLETED, TURN_STARTED, SessionEvent
+from core.session import SessionState, WorkerSession
+from services.bridge_run import auto_turn_cost, validate_session_budget
+
+if TYPE_CHECKING:
+    from core.results import MissionResult
+    from persistence.sqlite_store import SqliteStore
+    from services.conversation_service import ConversationService
+    from services.worker_plan import WorkerPlan
+
+
+@dataclass(frozen=True, slots=True)
+class StagedResponse:
+    number: int
+    text: str
+    complete: bool
+    input_tokens: int | None
+    output_tokens: int | None
+    cost_usd: float | None
+    usage_saved: bool
+
+
+@dataclass(frozen=True, slots=True)
+class WorkerSnapshot:
+    state: str
+    message: str
+    terminal: bool
+    preview: str
+    elapsed_seconds: int
+    responses: tuple[StagedResponse, ...]
+    instructions: tuple[str, ...]
+    can_pause: bool
+    can_resume: bool
+    can_finish: bool
+    can_export: bool
+    can_discard: bool
+
+
+def _tokens(value: object) -> int | None:
+    if value is None:
+        return None
+    if type(value) is not int or value < 0:
+        raise ValueError("Invalid worker token count.")
+    return value
+
+
+class WorkerRun:
+    """Poll only on the SQLite owner thread. The worker never owns the store."""
+
+    def __init__(self, plan: WorkerPlan, worker: WorkerSession,
+                 service: ConversationService, store: SqliteStore) -> None:
+        self.plan = plan
+        self.worker = worker
+        self._service = service
+        self._store = store
+        self._started = monotonic()
+        self._ended: float | None = None
+        self._active: int | None = None
+        self._chunks: list[str] = []
+        self._responses: list[StagedResponse] = []
+        self._instructions: list[str] = []
+        self._error = ""
+        self._message = ""
+        self._discard = False
+        self._success = False
+
+    def snapshot(self) -> WorkerSnapshot:
+        state = self.worker.state
+        terminal = self._ended is not None
+        ready = not (terminal or self._discard or self._error)
+        paused = ready and state == SessionState.PAUSED_FOR_OPERATOR and self._active is None
+        message = self._error or self._message
+        if self._discard and not terminal and not self._error:
+            message = "Cancellation requested. Waiting for the active request and its usage."
+        return WorkerSnapshot(
+            state.value, message, terminal, "".join(self._chunks),
+            int((self._ended or monotonic()) - self._started),
+            tuple(self._responses), tuple(self._instructions),
+            bool(ready and state == SessionState.RUNNING), bool(paused), bool(paused),
+            bool((paused or self._success) and self._responses), bool(ready),
+        )
+
+    def pause(self) -> None:
+        if not self.snapshot().can_pause:
+            raise ValueError("The worker cannot pause in its current state.")
+        self.worker.request_interrupt()
+
+    def _budget_stop(self) -> str:
+        parent = self._store.get_session(self.plan.parent_id)
+        if parent is None:
+            raise PersistenceError("The original worker parent no longer exists.")
+        if self.plan.max_spend_usd is not None:
+            unpriced = self._store.has_unpriced_auto_turns(self.plan.parent_id)
+            try:
+                validate_session_budget(parent, self.plan.max_spend_usd, unpriced)
+            except ValueError as exc:
+                return str(exc)
+        return ""
+
+    def resume(self, instruction: str) -> None:
+        if not self.snapshot().can_resume or not instruction.strip():
+            raise ValueError("Enter an instruction while the worker is paused.")
+        reason = self._budget_stop()
+        if reason:
+            raise ValueError(reason)
+        self.worker.send_instruction(instruction.strip())
+        self._instructions.append(instruction.strip())
+
+    def finish(self) -> None:
+        if not self.snapshot().can_finish:
+            raise ValueError("Finish is available at a paused turn boundary.")
+        self.worker.finish()
+
+    def discard(self) -> None:
+        if self._ended is None and not self._discard:
+            self._discard = True
+            self.worker.cancel_and_discard()
+
+    def _handoff(self, responses: list[StagedResponse], key: str, internal: bool) -> bool:
+        text = "\n\n".join(f"Turn {r.number}\n{r.text}" for r in responses)
+        label = f"Worker {self.worker.session_id} · {self.plan.provider.value}/{self.plan.model_id}"
+        return self._service.handoff_worker_output(
+            self.plan.parent_id, run_id=self.worker.session_id, handoff_id=key,
+            text=f"{label}\nObjective: {self.plan.objective}\n\n{text}", internal=internal,
+        )
+
+    def export(self, turn_number: int | None = None) -> bool:
+        if not self.snapshot().can_export:
+            raise ValueError("Only finalized worker output at a stable boundary can be sent.")
+        selected = next((r for r in reversed(self._responses)
+                         if r.complete and r.usage_saved and (turn_number is None or r.number == turn_number)), None)
+        if selected is None:
+            raise ValueError("Select a finalized worker response.")
+        return self._handoff([selected], f"response-{selected.number}", False)
+
+    def poll(self) -> None:
+        if self._ended is not None:
+            return
+        self._drain()
+        result = self.worker.get_result()
+        if result is not None:
+            # Final status and the event queue are published separately. A final
+            # terminal may arrive between the first drain and this result read.
+            self._drain()
+            self._reconcile(result)
+
+    def _drain(self) -> None:
+        for event in self.worker.drain_events():
+            try:
+                self._consume(event)
+            except (PersistenceError, sqlite3.Error, ValueError) as exc:
+                if not self._error:
+                    self._error = str(exc)
+                self.discard()
+                # Even a cancelled interactive worker waits for its owner to
+                # reconcile billable completions. Reject a malformed completion
+                # promptly when its run, provider and pending turn are known.
+                if (event.event_type == TURN_COMPLETED and self._active is not None
+                        and event.session_id == self.worker.session_id
+                        and event.payload.get("turn_number") == self._active
+                        and event.payload.get("provider") == self.plan.provider.value):
+                    self.worker.acknowledge_worker_turn(
+                        self.worker.session_id, self._active, self.plan.provider.value,
+                        usage_saved=False, stop_reason=self._error,
+                    )
+
+    def _consume(self, event: SessionEvent) -> None:
+        if event.session_id != self.worker.session_id or event.event_type not in (
+            TURN_STARTED, TURN_COMPLETED, OUTPUT_CHUNK,
+        ):
+            return
+        p = event.payload
+        if event.event_type == OUTPUT_CHUNK and not p.get("streaming"):
+            return
+        n = p.get("turn_number")
+        if type(n) is not int or n < 1:
+            raise ValueError("Missing worker turn identity.")
+        if p.get("provider") != self.plan.provider.value or p.get("model_id") != self.plan.model_id:
+            raise ValueError("Worker event disagrees with its frozen provider or model.")
+        if n <= len(self._responses):
+            return
+        if n != len(self._responses) + 1 or n > self.plan.turn_limit:
+            raise ValueError("Unexpected worker turn number.")
+        if event.event_type == TURN_STARTED:
+            if self._active is None:
+                self._active = n
+                self._chunks.clear()
+        elif self._active != n:
+            raise ValueError("Missing worker turn start.")
+        elif event.event_type == OUTPUT_CHUNK:
+            seq, chunk = p.get("chunk_number"), p.get("text")
+            if type(seq) is not int or seq < 1 or not isinstance(chunk, str):
+                raise ValueError("Invalid worker preview.")
+            if seq <= len(self._chunks):
+                return
+            if seq != len(self._chunks) + 1:
+                raise ValueError("Worker preview sequence has a gap.")
+            self._chunks.append(chunk)
+        else:
+            self._terminal(n, p)
+
+    def _terminal(self, number: int, p: dict[str, object]) -> None:
+        text, complete = p.get("text"), p.get("complete")
+        if not isinstance(text, str) or type(complete) is not bool:
+            raise ValueError("Malformed worker completion.")
+        ins = _tokens(p.get("input_tokens"))
+        outs = None if p.get("output_tokens_known") is False else _tokens(p.get("output_tokens"))
+        cost = auto_turn_cost(self.plan.provider, self.plan.model_id, ins, outs)
+        accepted = bool(complete and text.strip() and not p.get("error") and not p.get("cancelled"))
+        response = StagedResponse(number, text if text.strip() else "".join(self._chunks),
+                                  accepted, ins, outs, cost, False)
+        self._responses.append(response)
+        self._active = None
+        self._chunks.clear()
+        try:
+            self._service.record_worker_usage(
+                self.plan.parent_id, run_id=self.worker.session_id, turn_number=number,
+                provider=self.plan.provider, model_id=self.plan.model_id, input_tokens=ins,
+                output_tokens=outs, cost_usd=cost, complete=accepted,
+            )
+            self._responses[-1] = replace(response, usage_saved=True)
+            stop = self._budget_stop()
+        except (PersistenceError, sqlite3.Error) as exc:
+            self.worker.acknowledge_worker_turn(self.worker.session_id, number, self.plan.provider.value,
+                                                usage_saved=self._responses[-1].usage_saved, stop_reason=str(exc))
+            raise
+        if not self.worker.acknowledge_worker_turn(self.worker.session_id, number, self.plan.provider.value,
+                                                   usage_saved=True, stop_reason=stop):
+            raise ValueError("Worker completion acknowledgement was no longer pending.")
+
+    def _reconcile(self, result: MissionResult) -> None:
+        self._ended = monotonic()
+        if result.session_id != self.worker.session_id:
+            self._error = "Terminal worker identity mismatch."
+            return
+        self._message = "; ".join(result.errors) or result.report or result.final_state
+        if self._discard or result.discarded or not result.success or self._error:
+            return
+        if self._active or not self._responses or not all(r.complete and r.usage_saved for r in self._responses):
+            self._error = "Worker ended without a complete, accounted sequence of responses."
+            return
+        try:
+            self._handoff(self._responses, "complete", True)
+        except (PersistenceError, sqlite3.Error) as exc:
+            self._error = f"Worker output remains staged. Handoff to the original parent failed: {exc}"
+            return
+        self._success = True
+        self._message += " Finalized responses saved to the parent as an internal worker result."

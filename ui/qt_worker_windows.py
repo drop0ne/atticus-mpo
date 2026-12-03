@@ -1,0 +1,169 @@
+"""Qt ownership of detached worker views and the single lifecycle poll timer."""
+from __future__ import annotations
+
+import sqlite3
+from collections.abc import Callable
+from dataclasses import dataclass
+
+from PySide6.QtCore import QObject, QTimer, Signal
+from PySide6.QtWidgets import QDialog, QWidget
+
+from core.errors import WorkbenchError
+from core.trace_context import bind_trace
+from core.types import ProgramSettings
+from services.session_workspace import SessionWorkspace
+from services.worker_plan import WorkerPlan, plan_worker
+from services.worker_run import WorkerRun
+from ui.qt_worker_window import WorkerLaunchDialog, WorkerWindow
+
+
+@dataclass(frozen=True)
+class DetachedWorker:
+    run: WorkerRun
+    window: WorkerWindow
+
+
+class WorkerWindows(QObject):
+    busy_changed = Signal(bool)
+    changed = Signal()
+    status = Signal(str)
+
+    def __init__(self, workspace: SessionWorkspace, parent: QWidget) -> None:
+        super().__init__(parent)
+        self._workspace = workspace
+        self._parent = parent
+        self._windows: dict[str, DetachedWorker] = {}
+        self._active: DetachedWorker | None = None
+        self._dialog: WorkerLaunchDialog | None = None
+        self._shutting_down = False
+        self._timer = QTimer(self)
+        self._timer.setInterval(50)
+        self._timer.timeout.connect(self._poll)
+
+    @property
+    def busy(self) -> bool:
+        return self._dialog is not None or self._active is not None
+
+    @property
+    def active_window(self) -> WorkerWindow | None:
+        return self._active.window if self._active else None
+
+    def launch(self, config: ProgramSettings) -> None:
+        if self.busy or self._shutting_down:
+            return
+        sid = self._workspace.conversation.session_id
+        if not sid:
+            self.status.emit("Select a parent session before launching a worker.")
+            return
+        dialog = WorkerLaunchDialog(config, self._parent)
+        self._dialog = dialog
+        self.busy_changed.emit(True)
+        try:
+            while not self._shutting_down and dialog.exec() == QDialog.DialogCode.Accepted:
+                if self._shutting_down or self._workspace.conversation.session_id != sid:
+                    self.status.emit("The worker's original parent is no longer selected.")
+                    return
+                try:
+                    plan = plan_worker(
+                        config, self._workspace.store.get_session(sid),
+                        self._workspace.transcript.get_committed_typed_turns() if dialog.context.isChecked() else (),
+                        dialog.objective.toPlainText(), provider=dialog.provider.currentData(),
+                        model_id=dialog.model.text().strip() or None, include_parent_history=dialog.context.isChecked(),
+                        turn_limit=dialog.limit.value(), has_unpriced_turns=(
+                            config.max_spend_usd is not None and self._workspace.store.has_unpriced_auto_turns(sid)
+                        ),
+                    )
+                except (ValueError, WorkbenchError) as exc:
+                    dialog.error.setText(str(exc))
+                    dialog.error.show()
+                    continue
+                with bind_trace(session_id=sid, actor="operator"):
+                    self._open(plan)
+                return
+        except (ValueError, RuntimeError, OSError, WorkbenchError, sqlite3.Error) as exc:
+            self.status.emit(f"Could not launch worker: {exc}")
+        finally:
+            self._dialog = None
+            dialog.deleteLater()
+            if self._active is None:
+                self.busy_changed.emit(False)
+
+    def _open(self, plan: WorkerPlan) -> None:
+        worker = plan.build_worker()
+        run = WorkerRun(plan, worker, self._workspace.conversation, self._workspace.store)
+        window = WorkerWindow(plan, worker.session_id, self._parent)
+        entry = DetachedWorker(run, window)
+        self._windows[worker.session_id] = entry
+        self._active = entry
+        started = False
+        try:
+            window.pause_requested.connect(lambda: self._action(entry, run.pause))
+            window.resume_requested.connect(lambda text: self._resume(entry, text))
+            window.finish_requested.connect(lambda: self._action(entry, run.finish))
+            window.export_requested.connect(lambda number: self._export(entry, number))
+            window.discard_requested.connect(lambda: self._action(entry, run.discard))
+            window.closed.connect(lambda: self._windows.pop(worker.session_id, None))
+            window.show_snapshot(run.snapshot())
+            window.show()
+            worker.start()
+            started = True
+        finally:
+            if not started:
+                self._active = None
+                self._windows.pop(worker.session_id, None)
+                window.release()
+        self._timer.start()
+        self.status.emit(f"Worker started for parent {plan.parent_name} ({plan.parent_id}).")
+
+    def _action(self, entry: DetachedWorker, callback: Callable[[], None]) -> bool:
+        try:
+            callback()
+        except (ValueError, RuntimeError, WorkbenchError, sqlite3.Error) as exc:
+            entry.window.notice.setText(str(exc))
+            return False
+        entry.window.notice.clear()
+        entry.window.show_snapshot(entry.run.snapshot())
+        return True
+
+    def _resume(self, entry: DetachedWorker, text: str) -> None:
+        if self._action(entry, lambda: entry.run.resume(text)):
+            entry.window.instruction.clear()
+
+    def _export(self, entry: DetachedWorker, number: int | None) -> None:
+        try:
+            inserted = entry.run.export(number)
+        except (ValueError, WorkbenchError, sqlite3.Error) as exc:
+            entry.window.notice.setText(str(exc))
+            return
+        entry.window.notice.setText("Response saved to the original parent." if inserted
+                                    else "This response was already saved to the original parent.")
+        if inserted and entry.run.plan.parent_id == self._workspace.conversation.session_id:
+            self.changed.emit()
+
+    def _poll(self) -> None:
+        entry = self._active
+        if entry is None:
+            return
+        entry.run.poll()
+        snapshot = entry.run.snapshot()
+        entry.window.show_snapshot(snapshot)
+        if snapshot.terminal:
+            self._timer.stop()
+            self._active = None
+            self.status.emit(snapshot.message)
+            if entry.run.plan.parent_id == self._workspace.conversation.session_id:
+                self.changed.emit()
+            if self._shutting_down or entry.window.close_pending:
+                entry.window.release()
+            self.busy_changed.emit(False)
+
+    def request_shutdown(self) -> None:
+        self._shutting_down = True
+        if self._dialog is not None:
+            self._dialog.reject()
+        for entry in tuple(self._windows.values()):
+            if entry is self._active:
+                entry.run.discard()
+                entry.window.show_snapshot(entry.run.snapshot())
+            else:
+                entry.window.release()

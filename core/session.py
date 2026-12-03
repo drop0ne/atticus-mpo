@@ -125,6 +125,10 @@ class WorkerSession:
     When executor_factory is provided with autonomous=True profile,
     runs deterministic multi-provider rotation (D131 Bridge Auto).
 
+    An interactive_executor runs bounded typed requests for one operator-owned
+    worker. After its owner stages output and acknowledges the usage receipt,
+    the worker waits for an explicit instruction or finish decision.
+
     This class does NOT import Tkinter and does NOT write to any
     UI widgets.
     """
@@ -140,6 +144,7 @@ class WorkerSession:
         *,
         seed_turns: tuple[Turn, ...] | None = None,
         typed_executor_factory: Callable[[str], TypedTurnExecutor] | None = None,
+        interactive_executor: TypedTurnExecutor | None = None,
     ) -> None:
         self._session_id: str = uuid.uuid4().hex[:12]
         self._chunk = chunk
@@ -148,23 +153,36 @@ class WorkerSession:
         self._executor_factory = executor_factory
         self._cost_estimator = cost_estimator
         self._turn_interceptor = turn_interceptor
+        self._interactive = interactive_executor is not None
+        if interactive_executor is not None:
+            if (typed_executor_factory is not None or profile.autonomous
+                    or not profile.multi_turn or profile.provider_rotation):
+                raise ValueError("Interactive workers require one provider and manual continuation.")
+            ProviderName(profile.provider)
+
+            def interactive_factory(_provider: str) -> TypedTurnExecutor:
+                return interactive_executor
+
+            typed_executor_factory = interactive_factory
         self._typed_executor_factory = typed_executor_factory
         if typed_executor_factory is not None:
-            if (not profile.autonomous or not profile.provider_rotation
-                    or type(profile.max_auto_turns) is not int
-                    or not 1 <= profile.max_auto_turns <= 50):
-                raise ValueError("Typed Auto requires an ordered rotation and a turn limit of 1-50")
+            if not self._interactive and (not profile.autonomous or not profile.provider_rotation):
+                raise ValueError("Typed Auto requires an ordered rotation.")
+            if type(profile.max_auto_turns) is not int or not 1 <= profile.max_auto_turns <= 50:
+                raise ValueError("Acknowledged sessions require a turn limit of 1-50.")
             for provider in profile.provider_rotation:
                 ProviderName(provider)
             if (executor is not None or executor_factory is not None
                     or turn_interceptor is not None or profile.max_transcript_depth):
-                raise ValueError("Typed Auto requires an exclusive, uncompressed execution path")
+                raise ValueError("Typed dispatch requires an exclusive, uncompressed execution path.")
         self._save_condition = threading.Condition()
         self._awaiting_save: tuple[int, str] | None = None
         self._save_outcome: tuple[bool, str] | None = None
 
         self._state = SessionState.CREATED
         self._state_lock = threading.Lock()
+        self._operator_condition = threading.Condition(self._state_lock)
+        self._resume_text: str | None = None
 
         # Outbound event queue — drained by the parent control plane
         self._event_queue: queue.Queue[SessionEvent] = queue.Queue()
@@ -245,6 +263,13 @@ class WorkerSession:
 
     def request_interrupt(self) -> None:
         """Request a cooperative pause at the next safe boundary."""
+        if self._interactive:
+            with self._operator_condition:
+                if self._state != SessionState.RUNNING or self._cancel.is_set():
+                    raise ValueError("Pause is available while a worker request is running.")
+                self._state = SessionState.INTERRUPT_REQUESTED
+                self._emit_status_changed(self._state)
+            return
         self._interrupt.set()
 
     def send_instruction(self, text: str) -> None:
@@ -253,6 +278,11 @@ class WorkerSession:
         The instruction is consumed by the worker thread when it
         transitions from PAUSED_FOR_OPERATOR → RESUMING → RUNNING.
         """
+        if self._interactive:
+            if not text.strip():
+                raise ValueError("Enter an instruction to resume.")
+            self._choose_continuation(text)
+            return
         # Non-blocking put — if the box is full, replace the pending instruction
         try:
             self._instruction_box.put_nowait(text)
@@ -262,10 +292,44 @@ class WorkerSession:
                 self._instruction_box.get_nowait()
             self._instruction_box.put_nowait(text)
 
+    def finish(self) -> None:
+        """End a paused typed worker without dispatching another request."""
+        self._choose_continuation(None)
+
+    def _choose_continuation(self, instruction: str | None) -> None:
+        with self._operator_condition:
+            if (not self._interactive or self._state != SessionState.PAUSED_FOR_OPERATOR
+                    or self._cancel.is_set()):
+                raise ValueError("Wait for the worker to pause before continuing or finishing.")
+            self._resume_text = instruction
+            self._state = SessionState.COMPLETING if instruction is None else SessionState.RESUMING
+            self._emit_status_changed(self._state)
+            self._operator_condition.notify_all()
+
+    def _await_continuation(self) -> bool:
+        """Consume one operator decision at an acknowledged response boundary."""
+        with self._operator_condition:
+            self._state = SessionState.PAUSED_FOR_OPERATOR
+            self._emit_status_changed(self._state)
+            self._operator_condition.wait_for(
+                lambda: self._state != SessionState.PAUSED_FOR_OPERATOR or self._cancel.is_set(),
+            )
+            if self._cancel.is_set() or self._resume_text is None:
+                return False
+            text, self._resume_text = self._resume_text, None
+            self._accepted_turns.append(Turn(Speaker.USER, Role.USER, text))
+            self._transcript.append(f"[operator] {text}")
+            self._emit(INSTRUCTION_RECEIVED, {"instruction": text})
+            self._state = SessionState.RUNNING
+            self._emit_status_changed(self._state)
+            return True
+
     def cancel_and_discard(self) -> None:
         """Request cancellation.  The session will terminate into DISCARDED."""
         self._cancel.set()
         self._interrupt.set()  # also interrupt to break out of any wait
+        with self._operator_condition:
+            self._operator_condition.notify_all()
         with self._save_condition:
             self._save_condition.notify_all()
 
@@ -273,9 +337,22 @@ class WorkerSession:
         self, run_id: str, turn_number: int, provider: str, *, saved: bool, stop_reason: str = "",
     ) -> bool:
         """Accept one durable owner decision for the exact pending completion."""
+        if self._interactive:
+            return False
+        return self._acknowledge(run_id, turn_number, provider, saved, stop_reason)
+
+    def acknowledge_worker_turn(
+        self, run_id: str, turn_number: int, provider: str, *, usage_saved: bool, stop_reason: str = "",
+    ) -> bool:
+        """Confirm staging and durable usage accounting, including discarded requests."""
+        if not self._interactive:
+            return False
+        return self._acknowledge(run_id, turn_number, provider, usage_saved, stop_reason)
+
+    def _acknowledge(self, run_id: str, turn_number: int, provider: str, saved: bool, stop_reason: str) -> bool:
         with self._save_condition:
             if (run_id != self._session_id or self._awaiting_save != (turn_number, provider)
-                    or self._save_outcome is not None or self._cancel.is_set()):
+                    or self._save_outcome is not None or (self._cancel.is_set() and not self._interactive)):
                 return False
             self._save_outcome = (saved, stop_reason)
             self._save_condition.notify_all()
@@ -395,6 +472,8 @@ class WorkerSession:
 
         # ── Seed instruction ─────────────────────────────────────
         seed = self._profile.operator_seed_instructions
+        if seed and self._interactive:
+            self._accepted_turns.append(Turn(Speaker.USER, Role.USER, seed))
         if seed and self._typed_executor_factory is None:
             self._transcript.append(f"[operator seed] {seed}")
             self._emit(OUTPUT_CHUNK, {
@@ -404,9 +483,10 @@ class WorkerSession:
 
         stop_reason = ""
         output_usage_known = True
+        worker_input_total: int | None = 0
         turn_count = 0
         total_output_tokens = 0
-        rotation = self._profile.provider_rotation
+        rotation = (self._profile.provider,) if self._interactive else self._profile.provider_rotation
         max_turns = self._profile.max_auto_turns
         last_provider = self._profile.provider
         last_model = self._profile.model if hasattr(self._profile, "model") else ""
@@ -418,8 +498,8 @@ class WorkerSession:
                 return
 
             if self._typed_executor_factory is not None:
-                # Native Auto advances the same bounded worker rotation only
-                # after its owner has durably resolved the preceding result.
+                # Both native modes advance only after their owner has resolved
+                # the preceding result. Interactive workers also require input.
                 provider = rotation[turn_count % len(rotation)]
                 adapter = self._typed_executor_factory(provider)
                 result, stop_reason = self._acknowledged_turn(adapter, provider, turn_count + 1)
@@ -430,11 +510,22 @@ class WorkerSession:
                 total_output_tokens += result.output_tokens
                 if result.metrics.get("output_tokens_known") is False:
                     output_usage_known = False
+                if self._interactive:
+                    if result.input_tokens is None:
+                        worker_input_total = None
+                    elif worker_input_total is not None:
+                        worker_input_total += result.input_tokens
                 last_provider, last_model = result.provider, result.model_id
                 if stop_reason:
                     break
                 if turn_count == max_turns:
                     stop_reason = "Turn limit reached"
+                    break
+                if self._interactive and not self._await_continuation():
+                    if self._cancel.is_set():
+                        self._handle_cancel()
+                        return
+                    stop_reason = "Finished by operator"
                     break
                 continue
 
@@ -729,8 +820,9 @@ class WorkerSession:
                 break
 
         # ── Normal completion ────────────────────────────────────
-        self._set_state(SessionState.COMPLETING)
-        self._emit_status_changed(SessionState.COMPLETING)
+        if self.state != SessionState.COMPLETING:
+            self._set_state(SessionState.COMPLETING)
+            self._emit_status_changed(SessionState.COMPLETING)
 
         report = (
             f"Completed {turn_count} turn(s) "
@@ -740,9 +832,11 @@ class WorkerSession:
         if self._typed_executor_factory is not None:
             usage = (f"{total_output_tokens} output tokens" if output_usage_known
                      else "total output usage unavailable")
-            report = f"{stop_reason}. Recorded {turn_count} turn(s); {usage}."
+            verb = "Staged" if self._interactive else "Recorded"
+            report = f"{stop_reason}. {verb} {turn_count} turn(s); {usage}."
         self._transcript.append(report)
 
+        input_tokens = worker_input_total if self._interactive else (result.input_tokens if turn_count else None)
         self._result = MissionResult(
             session_id=self._session_id,
             chunk_id=self._chunk.chunk_id,
@@ -755,7 +849,7 @@ class WorkerSession:
             metrics={
                 "turns_completed": turn_count,
                 "output_tokens": total_output_tokens if output_usage_known else None,
-                "input_tokens": result.input_tokens if turn_count > 0 else None,
+                "input_tokens": input_tokens,
                 "provider": last_provider,
                 "model_id": last_model,
             },
@@ -826,7 +920,12 @@ class WorkerSession:
         if error and not cancelled:
             raise RuntimeError(error)
         if not complete:
-            return result, stop or f"Incomplete response ({result.finish_reason or 'interrupted'})"
+            reason = f"Incomplete response ({result.finish_reason or 'interrupted'})"
+            if self._interactive and not cancelled:
+                raise RuntimeError(reason)
+            return result, stop or reason
+        if self._interactive:
+            return result, stop
         markers = {"[[DONE]]", self._profile.stop_phrase.strip()} - {""}
         if any(line.strip() in markers for line in text.splitlines()):
             return result, stop or "Stop phrase reached"
@@ -841,7 +940,7 @@ class WorkerSession:
             try:
                 self._emit(TURN_COMPLETED, payload)
                 received = self._save_condition.wait_for(
-                    lambda: self._save_outcome is not None or self._cancel.is_set(),
+                    lambda: self._save_outcome is not None or (self._cancel.is_set() and not self._interactive),
                     timeout=_SAVE_ACK_TIMEOUT,
                 )
                 if not received:
@@ -957,7 +1056,7 @@ class WorkerSession:
             success=False,
             discarded=True,
             transcript=tuple(self._transcript),
-            report=("Bridge Auto stopped by operator." if self._typed_executor_factory is not None
+            report=("Bridge Auto stopped by operator." if self._typed_executor_factory is not None and not self._interactive
                     else "Session cancelled and discarded by operator."),
         )
 
