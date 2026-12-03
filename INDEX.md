@@ -1,10 +1,22 @@
 # ATTICUS MPO — Documentation Index
 
-**This is the master entry point for all project documentation.**
+**Use this index to find the project guides and the documentation for this revision of the code.**
 
 ATTICUS MPO is a governed desktop orchestrator for multi-provider AI workflows, built in Python with a native PySide6 session workbench and the full Tkinter orchestration console. For setup, see README.md. It combines typed provider adapters, structured model catalogs, memory-cell prompt compilation, persistence, and guardrails for safe runtime control.
 
 Current baseline: **v5.0.1** — Framework: **ATTICUS v6.4.1-HCII**
+
+## Where to read and update documentation
+
+| If you need to… | Use |
+|-----------------|-----|
+| Read or update the current operator guides, migration plan, verification notes or project handoffs | The restricted [MPO project documentation on Google Drive](https://drive.google.com/drive/folders/1ZD33_QxpNga8q6lb0INqJSwET3vA-qyc) |
+| Install the app, launch a console or configure a provider | The [README](README.md) for the revision you are running |
+| Understand a provider interface or change runtime behavior | The [provider contract](core/provider_contract.py), [architecture](ARCHITECTURE.md), and corresponding [tests](tests/) |
+| Review the terms, security practices, or development rules that apply to a checkout | The [license](LICENSE), [security guide](SECURITY.md) and [development lifecycle](DEV_LIFECYCLE.md) |
+| Trace a released change or earlier decision | The [work log](WORK_LOG.md), [decision log](DECISIONS.md) and [archive](archive/) |
+
+Maintain new working documentation in the Drive folder. When a change affects public installation steps, interfaces, security guidance or release records, update the relevant repository material with the code change. Cite the commit or pull request in Drive so readers can match guidance to the implementation. Keep private source material within its authorized audience.
 
 ---
 
