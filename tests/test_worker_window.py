@@ -191,8 +191,9 @@ class TestCommandDispatch:
         # No crash, no exception — that's the test
 
     def test_cancel_calls_session(self, window, session) -> None:
-        window._on_cancel()
+        window._cancel_btn.invoke()
         assert session._cancel.is_set()
+        assert not window.winfo_exists()
 
 
 # ── AC: Button state sync ─────────────────────────────────────────────────

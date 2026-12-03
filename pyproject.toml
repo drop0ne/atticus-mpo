@@ -11,9 +11,11 @@ dependencies = [
     "anthropic>=0.40.0",
     "openai>=1.30.0",
     "google-genai>=1.0.0",
+    "httpx>=0.27,<1",
 ]
 
 [project.optional-dependencies]
+qt = ["PySide6-Essentials>=6.6,<7"]
 secure = ["keyring>=25.0.0"]
 dev = [
     "pytest>=8.0.0",
@@ -32,6 +34,9 @@ workbench = "main:main"
 # Setuptools 68+ rejects flat-layout projects with multiple top-level packages
 # unless packages are declared explicitly. The project uses a flat layout where
 # core/, persistence/, providers/, plugins/, services/, and ui/ all live at root.
+
+[tool.setuptools]
+py-modules = ["main"]
 
 [tool.setuptools.packages.find]
 where = ["."]

@@ -604,10 +604,7 @@ class SettingsDialog(tk.Toplevel):
             ttk.Label(parent, text=label, font=("", 9, "bold")).grid(
                 row=i, column=0, sticky="w", pady=(0, 12)
             )
-            entry_kwargs: dict[str, object] = {"textvariable": var}
-            if is_secret:
-                entry_kwargs["show"] = "*"
-            ttk.Entry(parent, **entry_kwargs).grid(
+            ttk.Entry(parent, textvariable=var, show="*" if is_secret else "").grid(
                 row=i, column=1, sticky="ew", padx=(8, 8), pady=(0, 12)
             )
             ttk.Button(

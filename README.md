@@ -1,8 +1,8 @@
 # ATTICUS MPO
 
-ATTICUS is a governed desktop orchestrator for multi-provider AI workflows. It combines a Tkinter operator console with typed provider adapters, structured model catalogs, memory-cell prompt compilation, persistence, and guardrails for safe runtime control.
+ATTICUS is a governed desktop orchestrator for multi-provider AI workflows. It lets an operator run individual or bridged conversations across OpenAI, Anthropic, Gemini and local Ollama, reload SQLite sessions, and compile provider prompts from memory cells. The PySide6 session workbench is available for manual conversations. The original desktop console also supports Bridge Auto, worker windows and speech.
 
-**Current version:** v5.0.0b6 — **Framework:** ATTICUS v6.4.1-HCII — **Schema:** v8
+**Application baseline** v5.0.1 · **Embedded framework** ATTICUS v6.4.1-HCII · **SQLite schema** v9. Development targets the `release-candidate` branch.
 
 ---
 
@@ -25,10 +25,10 @@ ATTICUS is a governed desktop orchestrator for multi-provider AI workflows. It c
 ```bash
 python -m venv .venv
 source .venv/bin/activate         # Linux/macOS
-# .venv\Scripts\activate          # Windows PowerShell
+# .\.venv\Scripts\Activate.ps1    # Windows PowerShell
 
 pip install -e .
-pip install -e '.[dev]'
+pip install -e '.[dev,qt]'  # development and both desktop test paths
 pip install -e '.[secure]'
 ```
 
@@ -36,19 +36,23 @@ pip install -e '.[secure]'
 
 ATTICUS targets **Python 3.11+** as its floor. The codebase, tooling, and type-checking all target `py311`. Newer Python releases are supported but not required; stable compatibility across provider SDKs (`openai`, `anthropic`, `google-genai`) takes priority over chasing the newest interpreter.
 
-### Update the Correct Environment
+## Run the PySide6 workbench
 
-Use the project update scripts in the repository root (`update_atticus_deps.ps1` / `update_atticus_deps.bat`). After updating, use Help → Environment… to confirm the active interpreter and package state.
+From the repository root on Windows PowerShell:
 
----
-
-## Run
-
-```bash
-python main.py
-# or, after install:
-atticus
+```powershell
+py -m venv .venv
+.\.venv\Scripts\python.exe -m pip install -e ".[qt]"
+.\.venv\Scripts\python.exe main.py --qt
 ```
+
+On Linux or macOS, use `.venv/bin/python` for the install and launch steps. An installed console script also accepts `atticus --qt`. The Qt extra installs the PySide6 modules used by the workbench.
+
+Select a saved session or choose **New session**, pick a provider and send a message. **Provider settings** lets you enable Ollama, change a model or prompt, or enter a key for this run. At startup the workbench reads the existing ATTICUS configuration and supported environment variables. It shares the existing transcript database with the original console. Markdown export includes the selected session's saved, visible turns, regardless of the display filter.
+
+### Full orchestration console
+
+Run `python main.py` or the installed `atticus` command for the Tk console, including Bridge Step/Auto, worker missions, TTS, JSONL export and persistent settings. The Windows dependency installer at the repository root targets this console. Use the Qt instructions above to install the optional workbench.
 
 ---
 
@@ -110,7 +114,6 @@ Full details in `SECURITY.md`.
 - Some provider-valid models may be excluded from normal catalogs if the current adapter path does not support them cleanly
 - Live desktop/provider verification still requires operator-run smoke testing with real keys
 - Gemini requires `google-genai` in the active ATTICUS runtime environment
-- 2 pre-existing test failures (non-blocking); 23 pre-existing MyPy errors (documented)
 - Settings UI functional but needs reorganization (tracked in `ROADMAP.md`)
 
 Full details in `KNOWN_ISSUES.md`.

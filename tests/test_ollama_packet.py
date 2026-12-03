@@ -7,9 +7,11 @@ from unittest.mock import MagicMock, patch
 
 import pytest
 
+from core.errors import ProviderError
 from core.provider_contract import ProviderResult, TaskPacket
-from core.types import ProviderConfig
+from core.types import ProviderConfig, ProviderName, SecretStr
 from providers.ollama_provider import OllamaProvider
+from services.session_turn_adapter import ProviderTurnAdapter
 
 
 class TestOllamaExecutePacket:
@@ -47,6 +49,18 @@ class TestOllamaExecutePacket:
         assert result.output_tokens == 7
         assert result.input_tokens == 12
         assert result.finish_reason == "stop"
+
+    @patch("providers.ollama_provider.httpx.post")
+    def test_rejects_invalid_json_and_wrong_top_level_type(self, mock_post: MagicMock) -> None:
+        provider = OllamaProvider("http://localhost:11434")
+        mock_post.return_value.json.side_effect = ValueError("invalid JSON")
+        with pytest.raises(ProviderError, match="invalid JSON"):
+            provider.execute_packet(self._make_packet())
+
+        mock_post.return_value.json.side_effect = None
+        mock_post.return_value.json.return_value = ["unexpected array"]
+        with pytest.raises(ProviderError, match="JSON object"):
+            provider.execute_packet(self._make_packet())
 
     def test_raises_on_empty_model(self) -> None:
         provider = OllamaProvider("http://localhost:11434")
@@ -157,3 +171,32 @@ class TestOllamaExecutePacketStream:
                 on_done=lambda t, c: None,
                 stop_event=threading.Event(),
             )
+
+
+@pytest.mark.parametrize("terminal", [True, False], ids=["length-limit", "premature-eof"])
+def test_stream_dispatch_delivers_metadata_or_reports_missing_terminal(terminal: bool) -> None:
+    lines = [json.dumps({"message": {"content": "partial"}, "done": False})]
+    if terminal:
+        lines.append(json.dumps({
+            "message": {"content": ""}, "done": True, "done_reason": "length",
+            "prompt_eval_count": 12, "eval_count": 3,
+        }))
+    adapter = ProviderTurnAdapter(
+        provider_name=ProviderName.OLLAMA, api_key=SecretStr("http://localhost:11434"),
+        model_id="local-fixture", provider_config=ProviderConfig(), max_output_tokens=16,
+        context_turns=3, stream=True,
+    )
+    chunks: list[str] = []
+    with patch("providers.ollama_provider.httpx.stream") as stream:
+        stream.return_value.__enter__.return_value.iter_lines.return_value = lines
+        result = adapter(
+            system_prompt="system", transcript_context=(), objective="obj", on_chunk=chunks.append,
+        )
+    assert chunks == ["partial"]
+    if terminal:
+        assert result.success and result.text == "partial"
+        assert result.input_tokens == 12 and result.output_tokens == 3
+        assert result.finish_reason == "length" and not result.complete
+    else:
+        assert not result.success and not result.cancelled
+        assert "terminal" in result.error

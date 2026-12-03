@@ -154,7 +154,7 @@ class TestBridgeAutoFirstTurnSeesCommittedHistory:
         wb._launch_headless_session = MagicMock()
 
         with patch("ui.app.WorkerSession", side_effect=_capture_worker), \
-             patch("ui.app.ProviderTurnAdapter", side_effect=_capture_adapter), \
+             patch("services.manual_turn.ProviderTurnAdapter", side_effect=_capture_adapter), \
              patch("ui.app.bind_trace"):
             DualLLMWorkbench.bridge_auto(wb)
 
@@ -239,7 +239,7 @@ class TestBridgeAutoSeedNotRecommitted:
         wb._launch_headless_session = MagicMock()
 
         with patch("ui.app.WorkerSession", side_effect=_capture_worker), \
-             patch("ui.app.ProviderTurnAdapter", side_effect=lambda **k: MagicMock()), \
+             patch("services.manual_turn.ProviderTurnAdapter", side_effect=lambda **k: MagicMock()), \
              patch("ui.app.bind_trace"):
             DualLLMWorkbench.bridge_auto(wb)
 

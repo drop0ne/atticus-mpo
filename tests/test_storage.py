@@ -274,10 +274,10 @@ class TestActivePackIdPersistence:
         conn.commit()
         conn.close()
 
-        # Open with SqliteStore — should apply v2 migration
+        # Opening a v1 database applies every migration, including v2 active_pack_id.
         with SqliteStore(db_path) as store:
-            from persistence.migrations import get_current_version
-            assert get_current_version(store._db) == 8
+            from persistence.migrations import CURRENT_VERSION, get_current_version
+            assert get_current_version(store._db) == CURRENT_VERSION
             sid = store.new_session("migrated", active_pack_id="test_pack")
             si = store.get_session(sid)
             assert si is not None

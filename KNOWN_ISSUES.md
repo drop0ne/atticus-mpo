@@ -1,6 +1,6 @@
 # KNOWN_ISSUES.md — ATTICUS v5.0.1
 
-Updated: 2026-04-12
+Updated: 2026-12-03
 Baseline: v5.0.1 on `release-candidate`
 
 ---
@@ -22,18 +22,13 @@ Baseline: v5.0.1 on `release-candidate`
 
 ---
 
-## Known Test Failures (Pre-Existing)
+## Desktop migration
 
-- **test_tts_service::TestWavValidation::test_speak_returns_none_for_invalid_wav** — Intermittent failure in WAV validation path. Non-blocking.
-- **test_worker_window::TestCommandDispatch::test_cancel_calls_session** — `_on_cancel` callback NoneType error in test setup. Non-blocking.
-
----
-
-## Pre-Existing Type Errors
-
-- **MyPy:** 23 pre-existing errors (unchanged by recent sprints). Primarily Entry kwargs and env_diagnostics. No new errors introduced since beta.2.
-
----
+- The PySide6 workbench covers manual turns and session workflows. The roadmap lists controls still available only in the Tk console.
+- Qt provider settings are held in memory for the current run. The full console continues to manage persistent settings and profiles.
+- Qt automated checks cover offscreen Linux and simulated providers. Native Windows presentation and real provider behavior require separate acceptance.
+- Interrupted streams retain received text. The desktop currently reports partial status in the UI. The SQLite turn schema has no durable completion flag.
+- The common conversation service logs an append failure and can retain an in-memory turn that was never saved. A follow-up should surface a durable-write failure to the operator and cover response/usage consistency.
 
 ## Under Active Verification
 
@@ -71,9 +66,9 @@ Baseline: v5.0.1 on `release-candidate`
 
 | Gate | Status |
 |------|--------|
-| **pytest** | ~1433 passed, 26 skipped, 2 pre-existing failures |
+| **pytest** | 1,545 passed, 25 skipped, 0 failed (Linux virtual display, Qt extra installed, 2026-12-03) |
 | **ruff** | PASS — 0 errors |
-| **mypy** | 23 pre-existing errors only; 0 new |
+| **mypy** | PASS — 89 source files |
 
 ---
 

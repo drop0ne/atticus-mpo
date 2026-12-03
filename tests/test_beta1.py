@@ -15,7 +15,7 @@ from pathlib import Path
 import pytest
 
 from core.session_executor import SessionTurnResult
-from core.types import APP_VERSION, StoredMemoryCell, now_iso
+from core.types import APP_VERSION, FRAMEWORK_VERSION, StoredMemoryCell, now_iso
 from persistence.sqlite_store import SqliteStore
 from services.context_injection import fetch_and_format_context, format_memory_cells_for_prompt
 from services.distillation_service import DistillationService
@@ -241,9 +241,15 @@ class TestContextInjection:
             source_worker_id="w1", created_at="2026-03-31T12:00:00+00:00",
         )
         result = format_memory_cells_for_prompt([cell])
-        assert "[Child Worker Findings]" in result
-        assert "Finding A" in result
-        assert "w1" in result
+        assert result == (
+            "\n[Memory Context]\n"
+            "- Cell 1: c1\n"
+            "  Scope: session | Worker: w1 | Date: 2026-03-31T12:00:00+00:00\n"
+            f"  Baseline: {APP_VERSION} / {FRAMEWORK_VERSION}\n"
+            "  Tags: none\n"
+            "  Summary: Finding A\n"
+            "  Finding: Finding A"
+        )
 
     def test_multiple_cells(self) -> None:
         cells = [

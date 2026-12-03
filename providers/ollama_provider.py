@@ -190,6 +190,8 @@ class OllamaProvider(BaseProvider):
             pool=30.0,
         )
         stream_started = False
+        self._last_input_tokens = None
+        self._last_finish_reason = None
         try:
             with httpx.stream(
                 "POST", url, json=payload, timeout=timeout,
@@ -219,6 +221,9 @@ class OllamaProvider(BaseProvider):
                         self._last_input_tokens = chunk.get("prompt_eval_count")
                         self._last_finish_reason = chunk.get("done_reason", "stop")
                         break
+                else:
+                    if not stop_event.is_set():
+                        raise ProviderError("Ollama stream ended before its terminal response")
 
         except httpx.ConnectError as exc:
             raise ProviderError(
@@ -263,7 +268,13 @@ class OllamaProvider(BaseProvider):
                 f"Ollama timeout after {self._timeout_seconds:.0f}s (sync) for model={model} "
                 f"at {self._endpoint}: {exc}"
             ) from exc
-        return resp.json()
+        try:
+            data = resp.json()
+        except ValueError as exc:
+            raise ProviderError("Ollama returned invalid JSON.") from exc
+        if not isinstance(data, dict):
+            raise ProviderError("Ollama response must be a JSON object.")
+        return data
 
     # ── packet-based API (Provider Contract Unification Sprint) ──
 
@@ -315,64 +326,15 @@ class OllamaProvider(BaseProvider):
         if not packet.model_id:
             raise ProviderError("Ollama model not configured in TaskPacket")
 
-        payload = self._build_payload(
+        self.generate_stream(
             model=packet.model_id,
             system_prompt=packet.system_prompt,
             transcript=list(packet.transcript),
+            objective=packet.objective,
             context_turns=packet.context_turns,
             provider_config=packet.provider_config,
             max_output_tokens=packet.max_output_tokens,
-            stream=True,
+            on_token=on_token,
+            on_done=on_done,
+            stop_event=stop_event,
         )
-
-        url = f"{self._endpoint}/api/chat"
-        full_text = ""
-        token_count = 0
-
-        timeout = httpx.Timeout(
-            connect=self._timeout_seconds,
-            read=_STREAM_READ_TIMEOUT,
-            write=30.0,
-            pool=30.0,
-        )
-        stream_started = False
-        try:
-            with httpx.stream("POST", url, json=payload, timeout=timeout) as resp:
-                resp.raise_for_status()
-                for line in resp.iter_lines():
-                    if stop_event.is_set():
-                        log.info("Ollama packet stream cancelled by stop_event")
-                        break
-                    if not line.strip():
-                        continue
-                    try:
-                        chunk = json.loads(line)
-                    except json.JSONDecodeError:
-                        log.warning("Ollama: malformed NDJSON line: %s", line[:100])
-                        continue
-                    msg = chunk.get("message", {})
-                    text = msg.get("content", "")
-                    if text:
-                        stream_started = True
-                        full_text += text
-                        on_token(text)
-                    if chunk.get("done", False):
-                        token_count = chunk.get("eval_count", 0)
-                        break
-        except httpx.ConnectError as exc:
-            raise ProviderError(
-                f"Cannot connect to Ollama at {self._endpoint}: {exc}"
-            ) from exc
-        except httpx.HTTPStatusError as exc:
-            raise ProviderError(
-                f"Ollama returned HTTP {exc.response.status_code}"
-            ) from exc
-        except httpx.TimeoutException as exc:
-            phase = "mid-stream" if stream_started else "connection/model-load"
-            timeout_val = _STREAM_READ_TIMEOUT if stream_started else self._timeout_seconds
-            raise ProviderError(
-                f"Ollama timeout after {timeout_val:.0f}s ({phase}) "
-                f"for model={packet.model_id} at {self._endpoint}: {exc}"
-            ) from exc
-
-        on_done(full_text, token_count)

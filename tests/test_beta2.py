@@ -202,38 +202,34 @@ class TestDebugSurface:
 
 
 class TestProcessPipeline:
-    """PROCESS_PIPELINE.md must exist and contain key content."""
+    """The archived beta process record preserves the original acceptance criteria."""
+
+    archive_path = Path(__file__).resolve().parents[1] / "archive" / "PROCESS_PIPELINE.md"
 
     def test_file_exists(self) -> None:
-        path = Path(__file__).resolve().parent.parent / "PROCESS_PIPELINE.md"
-        assert path.exists()
+        assert self.archive_path.is_file()
 
     def test_has_active_phase(self) -> None:
-        path = Path(__file__).resolve().parent.parent / "PROCESS_PIPELINE.md"
-        content = path.read_text()
+        content = self.archive_path.read_text(encoding="utf-8")
         assert "Current Active Phase" in content
         assert "Beta Hardening" in content
 
     def test_has_deferred_tracks(self) -> None:
-        path = Path(__file__).resolve().parent.parent / "PROCESS_PIPELINE.md"
-        content = path.read_text()
+        content = self.archive_path.read_text(encoding="utf-8")
         assert "Deferred" in content
         assert "Diagnostic" in content or "Catalog" in content
 
     def test_has_anti_debt_rules(self) -> None:
-        path = Path(__file__).resolve().parent.parent / "PROCESS_PIPELINE.md"
-        content = path.read_text()
+        content = self.archive_path.read_text(encoding="utf-8")
         assert "Anti-Tech-Debt" in content
 
     def test_has_instrumentation_policy(self) -> None:
-        path = Path(__file__).resolve().parent.parent / "PROCESS_PIPELINE.md"
-        content = path.read_text()
+        content = self.archive_path.read_text(encoding="utf-8")
         assert "Instrumentation" in content
         assert "On-demand" in content
 
     def test_aligned_with_other_files(self) -> None:
-        path = Path(__file__).resolve().parent.parent / "PROCESS_PIPELINE.md"
-        content = path.read_text()
+        content = self.archive_path.read_text(encoding="utf-8")
         assert "ROADMAP.md" in content
         assert "DEV_LIFECYCLE.md" in content
 

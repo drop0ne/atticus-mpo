@@ -40,6 +40,7 @@ REQUIRED_SIBLINGS: tuple[str, ...] = ("core", "ui", "services", "providers")
 PROVENANCE_PROBE_MODULES: tuple[str, ...] = (
     "core.types",
     "ui.app",
+    "ui.qt_workbench",
     "services.cost_service",
 )
 
@@ -120,19 +121,20 @@ def validate_stage_b(app_root: Path) -> None:
 
     Raises LaunchContextError if a critical module resolves outside root.
     """
-    import importlib
+    from importlib.util import find_spec
 
     resolved_root = app_root.resolve()
     offenders: list[tuple[str, str]] = []
 
     for mod_name in PROVENANCE_PROBE_MODULES:
         try:
-            mod = importlib.import_module(mod_name)
+            spec = find_spec(mod_name)
         except ImportError:
             _log.warning("Provenance probe: cannot import %s", mod_name)
             continue
 
-        mod_file = getattr(mod, "__file__", None)
+        # Resolve the UI path without importing a second GUI toolkit at startup.
+        mod_file = spec.origin if spec is not None else None
         if mod_file is None:
             _log.warning("Provenance probe: %s has no __file__", mod_name)
             continue

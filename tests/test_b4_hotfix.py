@@ -11,15 +11,10 @@ D) Fail-loud diagnostics — seam checks, specific error messages
 """
 from __future__ import annotations
 
-import threading
-from unittest.mock import MagicMock, patch
-
 import pytest
 
-from core.session_executor import SessionTurnResult
 from core.types import ProviderName, Role, Speaker, Turn
-from services.transcript_manager import PendingTurn, TranscriptManager
-
+from services.transcript_manager import TranscriptManager
 
 # ── Fake ConversationService ────────────────────────────────────────────
 
@@ -113,7 +108,7 @@ class TestTranscriptRendering:
     def test_render_during_stream_guard(self) -> None:
         """P0: _render_transcript logic should not proceed during active stream."""
         # Validate the guard exists in source code
-        with open("ui/app.py", "r", encoding="utf-8") as f:
+        with open("ui/app.py", encoding="utf-8") as f:
             src = f.read()
         assert "P0 guard: _render_transcript()" in src
         assert "is_streaming" in src
@@ -151,7 +146,7 @@ class TestOllamaTimeout:
 
     def test_timeout_error_includes_model_and_endpoint(self) -> None:
         """Timeout error message must include model name and endpoint."""
-        with open("providers/ollama_provider.py", "r", encoding="utf-8") as f:
+        with open("providers/ollama_provider.py", encoding="utf-8") as f:
             src = f.read()
         assert "model=" in src
         assert "self._endpoint" in src
@@ -159,7 +154,7 @@ class TestOllamaTimeout:
 
     def test_dual_timeout_configured(self) -> None:
         """Connection and read timeouts should be separate."""
-        with open("providers/ollama_provider.py", "r", encoding="utf-8") as f:
+        with open("providers/ollama_provider.py", encoding="utf-8") as f:
             src = f.read()
         assert "httpx.Timeout" in src
         assert "connect=" in src
@@ -180,7 +175,7 @@ class TestOllamaTimeout:
 
     def test_phase_detection_in_timeout_message(self) -> None:
         """Timeout message should indicate connection vs mid-stream phase."""
-        with open("providers/ollama_provider.py", "r", encoding="utf-8") as f:
+        with open("providers/ollama_provider.py", encoding="utf-8") as f:
             src = f.read()
         assert "mid-stream" in src
         assert "connection/model-load" in src
@@ -194,7 +189,7 @@ class TestOpenAIStreamCompletion:
 
     def test_done_event_not_fired_produces_failure(self) -> None:
         """If done_event never fires, result must NOT be silent success."""
-        with open("services/session_turn_adapter.py", "r", encoding="utf-8") as f:
+        with open("services/session_turn_adapter.py", encoding="utf-8") as f:
             src = f.read()
         # The fix checks done_fired and returns failure if False
         assert "done_fired" in src
@@ -202,28 +197,28 @@ class TestOpenAIStreamCompletion:
 
     def test_finish_reason_logged(self) -> None:
         """finish_reason must be logged from raw final state."""
-        with open("services/session_turn_adapter.py", "r", encoding="utf-8") as f:
+        with open("services/session_turn_adapter.py", encoding="utf-8") as f:
             src = f.read()
         assert "finish_reason=" in src
         assert "Stream terminal state:" in src
 
     def test_openai_finish_reason_none_warning(self) -> None:
         """finish_reason=None from OpenAI should produce a warning."""
-        with open("providers/openai_provider.py", "r", encoding="utf-8") as f:
+        with open("providers/openai_provider.py", encoding="utf-8") as f:
             src = f.read()
         assert "finish_reason=None" in src
         assert "incomplete terminal signal" in src
 
     def test_generic_unexpected_message_removed(self) -> None:
         """'Request ended unexpectedly' generic text should be replaced."""
-        with open("ui/app.py", "r", encoding="utf-8") as f:
+        with open("ui/app.py", encoding="utf-8") as f:
             src = f.read()
         # The fix replaces the generic message with diagnostic detail
         assert "Request ended unexpectedly" not in src
 
     def test_terminal_without_event_has_detail(self) -> None:
         """Terminal-without-event path should include provider/model/state detail."""
-        with open("ui/app.py", "r", encoding="utf-8") as f:
+        with open("ui/app.py", encoding="utf-8") as f:
             src = f.read()
         assert "terminal-without-event" in src
         assert "provider=" in src
@@ -246,7 +241,7 @@ class TestFailLoudDiagnostics:
 
     def test_session_adapter_logs_terminal_state(self) -> None:
         """ProviderTurnAdapter must log full terminal diagnostics."""
-        with open("services/session_turn_adapter.py", "r", encoding="utf-8") as f:
+        with open("services/session_turn_adapter.py", encoding="utf-8") as f:
             src = f.read()
         assert "Stream terminal state:" in src
         assert "done_fired=" in src
@@ -254,14 +249,14 @@ class TestFailLoudDiagnostics:
 
     def test_finish_session_send_logs_cleanup(self) -> None:
         """_finish_session_send must log stream cleanup actions."""
-        with open("ui/app.py", "r", encoding="utf-8") as f:
+        with open("ui/app.py", encoding="utf-8") as f:
             src = f.read()
         assert "finalizing partial stream text" in src
         assert "cancelling empty pending stream" in src
 
     def test_ollama_timeout_message_not_generic(self) -> None:
         """Ollama timeout must NOT use generic message."""
-        with open("providers/ollama_provider.py", "r", encoding="utf-8") as f:
+        with open("providers/ollama_provider.py", encoding="utf-8") as f:
             src = f.read()
         # The old generic pattern
         assert 'ProviderError(f"Ollama request timed out: {exc}")' not in src

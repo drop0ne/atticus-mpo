@@ -339,10 +339,9 @@ class WorkerWindow(tk.Toplevel):
                 if text.strip():
                     self._finalize_turn(text.strip())
 
-            elif not is_streaming and not is_final:
+            elif not is_streaming and not is_final and text.strip():
                 # Seed / meta output
-                if text.strip():
-                    self._render_meta(text.strip())
+                self._render_meta(text.strip())
 
         elif etype == STATUS_CHANGED:
             state_str = str(event.payload.get("state", ""))

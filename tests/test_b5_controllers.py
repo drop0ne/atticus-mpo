@@ -12,25 +12,25 @@ Validates:
 """
 from __future__ import annotations
 
-import pytest
 from dataclasses import replace
+
+import pytest
 
 from core.types import (
     ProgramSettings,
     ProgramState,
     ProviderName,
+    Role,
     SecretStr,
     SessionInfo,
-    Turn,
     Speaker,
-    Role,
-    settings_to_storable_dict,
+    Turn,
     settings_from_dict,
+    settings_to_storable_dict,
 )
+from services.catalog_controller import CatalogController, ProviderCatalogState
 from services.settings_controller import SettingsController
 from services.state_controller import StateController
-from services.catalog_controller import CatalogController, ProviderCatalogState
-
 
 # ── ProgramSettings (rename validation) ────────────────────────────────
 

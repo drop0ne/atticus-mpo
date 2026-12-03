@@ -3,10 +3,10 @@ tests/test_b4_phase_a.py
 Sprint B4 Phase A -- Critical bug fix tests.
 """
 from __future__ import annotations
-from unittest.mock import MagicMock, patch
-import pytest
-from core.types import ProviderName, Speaker, Role, Turn
+
+from core.types import Role
 from services.session_turn_adapter import _context_to_turns
+
 
 class TestContextHydration:
     # NOTE: _context_to_turns() is the LEGACY lossy string-parse path.
@@ -56,7 +56,7 @@ class TestContextHydration:
 class TestStateMachineLock:
     def test_ollama_btn_in_state_lock_source(self) -> None:
         """send_ollama_btn must be in the centralized disable tuple."""
-        with open("ui/app.py", "r", encoding="utf-8") as f:
+        with open("ui/app.py", encoding="utf-8") as f:
             src = f.read()
         assert "send_ollama_btn" in src
         # Must be in the same for-loop tuple as send_openai_btn
@@ -67,7 +67,7 @@ class TestStateMachineLock:
 
     def test_turn_completed_does_not_set_idle(self) -> None:
         """TURN_COMPLETED must NOT trigger _set_run_state(IDLE)."""
-        with open("ui/app.py", "r", encoding="utf-8") as f:
+        with open("ui/app.py", encoding="utf-8") as f:
             lines = f.readlines()
         in_turn_completed = False
         for i, line in enumerate(lines):

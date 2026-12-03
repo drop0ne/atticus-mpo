@@ -89,6 +89,7 @@ from services.conversation_service import ConversationService
 from services.cost_service import CostService
 from services.formatting import format_turn_header
 from services.loop_engine import TurnMetrics
+from services.manual_turn import build_turn_adapter, manual_turn_mission
 from services.orchestrator import TURN_POLICY_DESCRIPTIONS, TurnPolicy
 from services.session_turn_adapter import ProviderTurnAdapter
 from services.transcript_export import TranscriptExportService
@@ -670,14 +671,14 @@ class DualLLMWorkbench(tk.Tk):
         # --- Provider Enable/Disable ---
         prov_frame = ttk.LabelFrame(cp, text="Providers", padding=4)
         prov_frame.grid(row=0, column=0, sticky="ew", pady=(0, 6))
-        for _prov, var, label in (
+        for _prov, enabled_var, label in (
             (ProviderName.OPENAI, self.openai_enabled_var, "OpenAI"),
             (ProviderName.ANTHROPIC, self.anthropic_enabled_var, "Anthropic"),
             (ProviderName.GEMINI, self.gemini_enabled_var, "Gemini"),
             (ProviderName.OLLAMA, self.ollama_enabled_var, "Ollama (local)"),
         ):
             ttk.Checkbutton(
-                prov_frame, text=label, variable=var,
+                prov_frame, text=label, variable=enabled_var,
                 command=self._sync_provider_buttons,
             ).pack(anchor="w")
 
@@ -685,7 +686,7 @@ class DualLLMWorkbench(tk.Tk):
         model_frame = ttk.LabelFrame(cp, text="Active Models", padding=4)
         model_frame.grid(row=1, column=0, sticky="ew", pady=(0, 6))
         self._cp_model_labels: dict[str, ttk.Label] = {}
-        for prov, var in (
+        for prov, model_var in (
             ("OpenAI", self.openai_model_var),
             ("Anthropic", self.anthropic_model_var),
             ("Gemini", self.gemini_model_var),
@@ -694,7 +695,7 @@ class DualLLMWorkbench(tk.Tk):
             row_f = ttk.Frame(model_frame)
             row_f.pack(fill="x", pady=1)
             ttk.Label(row_f, text=f"{prov}:", width=10, anchor="w").pack(side="left")
-            lbl = ttk.Label(row_f, textvariable=var, foreground="#555")
+            lbl = ttk.Label(row_f, textvariable=model_var, foreground="#555")
             lbl.pack(side="left", fill="x", expand=True)
             self._cp_model_labels[prov.lower()] = lbl
 
@@ -1484,19 +1485,7 @@ class DualLLMWorkbench(tk.Tk):
         _start_session_send (manual/bridge-step) and bridge_auto's
         executor factory delegate here.
         """
-        return ProviderTurnAdapter(
-            provider_name=provider,
-            api_key=cfg.key_for(provider),
-            model_id=cfg.model_for(provider),
-            provider_config=cfg.pcfg_for(provider),
-            max_output_tokens=cfg.max_output_tokens,
-            context_turns=cfg.context_turns,
-            stream=cfg.stream,
-            cell_ids=tuple(cfg.active_memory_cells),
-            ollama_timeout_seconds=cfg.ollama_timeout_seconds,
-            seed_turns=seed_turns,
-            profile_ids=cfg.provider_profiles,
-        )
+        return build_turn_adapter(provider, cfg, seed_turns)
 
     def _launch_headless_session(
         self,
@@ -1542,27 +1531,7 @@ class DualLLMWorkbench(tk.Tk):
         # Trace context for this send — captured by WorkerSession.start()
         # and propagated to the daemon thread.
         with bind_trace(session_id=self._svc.session_id, actor="operator"):
-            chunk = WorkChunk(
-                chunk_id=_uuid.uuid4().hex[:12],
-                parent_job_id="manual-send",
-                title=f"Send: {provider.value}",
-                objective=cfg.objective,
-                context="",
-            )
-
-            profile = MissionProfile(
-                profile_id=_uuid.uuid4().hex[:12],
-                goal=cfg.objective,
-                provider=provider.value,
-                model=cfg.model_for(provider),
-                system_prompt=cfg.system_prompt_for(provider),
-                operator_seed_instructions="",
-                settings={
-                    "max_output_tokens": cfg.max_output_tokens,
-                    "context_turns": cfg.context_turns,
-                    "stream": cfg.stream,
-                },
-            )
+            chunk, profile = manual_turn_mission(provider, cfg)
 
             # Typed seed from committed history — preserves speaker
             # identity across providers on the continuity seam.

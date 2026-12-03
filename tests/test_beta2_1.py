@@ -282,6 +282,7 @@ class TestVersionBump:
     def test_app_version_is_b6(self) -> None:
         assert APP_VERSION == "v5.0.1"
 
-    def test_schema_unchanged(self) -> None:
+    def test_schema_matches_release(self) -> None:
         from core.types import SCHEMA_VERSION
-        assert SCHEMA_VERSION == 8
+        from persistence.migrations import CURRENT_VERSION
+        assert SCHEMA_VERSION == CURRENT_VERSION
