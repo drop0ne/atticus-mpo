@@ -29,19 +29,21 @@ CURRENT_VERSION: Final[int] = 9
 
 def _migration_v1(conn: sqlite3.Connection) -> None:
     """Initial schema: sessions + turns + schema_version."""
-    conn.executescript("""
+    conn.execute("""
         CREATE TABLE IF NOT EXISTS schema_version (
             version INTEGER NOT NULL
-        );
-
+        )
+    """)
+    conn.execute("""
         CREATE TABLE IF NOT EXISTS sessions (
             id          TEXT    PRIMARY KEY,
             name        TEXT    NOT NULL,
             objective   TEXT    NOT NULL DEFAULT '',
             created_at  TEXT    NOT NULL,
             updated_at  TEXT    NOT NULL
-        );
-
+        )
+    """)
+    conn.execute("""
         CREATE TABLE IF NOT EXISTS turns (
             id          INTEGER PRIMARY KEY AUTOINCREMENT,
             session_id  TEXT    NOT NULL,
@@ -52,10 +54,9 @@ def _migration_v1(conn: sqlite3.Connection) -> None:
             token_count INTEGER NOT NULL DEFAULT 0,
             plugin_name TEXT,
             FOREIGN KEY (session_id) REFERENCES sessions(id)
-        );
-
-        CREATE INDEX IF NOT EXISTS idx_turns_session ON turns(session_id);
+        )
     """)
+    conn.execute("CREATE INDEX IF NOT EXISTS idx_turns_session ON turns(session_id)")
 
 
 def _migration_v2(conn: sqlite3.Connection) -> None:
@@ -101,7 +102,7 @@ def _migration_v7(conn: sqlite3.Connection) -> None:
     Records major state mutations with correlation context for
     post-incident reconstruction and lineage queries.
     """
-    conn.executescript("""
+    conn.execute("""
         CREATE TABLE IF NOT EXISTS audit_log (
             id              INTEGER PRIMARY KEY AUTOINCREMENT,
             timestamp_utc   TEXT    NOT NULL,
@@ -115,13 +116,12 @@ def _migration_v7(conn: sqlite3.Connection) -> None:
             before_state    TEXT,
             after_state     TEXT,
             detail          TEXT
-        );
-
-        CREATE INDEX IF NOT EXISTS idx_audit_correlation ON audit_log(correlation_id);
-        CREATE INDEX IF NOT EXISTS idx_audit_session ON audit_log(session_id);
-        CREATE INDEX IF NOT EXISTS idx_audit_action ON audit_log(action);
-        CREATE INDEX IF NOT EXISTS idx_audit_timestamp ON audit_log(timestamp_utc);
+        )
     """)
+    conn.execute("CREATE INDEX IF NOT EXISTS idx_audit_correlation ON audit_log(correlation_id)")
+    conn.execute("CREATE INDEX IF NOT EXISTS idx_audit_session ON audit_log(session_id)")
+    conn.execute("CREATE INDEX IF NOT EXISTS idx_audit_action ON audit_log(action)")
+    conn.execute("CREATE INDEX IF NOT EXISTS idx_audit_timestamp ON audit_log(timestamp_utc)")
 
 
 def _migration_v8(conn: sqlite3.Connection) -> None:
@@ -134,7 +134,7 @@ def _migration_v8(conn: sqlite3.Connection) -> None:
     conn.execute(
         "ALTER TABLE sessions ADD COLUMN parent_session_id TEXT"
     )
-    conn.executescript("""
+    conn.execute("""
         CREATE TABLE IF NOT EXISTS stored_memory_cells (
             id                TEXT    PRIMARY KEY,
             session_id        TEXT    NOT NULL,
@@ -142,10 +142,9 @@ def _migration_v8(conn: sqlite3.Connection) -> None:
             content           TEXT    NOT NULL,
             created_at        TEXT    NOT NULL,
             FOREIGN KEY (session_id) REFERENCES sessions(id)
-        );
-
-        CREATE INDEX IF NOT EXISTS idx_smc_session ON stored_memory_cells(session_id);
+        )
     """)
+    conn.execute("CREATE INDEX IF NOT EXISTS idx_smc_session ON stored_memory_cells(session_id)")
 
 
 def _migration_v9(conn: sqlite3.Connection) -> None:
@@ -199,7 +198,7 @@ def get_current_version(conn: sqlite3.Connection) -> int:
 def run_migrations(conn: sqlite3.Connection) -> None:
     """
     Apply all pending migrations up to CURRENT_VERSION.
-    Each migration runs in its own savepoint.
+    Each migration owns a write transaction, including its version update.
     """
     current = get_current_version(conn)
     if current >= CURRENT_VERSION:
@@ -211,7 +210,18 @@ def run_migrations(conn: sqlite3.Connection) -> None:
         if target_version <= current:
             continue
         try:
-            conn.execute("BEGIN")
+            conn.execute("BEGIN IMMEDIATE")
+        except sqlite3.Error as exc:
+            raise MigrationError(
+                f"Could not start migration to v{target_version}", detail=str(exc),
+            ) from exc
+
+        try:
+            # Another opener can finish this migration while we wait for the writer lock.
+            current = get_current_version(conn)
+            if current >= target_version:
+                conn.execute("COMMIT")
+                continue
             migration_fn(conn)
             # Update or insert schema_version
             if conn.execute("SELECT COUNT(*) FROM schema_version").fetchone()[0] == 0:
@@ -221,7 +231,8 @@ def run_migrations(conn: sqlite3.Connection) -> None:
             conn.execute("COMMIT")
             log.info("Applied migration to schema v%d", target_version)
         except sqlite3.Error as exc:
-            conn.execute("ROLLBACK")
+            if conn.in_transaction:
+                conn.execute("ROLLBACK")
             raise MigrationError(
                 f"Migration to v{target_version} failed — database left at v{current}",
                 detail=str(exc),
