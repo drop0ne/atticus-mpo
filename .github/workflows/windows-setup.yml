@@ -1,0 +1,147 @@
+name: Windows setup
+
+on:
+  pull_request:
+    branches: [release-candidate]
+    paths:
+      - .github/workflows/windows-setup.yml
+      - .python-version
+      - install_atticus_windows_requirements.cmd
+      - scripts/setup_windows.py
+      - tests/test_windows_setup.py
+      - pyproject.toml
+
+permissions:
+  contents: read
+
+concurrency:
+  group: windows-setup-${{ github.event.pull_request.number }}
+  cancel-in-progress: true
+
+jobs:
+  installer:
+    runs-on: windows-latest
+    timeout-minutes: 40
+    defaults:
+      run:
+        shell: powershell
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
+        with:
+          path: ATTICUS MPO checkout
+          persist-credentials: false
+      - uses: actions/setup-python@6d4fd22b20465ccc0f7354476588e8df7c9ca0e0
+        with:
+          python-version: '3.15.2'
+          architecture: x64
+
+      - name: Run the installer from outside the checkout
+        id: setup
+        run: |
+          if ($PSVersionTable.PSVersion.Major -ne 5 -or $PSVersionTable.PSVersion.Minor -ne 1) {
+            throw 'Expected Windows PowerShell 5.1.'
+          }
+          $repo = Join-Path $env:GITHUB_WORKSPACE 'ATTICUS MPO checkout'
+          $setup = Join-Path $repo 'install_atticus_windows_requirements.cmd'
+          $venv = Join-Path $repo '.venv'
+          $sentinel = Join-Path $venv 'existing-file.txt'
+          Set-Location -LiteralPath $env:RUNNER_TEMP
+
+          New-Item -ItemType Directory -Path $venv -ErrorAction Stop | Out-Null
+          Set-Content -LiteralPath $sentinel -Value 'preserve'
+          & $setup
+          if ($LASTEXITCODE -eq 0 -or (Get-Content -LiteralPath $sentinel) -ne 'preserve') {
+            throw 'Installer failed to protect a pre-existing directory.'
+          }
+          Remove-Item -LiteralPath $sentinel
+          [IO.Directory]::Delete($venv)
+
+          & $setup
+          if ($LASTEXITCODE -ne 0) { throw 'Default installation failed.' }
+          $python = Join-Path $venv 'Scripts\python.exe'
+          & $python -I -c "import tkinter, PySide6, keyring, importlib.util; assert importlib.util.find_spec('pytest') is None"
+          if ($LASTEXITCODE -ne 0) { throw 'Unexpected default environment.' }
+
+          Set-Content -LiteralPath $sentinel -Value 'reuse'
+          & $setup --dev
+          if ($LASTEXITCODE -ne 0 -or (Get-Content -LiteralPath $sentinel) -ne 'reuse') {
+            throw 'Development setup failed to reuse the environment.'
+          }
+          & $python -I -m pip check
+          if ($LASTEXITCODE -ne 0) { throw 'pip check failed.' }
+
+      - name: Check the Windows guard paths and project gates
+        working-directory: ATTICUS MPO checkout
+        run: |
+          $python = '.\.venv\Scripts\python.exe'
+          $failed = @()
+          & $python -m pytest -q -rs tests/test_windows_setup.py
+          if ($LASTEXITCODE -ne 0) { $failed += 'installer tests' }
+          & $python -m pytest -q -ra
+          if ($LASTEXITCODE -ne 0) { $failed += 'full suite' }
+          & $python -m ruff check .
+          if ($LASTEXITCODE -ne 0) { $failed += 'ruff' }
+          & $python -m mypy .
+          if ($LASTEXITCODE -ne 0) { $failed += 'mypy' }
+          if ($failed) { throw ($failed -join ', ') }
+
+      - name: Install and launch the wheel in a clean environment
+        if: ${{ !cancelled() && steps.setup.outcome == 'success' }}
+        run: |
+          $repo = Join-Path $env:GITHUB_WORKSPACE 'ATTICUS MPO checkout'
+          $work = New-Item -ItemType Directory -Path (Join-Path $env:RUNNER_TEMP 'MPO installed wheel')
+          Set-Location -LiteralPath $work.FullName
+          Remove-Item Env:PYTHONPATH -ErrorAction SilentlyContinue
+          $env:PYTHONNOUSERSITE = '1'
+          & python -m pip wheel --no-deps --wheel-dir . $repo
+          if ($LASTEXITCODE -ne 0) { throw 'Wheel build failed.' }
+          $wheel = (Get-Item '.\atticus-*.whl').FullName
+          & python -m venv wheel-env
+          if ($LASTEXITCODE -ne 0) { throw 'Clean venv creation failed.' }
+          $scripts = Join-Path $work.FullName 'wheel-env\Scripts'
+          $python = Join-Path $scripts 'python.exe'
+          & $python -I -m pip install "$wheel[qt,secure]"
+          if ($LASTEXITCODE -ne 0) { throw 'Wheel install failed.' }
+          & $python -I -m pip check
+          if ($LASTEXITCODE -ne 0) { throw 'Wheel dependency check failed.' }
+          & $python -I -c "import sys, main, ui.qt_workbench, ui.app; from pathlib import Path; assert all(Path(m.__file__).resolve().is_relative_to(sys.prefix) for m in (main, ui.qt_workbench, ui.app))"
+          if ($LASTEXITCODE -ne 0) { throw 'Imports did not come from the installed wheel.' }
+
+          # The pip-generated console executable can start a separate python.exe.
+          # Locate the window in that process tree and close it through WM_CLOSE.
+          Set-Content -LiteralPath 'enter.txt' -Value '' -Encoding ascii
+          foreach ($mode in @('qt', 'tk')) {
+            $options = @{
+              FilePath = Join-Path $scripts 'workbench.exe'
+              WorkingDirectory = $work.FullName
+              RedirectStandardInput = Join-Path $work.FullName 'enter.txt'
+              PassThru = $true
+            }
+            if ($mode -eq 'qt') {
+              $options.FilePath = Join-Path $scripts 'atticus.exe'
+              $options.ArgumentList = '--qt'
+            }
+            $process = Start-Process @options
+            try {
+              $deadline = (Get-Date).AddSeconds(60)
+              $window = $null
+              while (-not $window -and -not $process.HasExited -and (Get-Date) -lt $deadline) {
+                $ids = @($process.Id)
+                $parents = $ids
+                while ($parents.Count) {
+                  $filter = ($parents | ForEach-Object { "ParentProcessId = $_" }) -join ' OR '
+                  $children = Get-CimInstance Win32_Process -Filter $filter
+                  $parents = @($children | ForEach-Object { $_.ProcessId } | Where-Object { $_ -and $_ -notin $ids })
+                  $ids += $parents
+                }
+                $window = Get-Process -Id $ids -ErrorAction SilentlyContinue |
+                  Where-Object { $_.MainWindowTitle -like '*Multi-Provider Orchestrator*' } |
+                  Select-Object -First 1
+                if (-not $window) { Start-Sleep -Milliseconds 250 }
+              }
+              if (-not $window -or -not $window.CloseMainWindow()) { throw "Could not close the $mode workbench." }
+              if (-not $process.WaitForExit(15000) -or $process.ExitCode -ne 0) { throw "$mode shutdown failed." }
+            } finally {
+              if (-not $process.HasExited) { taskkill /PID $process.Id /T /F | Out-Null }
+            }
+          }
