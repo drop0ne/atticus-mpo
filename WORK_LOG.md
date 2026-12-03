@@ -9,6 +9,14 @@ Baseline: v5.0.1
 
 ---
 
+## 2026-12-03 — Windows process working-set diagnostic
+
+- ORCH-20261203-002 / MPO-DEV-208, based on `8cab144aff2c4e80a252eea578f61e159aed5090`. The [Windows run for PR #105](https://github.com/drop0ne/atticus-mpo/actions/runs/47180753390/job/144519035542) completed its wheel checks and reported one full-suite failure. Reading the current process working set returned unavailable.
+- The diagnostic declares the native handle, buffer pointer, structure length and result types for both Windows APIs. On failure it captures each API's error code. Regression tests exercise a positive working set, a missing export, successful fallback and genuine failure. The Windows workflow runs the RSS group separately before the full suite and installed-wheel checks.
+- ChatGPT coding workspace review on CPython 3.15.2 x64, Linux virtual display. The targeted RSS group passed 9 tests. Full pytest passed 1,620 with 28 skips. Ruff, mypy (90 source files) and the whitespace check passed. The corrective PR's Windows workflow records native acceptance. Operator retesting is tracked separately.
+
+---
+
 ## 2026-12-03 — Development governance and packet format 1.3
 
 - ORCH-20261203-003 / MPO-DEV-209. Jake authorized the ChatGPT engineering teammate and designated coding workspace roles. The workspace implemented and reviewed the changes from `release-candidate` at `1fa1501071bb892b0685d5d024d277ddb8988eed`. [Implementation and per-file diff](https://github.com/drop0ne/atticus-mpo/commit/ea07faa71a8da6f7ab13bb16c1f511973fbe2d59) · [PR #104](https://github.com/drop0ne/atticus-mpo/pull/104).
