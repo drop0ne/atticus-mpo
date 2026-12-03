@@ -10,6 +10,7 @@ v4.0.0a1 additions:
 """
 from __future__ import annotations
 
+import math
 import queue
 import threading
 from collections.abc import Sequence
@@ -35,7 +36,7 @@ from core.types import (
     now_iso,
     speaker_for_provider,
 )
-from persistence.sqlite_store import SqliteStore
+from persistence.sqlite_store import AutoTurnReceipt, SqliteStore
 from plugins.registry import get_plugin
 from providers.model_catalog import ModelCatalogService
 from providers.registry import create_provider
@@ -210,11 +211,53 @@ class ConversationService:
             )
         return True
 
+    def commit_auto_draft(self, session_id: str, text: str) -> Turn:
+        """Publish the draft only after it is durable in the selected session."""
+        turn = Turn(speaker=Speaker.USER, role=Role.USER, text=text, session_id=session_id)
+        with self._lock:
+            self._require_auto_session(session_id)
+            self._store.append_turn(session_id, turn)
+            self._remember_turn(turn)
+        return turn
+
+    def commit_auto_response(
+        self, session_id: str, *, run_id: str, turn_number: int, provider: ProviderName,
+        model_id: str, text: str, input_tokens: int | None, output_tokens: int | None,
+        cost_usd: float | None, complete: bool,
+    ) -> Turn | None:
+        """Persist one completion, preserving unknown usage even for a partial response."""
+        if not run_id.strip() or turn_number < 1 or not model_id.strip():
+            raise PersistenceError("Missing Bridge Auto dispatch identity.")
+        if any(n is not None and n < 0 for n in (input_tokens, output_tokens)):
+            raise PersistenceError("Invalid Bridge Auto token count.")
+        if cost_usd is not None and (not math.isfinite(cost_usd) or cost_usd < 0):
+            raise PersistenceError("Invalid Bridge Auto cost estimate.")
+        receipt = AutoTurnReceipt(
+            run_id, turn_number, provider.value, model_id, input_tokens, output_tokens, cost_usd, complete,
+        )
+        turn = Turn(
+            speaker=speaker_for_provider(provider), role=Role.ASSISTANT, text=text,
+            session_id=session_id, token_count=output_tokens or 0, cost_usd=cost_usd or 0.0,
+        ) if text.strip() else None
+        with self._lock:
+            self._require_auto_session(session_id)
+            self._store.append_auto_response(session_id, turn, receipt)
+            if turn is not None:
+                self._remember_turn(turn)
+        return turn
+
+    def _require_auto_session(self, session_id: str) -> None:
+        if not session_id or session_id != self._session_id:
+            raise PersistenceError("The selected Bridge Auto session changed.")
+
+    def _remember_turn(self, turn: Turn) -> None:
+        self._transcript.append(turn)
+        if len(self._transcript) > MAX_TRANSCRIPT_MEMORY:
+            self._transcript = self._transcript[-MAX_TRANSCRIPT_MEMORY:]
+
     def _commit_turn(self, turn: Turn) -> None:
         with self._lock:
-            self._transcript.append(turn)
-            if len(self._transcript) > MAX_TRANSCRIPT_MEMORY:
-                self._transcript = self._transcript[-MAX_TRANSCRIPT_MEMORY:]
+            self._remember_turn(turn)
             sid = self._session_id
         if sid:
             try:

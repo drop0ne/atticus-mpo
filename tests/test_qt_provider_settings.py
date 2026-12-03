@@ -103,3 +103,34 @@ def test_failed_save_retains_draft_for_retry_and_shows_safe_error(parent):
     assert page.connection.text() == ""
     assert save.call_count == 2
     apply.assert_not_called()
+
+
+def test_auto_order_cap_and_stop_phrase_apply_save_cancel(parent):
+    from services.settings_controller import SettingsController
+
+    controller = SettingsController()
+    applied, saved = Mock(wraps=controller.apply_native_draft), Mock()
+    cfg = ProgramSettings(participant_order=("openai", "gemini", "openai"))
+    dialog = ProviderSettingsDialog(cfg, parent, apply=applied, save=saved)
+    page = dialog.execution
+    page.order.setCurrentRow(1)
+    page.earlier.click()
+    page.cap.setText("4")
+    page.stop_phrase.setText("Enough")
+    dialog.apply_button.click()
+    accepted = controller.settings
+    assert accepted.participant_order == ("gemini", "openai", "anthropic", "ollama")
+    assert accepted.max_bridge_turns == 4 and accepted.stop_phrase == "Enough"
+    page.later.click()
+    page.cap.setText("2")
+    dialog.reject()
+    saved.assert_not_called()
+    assert controller.settings == accepted
+    reopened = ProviderSettingsDialog(accepted, parent, apply=applied, save=saved)
+    assert reopened.execution.cap.text() == "4"
+    assert reopened.execution.stop_phrase.text() == "Enough"
+    assert reopened.execution.order.item(0).text() == "gemini"
+    reopened.execution.stop_phrase.clear()
+    reopened.save_button.click()
+    save_draft, = saved.call_args.args
+    assert save_draft.stop_phrase == "" and save_draft.participant_order == accepted.participant_order

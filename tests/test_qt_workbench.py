@@ -36,6 +36,7 @@ def select(window: qt_workbench.QtWorkbench, session_id: str) -> None:
 
 
 class FakeTurns(QObject):
+    auto_active = False
     status = Signal(str)
     changed = Signal()
     busy_changed = Signal(bool)
@@ -284,11 +285,12 @@ def test_menu_commands_share_shortcuts_and_button_availability(app, tmp_path, mo
         actions = [action for menu in window.menuBar().actions() for action in menu.menu().actions()]
         assert {a.objectName() for a in actions} == {
             "session.new", "session.export", "app.quit", "transcript.find", "turn.send",
-            "turn.step", "turn.stop", "settings.edit", "help.about",
+            "turn.step", "turn.auto", "turn.stop", "settings.edit", "help.about",
         }
         assert all(a.shortcut().toString() for a in actions)
         assert pane.send_button.defaultAction() is commands["turn.send"]
         assert pane.step_button.defaultAction() is commands["turn.step"]
+        assert pane.auto_button.defaultAction() is commands["turn.auto"]
         assert pane.export_button.defaultAction() is commands["session.export"]
         assert pane.new_button.defaultAction() is commands["session.new"]
         assert not commands["turn.send"].isEnabled()
@@ -305,6 +307,7 @@ def test_menu_commands_share_shortcuts_and_button_availability(app, tmp_path, mo
         commands["turn.send"].trigger()
         assert window.turns.busy
         assert not pane.send_button.isEnabled()
+        assert not pane.auto_button.isEnabled()
         assert not commands["settings.edit"].isEnabled()
         assert not commands["session.new"].isEnabled()
         assert commands["turn.stop"].isEnabled()
@@ -339,3 +342,83 @@ def test_session_settings_projection_without_widgets(tmp_path):
             assert session.select(first, "second draft") == "first draft"
         finally:
             session.conversation.close()
+
+
+def test_auto_action_uses_session_config_locks_and_restores_controls(app, monkeypatch, tmp_path):
+    from dataclasses import replace
+
+    from PySide6.QtTest import QTest
+
+    class FakeAuto(FakeTurns):
+        def bridge_auto(self, cfg, text):
+            self.sent.append((self.service.session_id, cfg, text))
+            if text == "reject":
+                raise ValueError("Rejected before dispatch")
+            self.busy = True
+            self.busy_changed.emit(True)
+            self.status.emit("ollama · turn 1 of 3")
+
+    monkeypatch.setattr(qt_workbench, "ManualTurns", FakeAuto)
+    cfg = ProgramSettings(enabled_providers=("ollama",), starter_provider=ProviderName.OLLAMA,
+                          ollama_model="fixture", max_bridge_turns=3)
+    with SqliteStore(tmp_path / "auto-actions.db") as store:
+        a = store.new_session("Same", "Objective A")
+        b = store.new_session("Same", "Objective B")
+        window = qt_workbench.QtWorkbench(store, cfg)
+        window.show()
+        window.activateWindow()
+        app.processEvents()
+        select(window, a)
+        pane, commands = window.pane, window.commands
+        assert "ollama" in pane.auto_hint.text() and "3" in pane.auto_hint.text()
+        for policy in ("single", "critique"):
+            window._apply_settings(replace(cfg, turn_policy=policy))
+            assert not pane.auto_button.isEnabled()
+        window._apply_settings(cfg)
+        pane.composer.setPlainText("reject")
+        pane.auto_button.click()
+        assert pane.composer.toPlainText() == "reject" and not window.turns.busy
+        assert "Rejected before dispatch" in window.statusBar().currentMessage()
+        pane.composer.setPlainText("start")
+        pane.composer.setFocus()
+        QTest.keyClick(pane.composer, Qt.Key.Key_B, Qt.KeyboardModifier.ControlModifier |
+                       Qt.KeyboardModifier.ShiftModifier)
+        app.processEvents()
+        assert window.turns.sent[-1] == (a, replace(cfg, objective="Objective A"), "start")
+        assert window.turns.busy and not pane.composer.toPlainText()
+        for action in ("turn.send", "turn.step", "turn.auto", "session.new", "settings.edit"):
+            assert not commands[action].isEnabled()
+        assert commands["turn.stop"].isEnabled()
+        assert window.statusBar().currentMessage() == "ollama · turn 1 of 3"
+        select(window, b)
+        assert window.service.session_id == a
+        commands["turn.stop"].trigger()
+        assert pane.auto_button.isEnabled() and pane.sessions.isEnabled()
+        window.close()
+
+
+def test_close_keeps_session_until_auto_stop_finishes(app, monkeypatch, tmp_path):
+    class StoppingAuto(FakeTurns):
+        stop_count = 0
+
+        def stop(self):
+            self.stop_count += 1
+
+        def finish(self):
+            self.auto_active = self.busy = False
+            self.busy_changed.emit(False)
+
+    monkeypatch.setattr(qt_workbench, "ManualTurns", StoppingAuto)
+    with SqliteStore(tmp_path / "close-auto.db") as store:
+        store.new_session("Close me", "")
+        window = qt_workbench.QtWorkbench(store, ProgramSettings())
+        window.show()
+        window.turns.auto_active = window.turns.busy = True
+        assert not window.close()
+        assert not window.close()
+        assert window.isVisible() and not window.turns.closed
+        assert window.turns.stop_count == 1
+        assert not window.pane.isEnabled() and not window.menuBar().isEnabled()
+        window.turns.finish()
+        app.processEvents()
+        assert window.turns.closed and not window.isVisible()

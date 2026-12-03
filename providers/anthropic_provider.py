@@ -109,8 +109,7 @@ class AnthropicBaseProvider(BaseProvider):
             for block in (message.content or [])
             if getattr(block, "type", "") == "text"
         ).strip()
-        if not text:
-            raise ProviderError("Anthropic returned no text output.")
+        self._last_output_tokens = getattr(getattr(message, "usage", None), "output_tokens", None)
         tokens = (
             getattr(getattr(message, "usage", None), "output_tokens", 0)
             or max(1, len(text) // 4)
@@ -118,6 +117,8 @@ class AnthropicBaseProvider(BaseProvider):
         self._last_input_tokens = getattr(getattr(message, "usage", None), "input_tokens", None)
         self._last_finish_reason = getattr(message, "stop_reason", None)
         log.debug("Anthropic generate: %d tokens, model=%s, finish_reason=%s", tokens, model, self._last_finish_reason)
+        if not text:
+            raise ProviderError("Anthropic returned no text output.")
         return text, tokens
 
     def generate_stream(
@@ -162,6 +163,7 @@ class AnthropicBaseProvider(BaseProvider):
                 full_text = "".join(full).strip()
                 try:
                     final_msg = stream.get_final_message()
+                    self._last_output_tokens = getattr(getattr(final_msg, "usage", None), "output_tokens", None)
                     tokens = getattr(getattr(final_msg, "usage", None), "output_tokens", 0) or 0
                     self._last_input_tokens = getattr(getattr(final_msg, "usage", None), "input_tokens", None)
                     self._last_finish_reason = getattr(final_msg, "stop_reason", None)

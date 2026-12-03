@@ -135,6 +135,7 @@ class OllamaProvider(BaseProvider):
         data = self._post_sync(model, payload)
         content = data.get("message", {}).get("content", "")
         # Ollama returns token counts when available
+        self._last_output_tokens = data.get("eval_count")
         eval_count = data.get("eval_count", 0)
         prompt_count = data.get("prompt_eval_count", 0)
         self._last_input_tokens = prompt_count if prompt_count else None
@@ -161,6 +162,7 @@ class OllamaProvider(BaseProvider):
         on_token: Callable[[str], None],
         on_done: Callable[[str, int], None],
         stop_event: threading.Event,
+        strict_terminal: bool = False,
     ) -> None:
         """Streaming generation via POST /api/chat with NDJSON lines."""
         log.debug("generate_stream: model=%s context_turns=%d  %s", model, context_turns, trace_fields())
@@ -216,10 +218,14 @@ class OllamaProvider(BaseProvider):
                         full_text += text
                         on_token(text)
 
-                    if chunk.get("done", False):
+                    done = chunk.get("done", False)
+                    if strict_terminal and type(done) is not bool:
+                        raise ProviderError("Ollama returned an invalid stream completion flag")
+                    if done:
+                        self._last_output_tokens = chunk.get("eval_count")
                         token_count = chunk.get("eval_count", 0)
                         self._last_input_tokens = chunk.get("prompt_eval_count")
-                        self._last_finish_reason = chunk.get("done_reason", "stop")
+                        self._last_finish_reason = chunk.get("done_reason", None if strict_terminal else "stop")
                         break
                 else:
                     if not stop_event.is_set():
@@ -300,14 +306,17 @@ class OllamaProvider(BaseProvider):
 
         data = self._post_sync(packet.model_id, payload)
         content = data.get("message", {}).get("content", "")
+        self._last_output_tokens = data.get("eval_count")
         eval_count = data.get("eval_count", 0)
         prompt_count = data.get("prompt_eval_count")
         done_reason = data.get("done_reason", "stop")
+        if packet.metadata.get("bridge_auto"):
+            done_reason = data.get("done_reason") if data.get("done") is True else None
 
         return ProviderResult(
             text=content,
             output_tokens=eval_count if eval_count else 0,
-            input_tokens=prompt_count if prompt_count else None,
+            input_tokens=prompt_count,
             finish_reason=done_reason,
         )
 
@@ -337,4 +346,5 @@ class OllamaProvider(BaseProvider):
             on_token=on_token,
             on_done=on_done,
             stop_event=stop_event,
+            strict_terminal=packet.metadata.get("bridge_auto") is True,
         )

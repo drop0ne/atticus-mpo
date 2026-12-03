@@ -34,6 +34,7 @@ from persistence.config_store import (
     load_config,
     save_config,
 )
+from services.bridge_run import validate_auto_turn_limit
 from services.manual_turn import eligible_bridge_providers
 from services.orchestrator import TurnPolicy
 
@@ -125,6 +126,13 @@ class SettingsController:
 
     def _validated_native_draft(self, draft: ProgramSettings) -> ProgramSettings:
         """Validate editable native controls, including intentional zero participants."""
+        validate_auto_turn_limit(draft.max_bridge_turns)
+        if not set(draft.participant_order).issubset({p.value for p in ProviderName}):
+            raise ValueError("Choose known providers for the Bridge Auto order.")
+        if len(set(draft.participant_order)) != len(draft.participant_order):
+            raise ValueError("List each provider only once in the Bridge Auto order.")
+        if draft.stop_phrase and draft.stop_phrase.splitlines() != [draft.stop_phrase]:
+            raise ValueError("Use a single line for the Auto stop phrase.")
         if draft.max_output_tokens < 1 or draft.context_turns < 1:
             raise ValueError("Output token and context turn limits must be positive.")
         if draft.max_spend_usd is not None and (

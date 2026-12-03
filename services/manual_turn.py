@@ -34,6 +34,7 @@ def build_turn_adapter(
         cell_ids=cfg.active_memory_cells,
         ollama_timeout_seconds=cfg.ollama_timeout_seconds,
         seed_turns=seed_turns,
+        system_prompt=cfg.system_prompt_for(provider),
         profile_ids=cfg.provider_profiles,
     )
 

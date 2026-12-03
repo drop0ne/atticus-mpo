@@ -5,7 +5,18 @@
 This file is append-only (new entries at top). It is the project's institutional memory. Every completed sprint, packet, or significant change must be recorded here. See `templates/WORK_LOG_ENTRY_TEMPLATE.md` for the entry format.
 
 Updated: 2026-12-03
-Baseline: v5.1.0b1
+Baseline: v5.1.0b2
+
+---
+
+## 2026-12-03 — Native bounded Bridge Auto
+
+- ORCH-20261203-005 / MPO-DEV-201. Branch `feature/2026-12-03-native-bridge-auto` from `20ba6054470aca0c6cfd856e527038172e91467a`. Build 5.1.0b1 → 5.1.0b2 (prerelease). Tk remains the default. SQLite schema 9, embedded framework v6.4.1-HCII and MPO 1.3 remain in use.
+- The native action starts one bounded WorkerSession in Bridge policy. Its frozen plan validates the starter, ordered participants, initial context, turn cap and spend before committing ordinary input. Every provider receives its own instructions and model, typed seed and prior acknowledged responses.
+- The Qt owner records the authoritative turn, reported usage and model receipt in one SQLite transaction before the worker can advance. Duplicate events cannot repeat a durable write. Failed saves, incomplete responses and unknown spend under a finite limit stop rotation. Close waits for the active request to drain.
+- Workspace technical review covered actual SDK/HTTP payloads, empty billed responses, cancellation, delayed and failed saves, duplicate events, same-named sessions, reopening SQLite, existing Step/Send and legacy workers. The baseline Step/continuity checks passed 37 tests. On the candidate, 19 targeted modules passed 241 tests and the full Linux CPython 3.15.2 suite passed 1,721 with 28 skips. Ruff, mypy (96 source files), pip check, version progression and staged diff checks passed.
+- The initial suite flagged a broad exception handler at thread startup, which was narrowed. A separate run overlapped wheel building and counted a generated second source tree; testing the clean source tree passed with the inventory assertion intact. The wheel was installed outside the checkout, both CLI versions, title and About matched, and both installed desktop launchers opened and exited cleanly.
+- Native Windows CI, physical Windows and credential-backend retest, authorized live-provider checks and release publication have separate evidence. Worker windows are the following increment.
 
 ---
 

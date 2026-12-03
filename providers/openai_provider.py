@@ -157,6 +157,7 @@ class OpenAIBaseProvider(BaseProvider):
             raise _classify(exc) from exc
 
         text = (response.choices[0].message.content or "").strip()
+        self._last_output_tokens = response.usage.completion_tokens if response.usage else None
         tokens = response.usage.completion_tokens if response.usage else max(1, len(text) // 4)
         self._last_input_tokens = response.usage.prompt_tokens if response.usage else None
         self._last_finish_reason = response.choices[0].finish_reason if response.choices else None
@@ -229,6 +230,7 @@ class OpenAIBaseProvider(BaseProvider):
                         full.append(delta)
                         on_token(delta)
                 if chunk.usage:
+                    self._last_output_tokens = chunk.usage.completion_tokens
                     final_tokens = chunk.usage.completion_tokens or 0
                     final_input_tokens = chunk.usage.prompt_tokens
         except Exception as exc:  # DEBT-02: provider SDK boundary — classified via _classify()

@@ -16,6 +16,7 @@ _MENUS = {
     "&Run": (
         ("turn.send", "Send", "Ctrl+Return"),
         ("turn.step", "Bridge Step", "Ctrl+Shift+Return"),
+        ("turn.auto", "Bridge Auto", "Ctrl+Shift+B"),
         ("turn.stop", "Stop", "Escape"),
     ),
     "&Tools": (("settings.edit", "Settings…", "Ctrl+,"),),
@@ -39,11 +40,12 @@ class WorkbenchActions:
     def __getitem__(self, identifier: str) -> QAction:
         return self._actions[identifier]
 
-    def refresh(self, *, active: bool, busy: bool, provider: bool, bridge: bool) -> None:
+    def refresh(self, *, active: bool, busy: bool, provider: bool, bridge: bool, auto: bool) -> None:
         self["session.new"].setEnabled(not busy)
         self["session.export"].setEnabled(active)
         self["settings.edit"].setEnabled(not busy)
         self["transcript.find"].setEnabled(active)
         self["turn.send"].setEnabled(active and not busy and provider)
         self["turn.step"].setEnabled(active and not busy and bridge)
+        self["turn.auto"].setEnabled(active and not busy and auto)
         self["turn.stop"].setEnabled(busy)

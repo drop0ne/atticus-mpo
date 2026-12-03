@@ -4,7 +4,7 @@
 
 ATTICUS MPO is a governed desktop orchestrator for multi-provider AI workflows, built in Python with a native PySide6 session workbench and the full Tkinter orchestration console. For setup, see README.md. It combines typed provider adapters, structured model catalogs, memory-cell prompt compilation, persistence, and guardrails for safe runtime control.
 
-Current baseline: **v5.1.0b1** — Framework: **ATTICUS v6.4.1-HCII**
+Current baseline: **v5.1.0b2** — Framework: **ATTICUS v6.4.1-HCII**
 
 ## Where to read and update documentation
 

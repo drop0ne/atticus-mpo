@@ -40,6 +40,7 @@ from core.types import (
     Speaker,
     Turn,
 )
+from providers.base import MAX_CONTEXT_TURNS, BaseProvider
 from providers.model_catalog import ModelCatalogService, ModelOption
 from providers.registry import create_provider, get_profile_registry
 from services.sampling_resolver import resolve_sampling
@@ -75,10 +76,12 @@ class ProviderTurnAdapter:
         ollama_timeout_seconds: float = 360.0,
         seed_turns: tuple[Turn, ...] = (),
         profile_ids: tuple[str, ...] = (),
+        system_prompt: str = "",
     ) -> None:
         self._provider_name = provider_name
         self._api_key = api_key
-        self._model_id = model_id
+        self._requested_model_id = model_id
+        self._system_prompt = system_prompt
         self._provider_config = provider_config
         self._max_output_tokens = max_output_tokens
         self._context_turns = context_turns
@@ -92,9 +95,21 @@ class ProviderTurnAdapter:
         # cross-provider speaker identity is never collapsed to the
         # default-assistant Speaker.OPENAI.
         self._seed_turns: tuple[Turn, ...] = tuple(seed_turns)
+        self._profile_id = self._resolve_profile_id()
+        profile = get_profile_registry().get_profile(self._profile_id) if self._profile_id else None
+        self._model_id = profile.runtime_model_id if profile and profile.runtime_model_id else model_id
         self._model_option: ModelOption = _CATALOG.get_model_option(
-            provider_name, model_id,
+            provider_name, self._model_id,
         )
+
+    @property
+    def requested_model_id(self) -> str:
+        return self._requested_model_id
+
+    @property
+    def dispatch_model_id(self) -> str:
+        """Model tag used for the wire request, sampling, usage and preflight."""
+        return self._model_id
 
     def _resolve_dispatch_config(self) -> ProviderConfig:
         """Resolve symbolic sampling to numeric and build dispatch config.
@@ -148,18 +163,57 @@ class ProviderTurnAdapter:
         stop_event: threading.Event | None = None,
     ) -> SessionTurnResult:
         """Execute one provider turn synchronously."""
-        log.info(
-            "ProviderTurnAdapter executing: provider=%s model=%s stream=%s  %s",
-            self._provider_name.value, self._model_id, self._stream, trace_fields(),
-        )
+        transcript = list(self._seed_turns) + _context_to_turns(transcript_context, allow_lossy=True)
+        return self._dispatch(system_prompt, transcript, objective, on_chunk, stop_event, typed=False)
+
+    def execute_typed(
+        self,
+        *,
+        history: tuple[Turn, ...],
+        objective: str,
+        on_chunk: Callable[[str], None] | None = None,
+        stop_event: threading.Event | None = None,
+    ) -> SessionTurnResult:
+        """Execute with the worker-owned seed and accepted responses, without role inference."""
+        if len(history) > MAX_CONTEXT_TURNS:
+            return SessionTurnResult(
+                success=False, provider=self._provider_name.value, model_id=self.dispatch_model_id,
+                error=f"Bridge Auto history exceeds the {MAX_CONTEXT_TURNS}-turn provider limit",
+                metrics={"output_tokens_known": False},
+            )
+        transcript = list(history)
+        if self._provider_name in (ProviderName.OLLAMA, ProviderName.GEMINI):
+            # These native chat formats group every assistant under a generic role.
+            # Preserve the role while labelling its data at the wire boundary.
+            transcript = [
+                replace(turn, text=f"[{turn.speaker.value}] {turn.text}")
+                if turn.role == Role.ASSISTANT else turn
+                for turn in history
+            ]
+        return self._dispatch(self._system_prompt, transcript, objective, on_chunk, stop_event, typed=True)
+
+    def _dispatch(
+        self,
+        system_prompt: str,
+        transcript: list[Turn],
+        objective: str,
+        on_chunk: Callable[[str], None] | None,
+        stop_event: threading.Event | None,
+        *,
+        typed: bool,
+    ) -> SessionTurnResult:
+        log.info("Dispatching %s/%s, stream=%s  %s",
+                 self._provider_name.value, self._model_id, self._stream, trace_fields())
+        client: BaseProvider | None = None
         try:
             client = create_provider(
                 self._api_key, self._model_option,
                 ollama_timeout_seconds=self._ollama_timeout_seconds,
             )
-
-            # beta.1.3: Resolve sampling through the mandatory envelope
             dispatch_config = self._resolve_dispatch_config()
+            # The planner selects a bounded seed for Auto. Preserve that seed and
+            # every accepted turn throughout the run instead of silently sliding it.
+            context_turns = max(1, len(transcript)) if typed else self._context_turns
 
             # Compile system prompt with memory cells if configured
             compiled = compile_system_prompt(
@@ -170,84 +224,61 @@ class ProviderTurnAdapter:
             )
             final_system_prompt = compiled.system_prompt
 
-            # Reconstruct transcript as Turn objects for the provider.
-            #
-            # Typed-seed continuity seam: when seed_turns is set, the
-            # committed history is consumed DIRECTLY as typed Turn
-            # records so cross-provider speaker identity is preserved.
-            # The remaining in-session entries (operator seeds, error
-            # markers, current-provider assistant turns) are parsed
-            # through the legacy lossy path with explicit opt-in — they
-            # are all produced by the current running session and do
-            # not carry ambiguous cross-provider speaker identity.
-            seeded = list(self._seed_turns)
-            in_session = _context_to_turns(transcript_context, allow_lossy=True)
-            transcript = seeded + in_session
-            log.debug(
-                "Dispatching to %s with %d context messages "
-                "(seeded=%d, in_session=%d)  %s",
-                self._provider_name.value, len(transcript),
-                len(seeded), len(in_session), trace_fields(),
-            )
-
-            # ── Packet dispatch (Provider Contract Unification Sprint) ──
-            # If the provider implements execute_packet, build a TaskPacket
-            # and dispatch through the canonical packet API. Otherwise
-            # fall through to legacy generate()/generate_stream().
             if self._supports_packet_api(client):
-                resolved_profile = self._resolve_profile_id()
-
-                # Resolve verified daemon model tag from profile, if available.
-                # Falls back to legacy self._model_id when no profile or no
-                # runtime_model_id is set (cloud providers, unverified local).
-                dispatch_model_id = self._model_id
-                if resolved_profile is not None:
-                    profile_obj = get_profile_registry().get_profile(resolved_profile)
-                    if profile_obj is not None and profile_obj.runtime_model_id:
-                        dispatch_model_id = profile_obj.runtime_model_id
-
                 packet = TaskPacket(
                     system_prompt=final_system_prompt,
-                    model_id=dispatch_model_id,
+                    model_id=self._model_id,
                     transcript=tuple(transcript),
                     objective=objective,
                     max_output_tokens=self._max_output_tokens,
-                    context_turns=self._context_turns,
+                    context_turns=context_turns,
                     provider_config=dispatch_config,
                     stream=self._stream,
-                    target_profile=resolved_profile,
-                )
-                log.info(
-                    "Packet dispatch: provider=%s model=%s stream=%s profile=%s  %s",
-                    self._provider_name.value, dispatch_model_id,
-                    self._stream, resolved_profile, trace_fields(),
+                    target_profile=self._profile_id,
+                    metadata={"bridge_auto": True} if typed else {},
                 )
                 if self._stream:
-                    return self._execute_packet_stream(
-                        client, packet, on_chunk, stop_event,
-                    )
-                return self._execute_packet_sync(client, packet)
-
-            # Legacy dispatch path for providers without packet API.
-            if self._stream:
-                return self._execute_stream(
-                    client, final_system_prompt, transcript,
-                    objective, on_chunk, stop_event,
-                    dispatch_config=dispatch_config,
+                    result = self._execute_packet_stream(client, packet, on_chunk, stop_event)
+                else:
+                    result = self._execute_packet_sync(client, packet)
+            elif self._stream:
+                result = self._execute_stream(
+                    client, final_system_prompt, transcript, objective, on_chunk, stop_event,
+                    dispatch_config=dispatch_config, context_turns=context_turns, typed=typed,
                 )
-            return self._execute_sync(
-                client, final_system_prompt, transcript, objective,
-                dispatch_config=dispatch_config,
-            )
+            else:
+                result = self._execute_sync(
+                    client, final_system_prompt, transcript, objective,
+                    dispatch_config=dispatch_config, context_turns=context_turns,
+                )
+
+            if typed:
+                # Provider SDKs expose different natural-stop values. A fallback
+                # token estimate or an absent terminal signal cannot authorize
+                # another paid turn.
+                reason = (result.finish_reason or "").lower().removeprefix("finishreason.")
+                measured = _measured_tokens(client._last_output_tokens)
+                result = replace(
+                    result, input_tokens=_measured_tokens(
+                        result.input_tokens if result.input_tokens is not None else getattr(client, "_last_input_tokens", None)
+                    ),
+                    output_tokens=measured if measured is not None else 0,
+                    complete=result.success and reason in {"stop", "end_turn", "stop_sequence"},
+                    metrics={**result.metrics, "output_tokens_known": measured is not None},
+                )
+            return result
 
         except Exception as exc:  # DEBT-02: provider turn execution boundary
             log.error(
                 "ProviderTurnAdapter failed (%s/%s): %s  %s",
                 self._provider_name.value, self._model_id, exc, trace_fields(),
             )
+            measured = _measured_tokens(client._last_output_tokens) if client is not None and typed else None
+            inputs = _measured_tokens(getattr(client, "_last_input_tokens", None)) if typed else None
             return SessionTurnResult(
-                success=False,
+                success=False, complete=False, input_tokens=inputs, output_tokens=measured or 0,
                 error=f"{type(exc).__name__}: {exc}",
+                metrics={"output_tokens_known": measured is not None} if typed else {},
                 provider=self._provider_name.value,
                 model_id=self._model_id,
             )
@@ -262,10 +293,10 @@ class ProviderTurnAdapter:
         stop_event: threading.Event | None,
         *,
         dispatch_config: ProviderConfig,
+        context_turns: int,
+        typed: bool,
     ) -> SessionTurnResult:
         """Streaming execution path with deep stop propagation."""
-        from providers.base import BaseProvider
-
         assert isinstance(client, BaseProvider)
 
         full_text = ""
@@ -292,7 +323,7 @@ class ProviderTurnAdapter:
                 transcript=transcript,
                 objective=objective,
                 max_output_tokens=self._max_output_tokens,
-                context_turns=self._context_turns,
+                context_turns=context_turns,
                 provider_config=dispatch_config,
                 on_token=_on_token,
                 on_done=_on_done,
@@ -318,7 +349,7 @@ class ProviderTurnAdapter:
                 model_id=self._model_id,
             )
 
-        done_fired = done_event.wait(timeout=300.0)
+        done_fired = done_event.is_set() if typed else done_event.wait(timeout=300.0)
 
         # B4 Hotfix (P2): Log raw finish state for diagnostics
         input_tok = getattr(client, "_last_input_tokens", None)
@@ -392,8 +423,6 @@ class ProviderTurnAdapter:
     @staticmethod
     def _supports_packet_api(client: object) -> bool:
         """Check if the provider implements execute_packet (not just the stub)."""
-        from providers.base import BaseProvider
-
         if not isinstance(client, BaseProvider):
             return False
         # The default BaseProvider.execute_packet raises NotImplementedError.
@@ -421,8 +450,6 @@ class ProviderTurnAdapter:
         packet: TaskPacket,
     ) -> SessionTurnResult:
         """Non-streaming packet dispatch path."""
-        from providers.base import BaseProvider
-
         assert isinstance(client, BaseProvider)
         result = client.execute_packet(packet)
 
@@ -434,7 +461,7 @@ class ProviderTurnAdapter:
             output_tokens=result.output_tokens,
             input_tokens=result.input_tokens,
             provider=self._provider_name.value,
-            model_id=self._model_id,
+            model_id=packet.model_id,
             finish_reason=result.finish_reason,
             complete=is_complete,
         )
@@ -447,8 +474,6 @@ class ProviderTurnAdapter:
         stop_event: threading.Event | None,
     ) -> SessionTurnResult:
         """Streaming packet dispatch path."""
-        from providers.base import BaseProvider
-
         assert isinstance(client, BaseProvider)
 
         full_text = ""
@@ -478,7 +503,7 @@ class ProviderTurnAdapter:
                     output_tokens=token_count,
                     error="Cancelled mid-stream",
                     provider=self._provider_name.value,
-                    model_id=self._model_id,
+                    model_id=packet.model_id,
                     cancelled=True,
                 )
             raise
@@ -491,7 +516,7 @@ class ProviderTurnAdapter:
                 output_tokens=token_count,
                 error="Cancelled mid-stream" if cancelled else "Provider stream ended without completion",
                 provider=self._provider_name.value,
-                model_id=self._model_id,
+                model_id=packet.model_id,
                 cancelled=cancelled,
             )
 
@@ -504,7 +529,7 @@ class ProviderTurnAdapter:
             output_tokens=token_count,
             input_tokens=client._last_input_tokens,
             provider=self._provider_name.value,
-            model_id=self._model_id,
+            model_id=packet.model_id,
             finish_reason=finish_reason,
             complete=is_complete,
         )
@@ -519,10 +544,9 @@ class ProviderTurnAdapter:
         objective: str,
         *,
         dispatch_config: ProviderConfig,
+        context_turns: int,
     ) -> SessionTurnResult:
         """Non-streaming execution path."""
-        from providers.base import BaseProvider
-
         assert isinstance(client, BaseProvider)
 
         text, tokens = client.generate(
@@ -531,7 +555,7 @@ class ProviderTurnAdapter:
             transcript=transcript,
             objective=objective,
             max_output_tokens=self._max_output_tokens,
-            context_turns=self._context_turns,
+            context_turns=context_turns,
             provider_config=dispatch_config,
         )
 
@@ -549,6 +573,11 @@ class ProviderTurnAdapter:
             finish_reason=finish_reason,
             complete=is_complete,
         )
+
+
+def _measured_tokens(value: object) -> int | None:
+    """Reject malformed or absent SDK usage instead of estimating billable tokens."""
+    return value if type(value) is int and value >= 0 else None
 
 
 def adapt_typed(turns: tuple[Turn, ...]) -> list[Turn]:

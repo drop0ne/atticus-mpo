@@ -1,8 +1,8 @@
 # ATTICUS MPO
 
-ATTICUS is a governed desktop orchestrator for multi-provider AI workflows. It lets an operator run individual or bridged conversations across OpenAI, Anthropic, Gemini and local Ollama, reload SQLite sessions, and compile provider prompts from memory cells. The PySide6 workbench supports manual sends and single-step provider rotation. The original desktop console also supports Bridge Auto, worker windows and speech.
+ATTICUS is a governed desktop orchestrator for multi-provider AI workflows. It lets an operator run individual or bridged conversations across OpenAI, Anthropic, Gemini and local Ollama, reload SQLite sessions, and compile provider prompts from memory cells. The PySide6 workbench supports manual sends, single-step rotation and bounded Bridge Auto conversations. The original desktop console also supports worker windows and speech.
 
-**Application build** v5.1.0b1 · **Embedded framework** ATTICUS v6.4.1-HCII · **SQLite schema** v9. Development targets the `release-candidate` branch.
+**Application build** v5.1.0b2 · **Embedded framework** ATTICUS v6.4.1-HCII · **SQLite schema** v9. Development targets the `release-candidate` branch.
 
 ## Documentation
 
@@ -60,7 +60,9 @@ python3.15 -m venv .venv
 
 An installed console script also accepts `atticus --qt` or `workbench --qt`. The Qt extra installs the PySide6 modules used by the workbench.
 
-Select a saved session or create one. **Send** uses the provider selected in the workbench. **Bridge Step** starts with the configured starter and rotates through eligible providers. It can continue a saved conversation with the composer empty. Both operations use the selected session's objective and memory pack. Markdown export includes that session's saved, visible turns regardless of the display filter.
+Select a saved session or create one. **Send** uses the provider selected in the workbench. **Bridge Step** starts with the configured starter and rotates through eligible providers. It can continue a saved conversation with the composer empty. These operations use the selected session's objective and memory pack. For **Bridge Auto**, open **Tools → Settings** and choose the participants, starter, order and turn limit (1–50). Auto requires Bridge policy. Enter a first message, or leave the composer empty to continue a saved conversation. Each run begins with the configured starter. Stop interrupts the current request. A completed turn containing a standalone configured stop phrase or `[[DONE]]` ends the run. A finite spend limit uses reported usage and estimated prices. A single request can exceed it before usage arrives.
+
+Markdown export includes that session's saved, visible turns regardless of the display filter.
 
 Open Settings to configure providers, model IDs, credentials, prompts and turn options. **Apply** uses your edits for the current run. **Save** writes the settings through ATTICUS's existing configuration and credential stores for use after restart. A blank key field keeps the configured key. If a save reports a problem, keep the dialog open to correct it and retry.
 

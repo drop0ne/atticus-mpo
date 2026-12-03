@@ -51,14 +51,15 @@ from core.events import (
     SESSION_STARTED,
     STATUS_CHANGED,
     TURN_COMPLETED,
+    TURN_STARTED,
     SessionEvent,
 )
 from core.logging_config import get_logger
 from core.profiles import MissionProfile
 from core.results import MissionResult
-from core.session_executor import SessionTurnExecutor
+from core.session_executor import SessionTurnExecutor, SessionTurnResult, TypedTurnExecutor
 from core.trace_context import current_trace, reset_trace, set_trace, trace_fields
-from core.types import Turn
+from core.types import ProviderName, Role, Speaker, Turn
 from core.work_chunk import WorkChunk
 
 # Type alias: given a provider name string, returns an executor for that provider
@@ -74,6 +75,7 @@ log = get_logger("session")
 
 # ── Stub loop configuration ─────────────────────────────────────────────
 
+_SAVE_ACK_TIMEOUT = 30.0  # seconds; loss of the owner must terminate the run
 _STUB_STEPS = 5
 _STUB_STEP_DELAY = 0.05  # seconds — fast for tests
 _PAUSE_POLL_INTERVAL = 0.02  # poll interval while paused
@@ -137,6 +139,7 @@ class WorkerSession:
         turn_interceptor: TurnInterceptor | None = None,
         *,
         seed_turns: tuple[Turn, ...] | None = None,
+        typed_executor_factory: Callable[[str], TypedTurnExecutor] | None = None,
     ) -> None:
         self._session_id: str = uuid.uuid4().hex[:12]
         self._chunk = chunk
@@ -145,6 +148,20 @@ class WorkerSession:
         self._executor_factory = executor_factory
         self._cost_estimator = cost_estimator
         self._turn_interceptor = turn_interceptor
+        self._typed_executor_factory = typed_executor_factory
+        if typed_executor_factory is not None:
+            if (not profile.autonomous or not profile.provider_rotation
+                    or type(profile.max_auto_turns) is not int
+                    or not 1 <= profile.max_auto_turns <= 50):
+                raise ValueError("Typed Auto requires an ordered rotation and a turn limit of 1-50")
+            for provider in profile.provider_rotation:
+                ProviderName(provider)
+            if (executor is not None or executor_factory is not None
+                    or turn_interceptor is not None or profile.max_transcript_depth):
+                raise ValueError("Typed Auto requires an exclusive, uncompressed execution path")
+        self._save_condition = threading.Condition()
+        self._awaiting_save: tuple[int, str] | None = None
+        self._save_outcome: tuple[bool, str] | None = None
 
         self._state = SessionState.CREATED
         self._state_lock = threading.Lock()
@@ -166,10 +183,10 @@ class WorkerSession:
         # continuity seam.  Populated directly from typed input without
         # routing through any string-parsing path; preserves per-turn
         # speaker identity across providers on the manual-send path.
-        # The worker thread loop body (_run/_run_real/_run_stub) does NOT
-        # read this field — it is consumed exclusively by the executor
-        # which is constructed with the same seed_turns tuple.
-        self._seed_turns: tuple[Turn, ...] = tuple(seed_turns) if seed_turns else ()
+        # In acknowledged Auto, the worker owns the seed and each durable
+        # turn. Keep caller-owned mutable Turn instances outside that snapshot.
+        self._seed_turns = tuple(_dc_replace(turn) for turn in seed_turns or ())
+        self._accepted_turns: list[Turn] = []
 
         # Terminal result — set once on completion
         self._result: MissionResult | None = None
@@ -199,7 +216,7 @@ class WorkerSession:
         ``__init__`` via ``seed_turns=``.  Preserves per-turn speaker
         identity for the manual-send continuity seam.
         """
-        return self._seed_turns
+        return tuple(_dc_replace(turn) for turn in self._seed_turns)
 
     # ── Public API ────────────────────────────────────────────────────
 
@@ -249,6 +266,20 @@ class WorkerSession:
         """Request cancellation.  The session will terminate into DISCARDED."""
         self._cancel.set()
         self._interrupt.set()  # also interrupt to break out of any wait
+        with self._save_condition:
+            self._save_condition.notify_all()
+
+    def acknowledge_turn(
+        self, run_id: str, turn_number: int, provider: str, *, saved: bool, stop_reason: str = "",
+    ) -> bool:
+        """Accept one durable owner decision for the exact pending completion."""
+        with self._save_condition:
+            if (run_id != self._session_id or self._awaiting_save != (turn_number, provider)
+                    or self._save_outcome is not None or self._cancel.is_set()):
+                return False
+            self._save_outcome = (saved, stop_reason)
+            self._save_condition.notify_all()
+            return True
 
     def drain_events(self) -> list[SessionEvent]:
         """Return all queued events without blocking."""
@@ -299,7 +330,8 @@ class WorkerSession:
             self._set_state(SessionState.RUNNING)
             self._emit_status_changed(SessionState.RUNNING)
 
-            if self._executor is not None or self._executor_factory is not None:
+            if (self._executor is not None or self._executor_factory is not None
+                    or self._typed_executor_factory is not None):
                 self._run_real()
             else:
                 self._run_stub()
@@ -339,7 +371,8 @@ class WorkerSession:
         during the rotation cycle.
         """
         # Pre-flight: need at least one executor source
-        if self._executor is None and self._executor_factory is None:
+        if (self._executor is None and self._executor_factory is None
+                and self._typed_executor_factory is None):
             error_msg = "No executor or executor_factory provided"
             self._set_state(SessionState.FAILED)
             self._emit_status_changed(SessionState.FAILED)
@@ -362,13 +395,15 @@ class WorkerSession:
 
         # ── Seed instruction ─────────────────────────────────────
         seed = self._profile.operator_seed_instructions
-        if seed:
+        if seed and self._typed_executor_factory is None:
             self._transcript.append(f"[operator seed] {seed}")
             self._emit(OUTPUT_CHUNK, {
                 "text": f"[operator seed] {seed}",
                 "step": 0, "total_steps": 1,
             })
 
+        stop_reason = ""
+        output_usage_known = True
         turn_count = 0
         total_output_tokens = 0
         rotation = self._profile.provider_rotation
@@ -381,6 +416,27 @@ class WorkerSession:
             if self._cancel.is_set():
                 self._handle_cancel()
                 return
+
+            if self._typed_executor_factory is not None:
+                # Native Auto advances the same bounded worker rotation only
+                # after its owner has durably resolved the preceding result.
+                provider = rotation[turn_count % len(rotation)]
+                adapter = self._typed_executor_factory(provider)
+                result, stop_reason = self._acknowledged_turn(adapter, provider, turn_count + 1)
+                if self._cancel.is_set() or result.cancelled:
+                    self._handle_cancel()
+                    return
+                turn_count += 1
+                total_output_tokens += result.output_tokens
+                if result.metrics.get("output_tokens_known") is False:
+                    output_usage_known = False
+                last_provider, last_model = result.provider, result.model_id
+                if stop_reason:
+                    break
+                if turn_count == max_turns:
+                    stop_reason = "Turn limit reached"
+                    break
+                continue
 
             # ── Interrupt check (Request Pause) ──────────────────
             if self._interrupt.is_set():
@@ -495,8 +551,8 @@ class WorkerSession:
             )
 
             # D132: Emit TURN_COMPLETED for incremental persistence —
-            # the parent commits this turn to the DB before the next
-            # provider turn begins.
+            # legacy consumers persist asynchronously. Acknowledged Auto
+            # resolves this event through its durable owner before advancing.
             self._emit(TURN_COMPLETED, {
                 "text": result.text,
                 "provider": result.provider,
@@ -681,6 +737,10 @@ class WorkerSession:
             f"({last_provider}/{last_model}): "
             f"{total_output_tokens} total output tokens"
         )
+        if self._typed_executor_factory is not None:
+            usage = (f"{total_output_tokens} output tokens" if output_usage_known
+                     else "total output usage unavailable")
+            report = f"{stop_reason}. Recorded {turn_count} turn(s); {usage}."
         self._transcript.append(report)
 
         self._result = MissionResult(
@@ -694,7 +754,7 @@ class WorkerSession:
             report=report,
             metrics={
                 "turns_completed": turn_count,
-                "output_tokens": total_output_tokens,
+                "output_tokens": total_output_tokens if output_usage_known else None,
                 "input_tokens": result.input_tokens if turn_count > 0 else None,
                 "provider": last_provider,
                 "model_id": last_model,
@@ -705,6 +765,95 @@ class WorkerSession:
         self._emit_status_changed(SessionState.COMPLETED)
         self._emit(COMPLETED, {"report": report})
         log.info("Session completed: turns=%d tokens=%d  %s", turn_count, total_output_tokens, trace_fields())
+
+    def _acknowledged_turn(
+        self, adapter: TypedTurnExecutor, provider: str, number: int,
+    ) -> tuple[SessionTurnResult, str]:
+        """Dispatch typed history once and await the owner-thread save outcome."""
+        model = adapter.dispatch_model_id
+        identity: dict[str, object] = {
+            "provider": provider, "model_id": model, "turn_number": number,
+            "step": number, "total_steps": self._profile.max_auto_turns,
+        }
+        if not model:
+            raise ValueError("Missing resolved Auto model")
+        self._emit(TURN_STARTED, identity)
+        preview: list[str] = []
+
+        def on_chunk(chunk: str) -> None:
+            preview.append(chunk)
+            self._emit(OUTPUT_CHUNK, {**identity, "text": chunk, "streaming": True,
+                                      "chunk_number": len(preview)})
+
+        if self._cancel.is_set():
+            return SessionTurnResult(success=False, cancelled=True), ""
+        try:
+            result = adapter.execute_typed(
+                history=tuple(_dc_replace(turn) for turn in (*self._seed_turns, *self._accepted_turns)),
+                objective=self._chunk.objective or self._profile.goal,
+                on_chunk=on_chunk, stop_event=self._cancel,
+            )
+            if not isinstance(result, SessionTurnResult):
+                raise ValueError("Missing terminal provider response")
+            if (result.provider, result.model_id) != (provider, model):
+                raise ValueError("Terminal response identity differs from dispatch")
+        except Exception as exc:  # SDK boundary: preserve any already streamed, attributed partial.
+            result = SessionTurnResult(
+                success=False, provider=provider, model_id=model, complete=False,
+                error=str(exc) or type(exc).__name__, metrics={"output_tokens_known": False},
+            )
+        cancelled = result.cancelled or self._cancel.is_set()
+        terminal_text = result.text if result.text.strip() else ""
+        text = terminal_text or "".join(preview)
+        error = result.error or ("Provider turn failed" if not result.success and not cancelled else "")
+        if not terminal_text and not cancelled and not error:
+            error = "Missing terminal provider text"
+        complete = bool(result.complete and not cancelled and not error)
+        payload = {
+            **identity, "text": text, "output_tokens": result.output_tokens,
+            "input_tokens": result.input_tokens, "finish_reason": result.finish_reason,
+            "complete": complete, "error": error, "cancelled": cancelled,
+            "output_tokens_known": result.metrics.get("output_tokens_known", True),
+        }
+        # A provider can bill for an empty answer. The owner still resolves the
+        # usage receipt, without fabricating a blank transcript message.
+        saved, stop = self._confirm_save(payload, number, provider)
+        if saved and text.strip():
+            self._accepted_turns.append(Turn(
+                Speaker(provider), Role.ASSISTANT, text, token_count=result.output_tokens,
+            ))
+            self._transcript.append(text)
+        if error and not cancelled:
+            raise RuntimeError(error)
+        if not complete:
+            return result, stop or f"Incomplete response ({result.finish_reason or 'interrupted'})"
+        markers = {"[[DONE]]", self._profile.stop_phrase.strip()} - {""}
+        if any(line.strip() in markers for line in text.splitlines()):
+            return result, stop or "Stop phrase reached"
+        return result, stop
+
+    def _confirm_save(
+        self, payload: dict[str, object], number: int, provider: str,
+    ) -> tuple[bool, str]:
+        with self._save_condition:
+            self._awaiting_save = (number, provider)
+            self._save_outcome = None
+            try:
+                self._emit(TURN_COMPLETED, payload)
+                received = self._save_condition.wait_for(
+                    lambda: self._save_outcome is not None or self._cancel.is_set(),
+                    timeout=_SAVE_ACK_TIMEOUT,
+                )
+                if not received:
+                    raise RuntimeError("Turn save acknowledgement timed out; durable status unresolved")
+                if self._save_outcome is None:
+                    return False, "Stopped by operator"
+                saved, reason = self._save_outcome
+                if not saved:
+                    raise RuntimeError(reason or "Required turn save failed")
+                return True, reason
+            finally:
+                self._awaiting_save = None
 
     def _run_stub(self) -> None:
         """Stubbed simulation loop (Phase 1 preserved).
@@ -808,7 +957,8 @@ class WorkerSession:
             success=False,
             discarded=True,
             transcript=tuple(self._transcript),
-            report="Session cancelled and discarded by operator.",
+            report=("Bridge Auto stopped by operator." if self._typed_executor_factory is not None
+                    else "Session cancelled and discarded by operator."),
         )
 
     def _handle_interrupt(self) -> bool:

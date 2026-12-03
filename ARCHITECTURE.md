@@ -4,7 +4,7 @@
 
 ATTICUS is a governed multi-provider AI orchestrator with two desktop entry paths during the PySide6 migration. The architecture is intentionally layered and flat to keep imports predictable, testing practical, and provider logic separate from UI code.
 
-Application build **v5.1.0b1** · SQLite schema **9** · Embedded framework **ATTICUS v6.4.1-HCII**. The MPO development packet specification remains 1.3.
+Application build **v5.1.0b2** · SQLite schema **9** · Embedded framework **ATTICUS v6.4.1-HCII**. The MPO development packet specification remains 1.3.
 
 ---
 
@@ -214,9 +214,18 @@ In Qt, `ManualTurns` projects the active worker's busy state into actions. This 
 | `session.new`, `settings.edit` | Available while idle. |
 | `turn.send` | Requires a selected session and an enabled provider while idle. The dispatch path validates credentials, model and budget. |
 | `turn.step` | Requires an idle, selected session under a compatible turn policy. Registered commands run locally. Ordinary turns validate eligible participants, starter and budget before consuming input. |
+| `turn.auto` | Requires an idle, selected session in Bridge policy. The planner validates each enabled provider before the ordinary draft is saved. |
 | `turn.stop` | Available while a worker is active. Session switching is locked during the request. |
 | `transcript.find`, `session.export` | Operate on the selected conversation. |
 | `app.quit`, `help.about` | Close the desktop or display its build identity. |
+
+### Bounded native Bridge Auto
+
+The native action constructs one `BridgeRunPlan` for the selected session. The plan freezes the configured history window and the provider-specific adapters. It orders enabled participants by the saved order, appends other enabled providers in enum order and rotates to the starter. The hard cap is 50 turns. The planner rejects a context and turn limit that together exceed the provider history bound.
+
+`WorkerSession` executes the rotation. Each request receives the selected seed and typed responses from previously acknowledged turns. The adapter applies the provider’s own prompt, resolved dispatch model and sampling policy. The Qt consumer checks the run, turn and provider identity, renders stream previews and saves authoritative terminal text on the database-owning thread.
+
+The SQLite transaction updates usage totals, records the response if it has text and writes an idempotency receipt to the existing audit table. That receipt includes the model, completion status and nullable usage fields. The worker waits for acknowledgement before advancing. A failed save, unresolved boundary, incomplete response, Stop, completed stop marker, turn cap or exhausted finite budget ends the rotation. Cloud spend checks use estimated prices and reported usage. A single request can overshoot the budget before the owner receives its result.
 
 ## Transcript Management
 
