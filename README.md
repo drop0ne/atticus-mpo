@@ -22,7 +22,7 @@ For a public guide to the code, release records and contributor instructions, se
 - **Sampling safety envelope** — resolver-based parameter enforcement
 - **Observability spine** — ComponentInfo registry, IntrospectionService, debug snapshots, ambient trace context
 - **Environment diagnostics** from Help → Environment… to verify interpreter, venv, pip, and packages
-- **Governed development process** — four-layer multi-model orchestration pipeline with single-writer discipline
+- **Governed development process** — Jake sets scope and makes release decisions, the ChatGPT teammate prepares packets, and the designated ChatGPT coding workspace is the sole repository writer.
 
 ---
 
@@ -128,13 +128,13 @@ Full details in `KNOWN_ISSUES.md`.
 
 ## Development Process
 
-ATTICUS uses a four-layer multi-model orchestration pipeline with strict role separation. See:
+Jake directs development through a ChatGPT engineering teammate and a designated coding workspace. The teammate prepares source-grounded work packets. The workspace implements the authorized scope and records tests, diff review and acceptance evidence.
 
 | Document | Purpose |
 |----------|---------|
 | `INDEX.md` | **Start here** — master entry point, doc map, role table |
 | `DEV_LIFECYCLE.md` | Engineering rules, gates, protected surfaces |
-| `ORCHESTRATION.md` | Multi-model governance, packet schema, review pipeline |
+| `ORCHESTRATION.md` | Development governance, packet schema and review process |
 | `ROADMAP.md` | Current status, backlog, deferred tracks |
 | `KNOWN_ISSUES.md` | Open debt, test failures, verification gaps |
 | `ARCHITECTURE.md` | Code structure, layers, runtime flow |

@@ -1,128 +1,62 @@
-# ORCH-YYYYMMDD-###
+# MPO development packet template
 
-Status: DRAFT
-Packet Class: bugfix | feature | refactor | test | docs | infra
-Repo: drop0ne/atticus-mpo
-Base Branch: release/stable
-Target Branch: <class>/<date>-<slug>
+Copy this illustrative draft, assign the real ORCH ID and replace the sample scope, role identities and pinned base with the actual assignment. The SHA below identifies a historical repository revision. The draft records no approval, execution or audit.
 
----
+[Signal Intake]
 
-## Orchestration Metadata
+Example request for a documentation-only correction. Cite the operator’s actual request and relevant code, test or document when preparing a live packet.
 
-```
-MPO_SPEC_VERSION: 1.1
-PACKET_ID: ORCH-YYYYMMDD-###
-REPO: drop0ne/atticus-mpo
-BASE_BRANCH: release/stable
-TARGET_BRANCH: <branch>
-TASK_CLASS: bugfix | feature | refactor | test | docs | infra
-OPERATOR: Jake
+[Plan & DoD]
 
-CTRL_ROLE_ID: ATTICUS-CTRL-NODE
-CTRL_SURFACE: chatgpt
-STRAT_ROLE_ID: ATTICUS-STRAT-NODE
-STRAT_SURFACE: gemini-browser
-IMPL_ROLE_ID: ATTICUS-IMPL-NODE
-IMPL_SURFACE: claude-desktop-app | cowork
-BUILD_ROLE_ID: ATTICUS-BUILD-NODE
-BUILD_SURFACE: claude-code
+Resolve the default branch and base SHA, compare the install guidance with the entry point, and check the updated links. Record the proposed change, expected failure modes and how to reverse it.
 
-WRITER_OF_RECORD: Claude Code
-WRITER_IDENTITY: claude-code-local
-IDE_SURFACE: visual-studio-2026
-REPO_WRITE_ALLOWED: true (for ATTICUS-BUILD-NODE only)
+[Execution]
 
-CONSENSUS_STATUS: DRAFT
-CONSENSUS_OVERRIDE: none
-LAST_REVIEWER: <model_name>
-NEXT_REVIEWER: <model_name>
+ORCHESTRATION_METADATA
 
-SCOPE_LOCK:
-  IN_SCOPE: ...
-  OUT_OF_SCOPE: ...
-```
+- MPO_SPEC_VERSION: 1.3
+- PACKET_ID: ORCH-20000101-001
+- REPO: drop0ne/atticus-mpo
+- BASE_BRANCH: release-candidate
+- BASE_COMMIT: 1fa1501071bb892b0685d5d024d277ddb8988eed
+- TARGET_BRANCH: docs/example-launch-guidance
+- TASK_CLASS: docs
+- OPERATOR: Jake
+- CONSENSUS_STATUS: DRAFT
+- WRITER_OF_RECORD: Designated ChatGPT coding workspace (example)
+- TEAMMATE_OF_RECORD: ChatGPT engineering teammate chat (example)
+- OPERATOR_APPROVAL_SOURCE: Pending. Example packet only.
 
----
+LAST_REVIEW_NOTE
 
-## Objective
+- reviewer: ChatGPT engineering teammate (example assignment)
+- assessment: Pending source review.
 
-<Single concrete objective in 1–3 sentences.>
+CONSENSUS_LEDGER
 
----
+- ChatGPT: Draft prepared as an example. Teammate review pending.
+- Workspace: Receipt and pinned-base preflight pending.
+- Operator: Scope approval pending.
 
-## Problem Statement
+BUILDER_PACKET
 
-<What is broken, missing, or suboptimal. Evidence only — no speculation.>
+- objective: Clarify which desktop entry point a contributor should use.
+- files_expected_to_change: README.md
+- acceptance_criteria: The launch guide identifies the correct entry point and its referenced path resolves at the reviewed revision.
+- in_scope: The launch paragraph and its repository link.
+- out_of_scope: Runtime, packaging, provider behavior and release.
+- verification_evidence: Pending. Record command or inspection, revision and actual result.
+- acceptance_evidence: Pending. Map each criterion to observed evidence.
+- post_build_audit: Pending. Record reviewer identity, reviewed commit or diff, findings and disposition.
 
----
+[Verification]
 
-## Proposed Fix
+Record the commands actually run, environment, counts and skipped or blocked checks. Keep evidence of a workspace check separate from an operator retest.
 
-<What the fix is and how it works. Be specific about files and logic.>
+[Final]
 
----
+Implementation, PR, merge, operator retest and release are pending in this example. Record each applicable outcome and its evidence separately.
 
-## In Scope
+[Backlog / Next]
 
-- ...
-
-## Out of Scope
-
-- ...
-
----
-
-## Files Expected to Change
-
-- `path/to/file1.py`
-- `path/to/file2.py`
-
----
-
-## Acceptance Criteria
-
-- [ ] ...
-- [ ] ...
-
----
-
-## Test Plan
-
-```
-pytest tests/test_relevant.py -v
-ruff check .
-mypy .
-```
-
----
-
-## Stop Conditions
-
-- Do not widen scope
-- Do not rename unrelated files
-- Do not edit docs unless listed in scope
-- Stop and report if hidden dependency blocks progress
-
----
-
-## Consensus Ledger
-
-| Reviewer | Status | Notes |
-|----------|--------|-------|
-| ChatGPT | pending | |
-| ClaudeReview | pending | |
-| Gemini | pending | |
-| Operator | pending | |
-
----
-
-## Review Notes
-
-<Append review notes using `templates/REVIEW_APPEND_TEMPLATE.md` format.>
-
----
-
-## Post-Sprint Logging
-
-After this packet is COMPLETE, append a work log entry to `WORK_LOG.md` using `templates/WORK_LOG_ENTRY_TEMPLATE.md`. Update `ROADMAP.md` and `KNOWN_ISSUES.md` to reflect the new baseline.
+The teammate supplies the live request and source-grounded packet. On receipt, the workspace checks the current base, relevant open changes, scope and authorization.

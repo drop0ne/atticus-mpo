@@ -1,78 +1,23 @@
-# Claude Code Build Packet
+# Coding workspace handoff
 
-**This is the stripped execution packet for ATTICUS-BUILD-NODE. Claude Code should receive this, not the full chat history.**
+The engineering teammate sends this brief with the exact [v1.3 packet](PACKET_TEMPLATE.md) text or its authorized location and revision. The complete packet carries the validator fields. The workspace owns implementation, verification and technical review under the cited authorization.
 
----
+| Handoff item | Record |
+| --- | --- |
+| Work instruction | Stable packet ID, revision, objective, designated teammate and coding workspace |
+| Scope authorization | Operator, source and date of the instruction, approved scope and limits |
+| Source baseline | Repository, base branch, full base SHA, target branch, pertinent files and prior evidence |
+| Work and acceptance | Required changes, expected files, failure/rollback considerations, measurable acceptance criteria and test plan |
+| Prepared and delivered | Actual teammate, date, packet revision and handoff reference |
 
-## Repo
+## Workspace receipt and execution
 
-- **repo:** drop0ne/atticus-mpo
-- **base_branch:** release/stable
-- **target_branch:** <class/date-slug>
+Record receipt against the same packet ID. Verify the remote base, working tree, outstanding changes, permissions and protected surfaces. Record any re-pin and its effect on scope. Make routine implementation choices within the authorized scope. Bring a material expansion, policy decision or unresolved risk back to Jake.
 
-## Authority
+After execution, return the following evidence to the packet and [work log](WORK_LOG_ENTRY_TEMPLATE.md):
 
-- **writer_of_record:** Claude Code
-- **approved_by:** Jake
-- **consensus_status:** APPROVED_FOR_BUILD
-
-## Objective
-
-<Single concrete objective.>
-
-## In Scope
-
-- ...
-
-## Out of Scope
-
-- ...
-
-## Files Expected to Change
-
-- `path/to/file1.py`
-- `path/to/file2.py`
-
-## Required Actions
-
-1. ...
-2. ...
-
-## Test Plan
-
-```
-pytest tests/test_relevant.py -v
-ruff check .
-mypy .
-```
-
-## Acceptance Criteria
-
-- ...
-
-## Stop Conditions
-
-- Do not widen scope
-- Do not rename unrelated files
-- Do not edit docs unless listed
-- Stop and report if hidden dependency blocks progress
-
-## Output Format
-
-After execution, report:
-
-1. **Summary** — what was done
-2. **Changed files** — exact paths and line counts
-3. **Tests run** — gate results (pytest, ruff, mypy)
-4. **Failures** — any failures and their cause
-5. **Diff notes** — anything notable in the diff
-6. **Commit message proposal**
-7. **PR summary draft**
-
-## Post-Build
-
-After the build is audited and marked COMPLETE:
-
-1. Append a work log entry to `WORK_LOG.md` using `templates/WORK_LOG_ENTRY_TEMPLATE.md`
-2. Update `ROADMAP.md` status if applicable
-3. Update `KNOWN_ISSUES.md` if issues were resolved or discovered
+1. Changed paths, relevant diff and commit.
+2. Test commands, environment, results, skips, failures and remaining limitations.
+3. Acceptance outcomes and the post-build auditor’s identity, reviewed revision and findings.
+4. PR and merge state. Record authorization and the actual target commit if merged.
+5. Operator retest, release decision and follow-up, each with its own evidence or pending status.
