@@ -1,6 +1,6 @@
 # ATTICUS Roadmap
 
-Updated: 2026-04-12
+Updated: 2026-12-03
 Baseline: v5.0.1
 
 ---
@@ -12,6 +12,16 @@ This file tracks planned future work, the current pipeline phase, deferred archi
 AI models joining mid-stream: read this file to understand where the project is and what constraints apply before proposing or executing work.
 
 ---
+
+## PySide6 migration
+
+The first branch exposes session browsing, creation, transcript filtering, Markdown export, local commands, manual provider sends, cancellation and per-run provider settings in PySide6. Both front ends use the same worker and SQLite data model. The release-candidate console remains the default during the transition.
+
+| Next milestone | Acceptance check |
+|---|---|
+| Bridge Step and Bridge Auto | Compare rotation, bounded turns, typed context, stop, usage and final transcript with the existing console. |
+| Worker windows and remaining controls | Exercise interruption, resume, discard, send-to-main, persistent settings, prompt packs, cost dashboard, JSONL, diagnostics, attachments and TTS. |
+| Desktop cutover | Run the source and installed launchers on Windows, verify existing profiles and sessions, and run operator-approved live provider checks before changing the default. |
 
 ## Current Pipeline Phase
 
@@ -127,7 +137,7 @@ The Recovery Program was a staged stabilization effort addressing five overlappi
 
 ### N7 — Pre-Existing Test Failures
 - **Priority:** P1
-- **Scope:** Fix the 2 known pre-existing test failures and resolve or justify 23 pre-existing MyPy errors.
+- **Status:** The Qt branch restored the complete pytest, Ruff and mypy gates. The historical WAV failure did not reproduce in this run. See the December 3 work log.
 
 ---
 

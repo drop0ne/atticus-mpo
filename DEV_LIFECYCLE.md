@@ -89,7 +89,7 @@ These must not be modified without explicit sprint scope:
 - `services/audit_service.py` — durable audit trail
 - `persistence/migrations.py` — schema migration chain
 - `persistence/sqlite_store.py` — core persistence layer
-- Schema version (currently v8) — no silent migrations
+- Schema version (currently v9) — no silent migrations
 - WorkerSession headless execution model
 - Multi-agent loop architecture (signal parser, coordinator, distillation)
 - beta.1.1 downstream protections (corruption hardening, finish_reason, incomplete-turn handling)

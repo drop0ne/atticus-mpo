@@ -2,9 +2,9 @@
 
 ## Overview
 
-ATTICUS is a governed multi-provider AI orchestrator with a Tkinter desktop operator console. The architecture is intentionally layered and flat to keep imports predictable, testing practical, and provider logic separate from UI code.
+ATTICUS is a governed multi-provider AI orchestrator with two desktop entry paths during the PySide6 migration. The architecture is intentionally layered and flat to keep imports predictable, testing practical, and provider logic separate from UI code.
 
-Current baseline: **v5.0.0b6** — Schema: **v8** — Framework: **ATTICUS v6.4.1-HCII**
+Current baseline: **v5.0.1** — Schema: **v9** — Framework: **ATTICUS v6.4.1-HCII**
 
 ---
 
@@ -48,7 +48,10 @@ atticus/
 │   ├── tts_service.py          # Text-to-speech pipeline
 │   └── audit_service.py        # Durable audit trail [PROTECTED]
 ├── ui/
-│   ├── app.py                  # Tkinter operator console, button handlers, render loop
+│   ├── qt_workbench.py         # Qt session list, transcript, input and export
+│   ├── qt_turns.py             # Qt event-loop binding to headless manual turns
+│   ├── qt_provider_settings.py # In-memory provider and prompt drafts
+│   ├── app.py                  # Full Tk operator console, bridge and worker controls
 │   ├── settings_dialog.py      # Settings panel
 │   └── boot_screen.py          # Launch screen
 └── tests/
@@ -75,7 +78,7 @@ Items marked `[PROTECTED]` must not be modified without explicit sprint scope au
 | `providers/` | Provider adapters, registry, model catalogs, capability resolution | Live/cache/fallback model selection happens here |
 | `plugins/` | Plugin abstractions and builtins | Unsafe tools stay default-off |
 | `services/` | Orchestration, transcript state, viewmodel assembly, routing, cost, TTS | No Tk widgets |
-| `ui/` | Tkinter operator console | Renders state and dispatches actions only |
+| `ui/` | PySide6 session workbench and full Tkinter operator console | Renders state and dispatches actions only |
 
 ---
 
@@ -171,6 +174,12 @@ Provider prompts are assembled from: locked runtime cells → selected packs/cel
 
 ---
 
+## Native Qt manual turns
+
+`main.py --qt` validates the installation root and opens the PySide6 workbench. The Qt window uses the same configuration loader, session IDs, memory packs, SQLite store and transcript formatter as the Tk console. Both front ends build manual missions and provider adapters via `services/manual_turn.py`. Each send captures typed committed turns so provider identities survive a session reload.
+
+The provider worker runs off the GUI thread. A Qt timer drains its event queue on the GUI thread. Streaming text appears in a separate preview. On turn completion the workbench records the final provider text and updates session usage. On Stop or transport failure it retains received partial text and reports the outcome. Session switching is disabled until the active request ends. Markdown export reads the entire stored session, filters internal turns, and commits the file with `QSaveFile`.
+
 ## Transcript Management
 
 `services/transcript_manager.py` is the **authoritative in-memory source of truth** for conversation state. The UI is a pure projection layer that renders from `TranscriptManager` state.
@@ -199,7 +208,7 @@ Instrumentation stages: on-demand (current) → per-turn (current) → continuou
 ATTICUS stores config, model cache, logs, and transcripts under `~/.atticus/`.
 
 - Legacy migration from `~/.dual_llm_workbench/` is copy-based and non-destructive
-- Schema version is tracked in a `schema_version` table (currently v8)
+- Schema version is tracked in a `schema_version` table (currently v9)
 - Profile export is non-secret by default
 
 ---

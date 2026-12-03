@@ -4,7 +4,7 @@
 
 This file is append-only (new entries at top). It is the project's institutional memory. Every completed sprint, packet, or significant change must be recorded here. See `templates/WORK_LOG_ENTRY_TEMPLATE.md` for the entry format.
 
-Updated: 2026-04-12
+Updated: 2026-12-03
 Baseline: v5.0.1
 
 ---
@@ -16,6 +16,17 @@ Baseline: v5.0.1
 - Do not replace evidence with narrative summaries.
 - If a claim is not tested, say so.
 - This log replaces the following retired documents: `RECOVERY_LEDGER.md`, `RECOVERY_PROGRAM.md`, all `SPRINT_*.md` files, `ARCHITECTURE_PROGRESS_LOG.md`, `ARCHITECTURE_PLAN.md`, `MIGRATION_NOTES.md`, `MPO_META_COGNITION_PROGRESS.md`, `STREAMING_HEADLESS_PROGRESS.md`.
+
+---
+
+## 2026-12-03 — PySide6 session workbench
+
+- **Branch** `refactor/pyside6-session-workbench`. [PR #101](https://github.com/drop0ne/atticus-mpo/pull/101) targets `release-candidate`. The [implementation and per-file diff](https://github.com/drop0ne/atticus-mpo/commit/51b6359f533b9565d2ca8bffdea3242b0d7cd773) cover 34 source, test and packaging files.
+- **Scope** Native session list, new/reloaded conversations, isolated input drafts, filtering, Markdown export, session-provider settings, manual turns, streamed previews, local commands, cancellation and usage accounting. The two consoles share manual mission and adapter construction.
+- **Reproduced and fixed** Installed scripts failed to load the launcher or resolved their wrapper directory as the app root. The Ollama adapter imported an undeclared HTTP dependency. Logging could prevent first-launch legacy profile migration. Ollama's streaming packet route discarded usage and truncation metadata.
+- **Baseline** A fresh install failed during pytest collection (20 errors). With the direct HTTP dependency supplied, a virtual-display run produced 1,514 passed, 25 skipped and 18 failed. Existing assertions referred to a retired document location, schema 8, an earlier memory formatter and an optional callback in place of the cancel control.
+- **Verified** Python 3.12, PySide6 6.12.1, Linux. The full suite produced 1,545 passed and 25 skipped. Ruff passed and mypy passed over 89 source files. A rebuilt, separately installed wheel launched both consoles from outside the repository. A local HTTP fixture exercised the real Ollama transport, worker and SQLite for streaming and nonstreaming conversations, truncation and premature EOF.
+- **Pending** Bridge and worker parity, remaining settings and tools, native Windows acceptance and actual inference. The package remains v5.0.1 during this migration.
 
 ---
 
