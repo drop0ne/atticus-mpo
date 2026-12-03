@@ -47,3 +47,4 @@ class MissionProfile:
     max_transcript_depth: int = 0  # 0 = unlimited; >0 = sliding-window compression threshold
     limits: dict[str, object] = field(default_factory=dict)
     settings: dict[str, object] = field(default_factory=dict)
+    stop_phrase: str = ""  # Standalone line terminator for acknowledged Auto runs.

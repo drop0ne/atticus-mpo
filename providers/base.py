@@ -22,6 +22,10 @@ MAX_CONTEXT_TURNS: Final[int] = 200
 class BaseProvider(abc.ABC):
     """All LLM provider adapters implement this interface."""
 
+    # Some SDKs omit usage and legacy callers receive a text-length estimate.
+    # Strict accounting can inspect the measured value separately.
+    _last_output_tokens: int | None = None
+
     def __init__(self, api_key: str) -> None:
         self._last_input_tokens: int | None = None
         self._last_finish_reason: str | None = None

@@ -1,11 +1,12 @@
-"""PySide6 desktop workbench for saved conversations and manual provider turns."""
+"""PySide6 desktop workbench for saved conversations and provider turns."""
 from __future__ import annotations
 
 import sqlite3
 import sys
+from collections.abc import Callable
 from pathlib import Path
 
-from PySide6.QtCore import QSaveFile, QSignalBlocker, Qt
+from PySide6.QtCore import QSaveFile, QSignalBlocker, Qt, QTimer
 from PySide6.QtGui import QCloseEvent
 from PySide6.QtWidgets import (
     QApplication,
@@ -25,6 +26,8 @@ from core.trace_context import bind_trace
 from core.types import APP_VERSION, FRAMEWORK_VERSION, ProgramSettings, ProviderName
 from persistence.path_migration import ensure_atticus_dir
 from persistence.sqlite_store import SqliteStore
+from services.bridge_run import ordered_bridge_participants
+from services.orchestrator import TurnPolicy
 from services.session_workspace import SessionWorkspace
 from services.settings_controller import SettingsController
 from services.transcript_export import TranscriptExportService
@@ -51,12 +54,15 @@ class QtWorkbench(QMainWindow):
         self.transcript = self.workspace.transcript
         self.turns = ManualTurns(self.service, self.transcript, self.store, self)
         self._closed = False
+        self._close_pending = False
         self.setWindowTitle(f"ATTICUS {APP_VERSION} — Multi-Provider Orchestrator")
         self.resize(1040, 740)
         self.commands = WorkbenchActions(self, {
             "session.new": self._new_session, "session.export": self._export,
             "app.quit": self.close, "transcript.find": self._focus_filter,
-            "turn.send": self._send, "turn.step": self._bridge_step,
+            "turn.send": self._send,
+            "turn.step": lambda: self._run_bridge(self.turns.bridge_step),
+            "turn.auto": lambda: self._run_bridge(self.turns.bridge_auto),
             "turn.stop": self.turns.stop, "settings.edit": self._edit_providers,
             "help.about": self._about,
         })
@@ -84,6 +90,10 @@ class QtWorkbench(QMainWindow):
     def session_config(self) -> ProgramSettings:
         return self.workspace.view.config
 
+    @property
+    def _execution_locked(self) -> bool:
+        return self._close_pending or self.turns.busy
+
     def _about(self) -> None:
         QMessageBox.about(self, "About ATTICUS",
                           f"ATTICUS Multi-Provider Orchestrator {APP_VERSION}\nFramework: {FRAMEWORK_VERSION}")
@@ -103,7 +113,7 @@ class QtWorkbench(QMainWindow):
             self.pane.provider.setCurrentIndex(index)
 
     def _edit_providers(self) -> None:
-        if self.turns.busy:
+        if self._execution_locked:
             return
         dialog = ProviderSettingsDialog(
             self.settings, self, apply=self._apply_settings, save=self._save_settings,
@@ -138,7 +148,7 @@ class QtWorkbench(QMainWindow):
                     self.pane.sessions.setCurrentItem(item)
 
     def _new_session(self) -> None:
-        if self.turns.busy:
+        if self._execution_locked:
             return
         dialog = QDialog(self)
         dialog.setWindowTitle("New session")
@@ -160,7 +170,7 @@ class QtWorkbench(QMainWindow):
             self.create_session(name.text().strip(), objective.toPlainText().strip())
 
     def create_session(self, name: str, objective: str) -> None:
-        if self.turns.busy or not name.strip():
+        if self._execution_locked or not name.strip():
             return
         try:
             with bind_trace(actor="operator"):
@@ -176,7 +186,7 @@ class QtWorkbench(QMainWindow):
         item = self.pane.sessions.item(row)
         if not item:
             return
-        if self.turns.busy:
+        if self._execution_locked:
             # Queued/programmatic selection changes must also leave the
             # highlighted row on the conversation that will receive the reply.
             with QSignalBlocker(self.pane.sessions):
@@ -204,14 +214,30 @@ class QtWorkbench(QMainWindow):
         self.statusBar().showMessage(self.workspace.view.status)
 
     def _sync_controls(self) -> None:
+        if self._close_pending:
+            if not self.turns.busy:
+                QTimer.singleShot(0, self.close)
+            return
         active = self.service.session_id is not None
         busy = self.turns.busy
         self.pane.sessions.setEnabled(not busy)
         self.pane.filter.setEnabled(active)
         self.pane.provider.setEnabled(active and not busy)
         self.pane.composer.setEnabled(active and not busy)
-        bridge = self.session_config.turn_policy != "single"
-        self.commands.refresh(active=active, busy=busy, provider=self.pane.provider.count() > 0, bridge=bridge)
+        bridge = self.session_config.turn_policy != TurnPolicy.SINGLE
+        auto = self.session_config.turn_policy == TurnPolicy.BRIDGE
+        self.commands.refresh(active=active, busy=busy, provider=self.pane.provider.count() > 0,
+                              bridge=bridge, auto=auto)
+        auto_hint = ""
+        if active and auto:
+            try:
+                participants = ordered_bridge_participants(self.session_config)
+                order = " → ".join(p.value for p in participants)
+                auto_hint = f"Bridge Auto: {order} · up to {self.session_config.max_bridge_turns} turns"
+            except ValueError as exc:
+                auto_hint = f"Bridge Auto: {exc}"
+        self.pane.auto_hint.setText(auto_hint)
+        self.pane.auto_hint.setVisible(bool(auto_hint))
         hint = ""
         if active and bridge:
             try:
@@ -227,11 +253,11 @@ class QtWorkbench(QMainWindow):
     def _render(self, *, force: bool = False) -> None:
         self.pane.render_transcript(self.transcript.get_renderable_turns(), streaming=self.transcript.is_streaming, force=force)
 
-    def _bridge_step(self) -> None:
-        if not self.service.session_id or self.turns.busy:
+    def _run_bridge(self, dispatch: Callable[[ProgramSettings, str], None]) -> None:
+        if not self.service.session_id or self._execution_locked:
             return
         try:
-            self.turns.bridge_step(self.session_config, self.pane.composer.toPlainText())
+            dispatch(self.session_config, self.pane.composer.toPlainText())
         except (ValueError, RuntimeError, WorkbenchError, sqlite3.Error) as exc:
             self.statusBar().showMessage(str(exc))
             return
@@ -239,7 +265,7 @@ class QtWorkbench(QMainWindow):
 
     def _send(self) -> None:
         provider = self.pane.provider.currentData()
-        if not provider or not self.service.session_id or self.turns.busy:
+        if not provider or not self.service.session_id or self._execution_locked:
             return
         try:
             self.turns.send(ProviderName(provider), self.session_config, self.pane.composer.toPlainText())
@@ -280,6 +306,16 @@ class QtWorkbench(QMainWindow):
             )
 
     def closeEvent(self, event: QCloseEvent) -> None:
+        if self.turns.auto_active:
+            # Keep the store and Qt event loop alive to record the last partial
+            # or terminal response before closing the selected session.
+            event.ignore()
+            if not self._close_pending:
+                self._close_pending = True
+                self.menuBar().setEnabled(False)
+                self.pane.setEnabled(False)
+                self.turns.stop()
+            return
         if not self._closed:
             self._closed = True
             self.turns.close()

@@ -1,4 +1,4 @@
-"""Native editor for provider connections and single-turn execution settings."""
+"""Native editor for provider connections and bounded provider execution."""
 from __future__ import annotations
 
 from collections.abc import Callable
@@ -12,9 +12,13 @@ from PySide6.QtWidgets import (
     QDialog,
     QDialogButtonBox,
     QFormLayout,
+    QHBoxLayout,
     QLabel,
     QLineEdit,
+    QListWidget,
     QPlainTextEdit,
+    QPushButton,
+    QScrollArea,
     QTabWidget,
     QVBoxLayout,
     QWidget,
@@ -23,6 +27,7 @@ from PySide6.QtWidgets import (
 from core.errors import WorkbenchError
 from core.types import ProgramSettings, ProviderName, SecretStr
 from providers.model_catalog import ModelCatalogService
+from services.bridge_run import MAX_AUTO_TURNS
 from services.orchestrator import TurnPolicy
 
 
@@ -70,7 +75,7 @@ class ProviderPage(QWidget):
 
 
 class ExecutionPage(QWidget):
-    """Execution options consumed by the existing Manual Send and Bridge Step paths."""
+    """Run settings shared by manual, Bridge Step and Bridge Auto."""
 
     def __init__(self, settings: ProgramSettings) -> None:
         super().__init__()
@@ -89,6 +94,33 @@ class ExecutionPage(QWidget):
             self.starter.addItem(provider.value, provider.value)
         self.starter.setCurrentIndex(self.starter.findData(settings.starter_provider))
         form.addRow("Bridge &starter", self.starter)
+        self.order = QListWidget()
+        self.order.setAccessibleName("Bridge Auto participant order")
+        known = [p.value for p in ProviderName]
+        preferred = [p for p in settings.participant_order if p in known]
+        self.order.addItems(list(dict.fromkeys([*preferred, *known])))
+        self.order.setFixedHeight(self.order.sizeHintForRow(0) * self.order.count()
+                                  + self.order.frameWidth() * 2)
+        order_layout = QVBoxLayout()
+        order_layout.addWidget(self.order)
+        buttons = QHBoxLayout()
+        self.earlier = QPushButton("Move earlier")
+        self.later = QPushButton("Move later")
+        for button in (self.earlier, self.later):
+            button.setAutoDefault(False)
+            buttons.addWidget(button)
+        self.earlier.clicked.connect(lambda: self._move(-1))
+        self.later.clicked.connect(lambda: self._move(1))
+        self.order.currentRowChanged.connect(self._update_order_buttons)
+        self.order.setCurrentRow(0)
+        order_layout.addLayout(buttons)
+        form.addRow("Auto participant order", order_layout)
+        self.order.setToolTip("Enabled providers rotate in this order, beginning with the Bridge starter.")
+        self.cap = QLineEdit(str(settings.max_bridge_turns))
+        form.addRow(f"Auto turn limit (1-{MAX_AUTO_TURNS})", self.cap)
+        self.stop_phrase = QLineEdit(settings.stop_phrase)
+        self.stop_phrase.setToolTip("A matching line ends Auto after the response is saved. [[DONE]] always ends Auto on its own line.")
+        form.addRow("Auto stop phrase", self.stop_phrase)
         self.stream = QCheckBox("Stream response text")
         self.stream.setChecked(settings.stream)
         form.addRow(self.stream)
@@ -102,7 +134,24 @@ class ExecutionPage(QWidget):
         self.timeout = QLineEdit(str(settings.ollama_timeout_seconds))
         form.addRow("Ollama &timeout (seconds)", self.timeout)
 
+    def _update_order_buttons(self, index: int) -> None:
+        self.earlier.setEnabled(index > 0)
+        self.later.setEnabled(0 <= index < self.order.count() - 1)
+
+    def _move(self, delta: int) -> None:
+        source = self.order.currentRow()
+        target = source + delta
+        if source >= 0 and 0 <= target < self.order.count():
+            item = self.order.takeItem(source)
+            self.order.insertItem(target, item)
+            self.order.setCurrentRow(target)
+            self._update_order_buttons(target)
+
     def read(self, baseline: ProgramSettings) -> ProgramSettings:
+        try:
+            turn_limit = int(self.cap.text())
+        except ValueError:
+            raise ValueError(f"Enter a whole Auto turn limit from 1 to {MAX_AUTO_TURNS}.") from None
         try:
             tokens = int(self.tokens.text())
             context = int(self.context.text())
@@ -126,7 +175,9 @@ class ExecutionPage(QWidget):
             baseline, turn_policy=self.policy.currentData(),
             starter_provider=ProviderName(self.starter.currentData()), stream=self.stream.isChecked(),
             max_output_tokens=tokens, context_turns=context, max_spend_usd=spend,
-            ollama_timeout_seconds=timeout,
+            ollama_timeout_seconds=timeout, max_bridge_turns=turn_limit,
+            participant_order=tuple(self.order.item(i).text() for i in range(self.order.count())),
+            stop_phrase=self.stop_phrase.text().strip(),
         )
 
 
@@ -143,7 +194,10 @@ class ProviderSettingsDialog(QDialog):
         tabs = QTabWidget()
         layout.addWidget(tabs)
         self.execution = ExecutionPage(settings)
-        tabs.addTab(self.execution, "Execution")
+        execution_scroll = QScrollArea()
+        execution_scroll.setWidgetResizable(True)
+        execution_scroll.setWidget(self.execution)
+        tabs.addTab(execution_scroll, "Execution")
         self.pages: dict[ProviderName, ProviderPage] = {}
         catalog = ModelCatalogService()
         for provider in ProviderName:

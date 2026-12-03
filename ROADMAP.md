@@ -1,7 +1,7 @@
 # ATTICUS Roadmap
 
 Updated: 2026-12-03
-Reconstruction build: v5.1.0b1
+Reconstruction build: v5.1.0b2
 
 ---
 
@@ -22,7 +22,7 @@ Native reconstruction proceeds in versioned increments on `release-candidate`. P
 | Python development environment (MPO-DEV-208) | Track native Windows RSS, full regression and clean-wheel results in CI. Record the operator's repeat setup, both launchers and retained-profile retest separately. |
 | Bridge Step (MPO-DEV-201) | Native Step uses the configured starter and rotates through eligible participants. Operator acceptance covers initial send, continuation after reload, cancellation and spend rejection. |
 | Versioned native shell (first increment of MPO-DEV-203) | Compare CLI, About and installed build metadata. Verify action availability, Apply, Save, Cancel, failure feedback and restart with an existing session. |
-| Bridge Auto | After Step acceptance, verify bounded rotation, within-run speaker identity, stop conditions and per-provider usage. |
+| Native Bridge Auto (MPO-DEV-201) | Build 5.1.0b2 adds bounded rotation with typed provider history and durable completion. Operator retest covers configured starter/order, Stop, partial output and reload. |
 | Worker windows and remaining controls | Exercise interruption, resume, discard, send-to-main, remaining settings and profiles, prompt packs, cost dashboard, JSONL, diagnostics, attachments and TTS. |
 | Desktop cutover | Run the source and installed launchers on Windows, verify existing profiles and sessions, and run operator-approved live provider checks before changing the default. |
 

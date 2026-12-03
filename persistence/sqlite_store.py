@@ -22,6 +22,7 @@ from __future__ import annotations
 import json
 import sqlite3
 import uuid
+from dataclasses import asdict, dataclass
 from datetime import UTC, datetime
 from pathlib import Path
 from typing import Final
@@ -41,6 +42,20 @@ def _now() -> str:
 # Maximum turns retained in-memory per session (guards against unbounded growth).
 # The DB holds the full history; this caps what is loaded into the UI list.
 MAX_TURNS_IN_MEMORY: Final[int] = 2000
+
+
+@dataclass(frozen=True, slots=True)
+class AutoTurnReceipt:
+    """Dispatch identity and reported usage; unknown amounts remain null in the audit row."""
+
+    run_id: str
+    turn_number: int
+    provider: str
+    model_id: str
+    input_tokens: int | None
+    output_tokens: int | None
+    cost_usd: float | None
+    complete: bool
 
 
 class SqliteStore:
@@ -282,25 +297,28 @@ class SqliteStore:
 
     # ─────────────────────────── turns ───────────────────────────────────────
 
+    def _insert_turn(self, session_id: str, turn: Turn) -> None:
+        self._db.execute(
+            "INSERT INTO turns "
+            "(session_id, speaker, role, text, created_at, token_count, plugin_name, visibility, cost_usd) "
+            "VALUES (?,?,?,?,?,?,?,?,?)",
+            (
+                session_id,
+                turn.speaker.value,
+                turn.role.value,
+                turn.text,
+                turn.created_at,
+                turn.token_count,
+                turn.plugin_name,
+                turn.visibility,
+                turn.cost_usd,
+            ),
+        )
+
     def append_turn(self, session_id: str, turn: Turn) -> None:
         try:
             with self._db:
-                self._db.execute(
-                    "INSERT INTO turns "
-                    "(session_id, speaker, role, text, created_at, token_count, plugin_name, visibility, cost_usd) "
-                    "VALUES (?,?,?,?,?,?,?,?,?)",
-                    (
-                        session_id,
-                        turn.speaker.value,
-                        turn.role.value,
-                        turn.text,
-                        turn.created_at,
-                        turn.token_count,
-                        turn.plugin_name,
-                        turn.visibility,
-                        turn.cost_usd,
-                    ),
-                )
+                self._insert_turn(session_id, turn)
                 self._db.execute(
                     "UPDATE sessions SET updated_at=? WHERE id=?",
                     (_now(), session_id),
@@ -322,6 +340,60 @@ class SqliteStore:
                 "visibility": turn.visibility,
             },
         )
+
+    def append_auto_response(
+        self, session_id: str, turn: Turn | None, receipt: AutoTurnReceipt,
+    ) -> None:
+        """One owner-thread transaction for the response, counters and completion identity.
+
+        A response with empty text can still carry billable usage. Schema 9 totals
+        accumulate known contributions; the receipt distinguishes absent amounts.
+        """
+        key = f"{receipt.run_id}:{receipt.turn_number}"
+        db = self._db
+        try:
+            with db:
+                # Acquire the write lock before checking replay, so separate
+                # SQLite connections cannot both accept the same completion.
+                # Backfill legacy session output totals from their stored turns.
+                updated = db.execute(
+                    "UPDATE sessions SET "
+                    "total_tokens=COALESCE(NULLIF(total_tokens,0), "
+                    "(SELECT SUM(token_count) FROM turns WHERE session_id=sessions.id),0)+?, "
+                    "total_output_tokens=COALESCE(NULLIF(total_output_tokens,0), "
+                    "(SELECT SUM(token_count) FROM turns WHERE session_id=sessions.id),0)+?, "
+                    "total_input_tokens=total_input_tokens+?, total_cost_usd=total_cost_usd+?, "
+                    "updated_at=? WHERE id=?",
+                    (receipt.output_tokens or 0, receipt.output_tokens or 0, receipt.input_tokens or 0,
+                     receipt.cost_usd or 0.0, _now(), session_id),
+                )
+                if updated.rowcount != 1:
+                    raise PersistenceError("The Bridge Auto session was removed.")
+                if db.execute(
+                    "SELECT 1 FROM audit_log WHERE correlation_id=? "
+                    "AND action='bridge_auto.record_turn' AND target_id=?",
+                    (receipt.run_id, key),
+                ).fetchone():
+                    raise PersistenceError("This Bridge Auto turn was already recorded.")
+                if turn is not None:
+                    self._insert_turn(session_id, turn)
+                db.execute(
+                    "INSERT INTO audit_log (timestamp_utc, correlation_id, session_id, worker_id, actor, "
+                    "action, target_type, target_id, after_state) VALUES (?,?,?,?,?,?,?,?,?)",
+                    (_now(), receipt.run_id, session_id, receipt.run_id, "worker",
+                     "bridge_auto.record_turn", "turn", key, json.dumps(asdict(receipt))),
+                )
+        except sqlite3.Error as exc:
+            raise PersistenceError("Could not save the Bridge Auto response and usage.", detail=str(exc)) from exc
+
+    def has_unpriced_auto_turns(self, session_id: str) -> bool:
+        """Does the current session total omit an Auto response with unknown cost?"""
+        return self._db.execute(
+            "SELECT 1 FROM audit_log WHERE session_id=? AND action='bridge_auto.record_turn' "
+            "AND json_type(after_state,'$.cost_usd')='null' "
+            "AND id>COALESCE((SELECT MAX(id) FROM audit_log WHERE action='session.clear_turns' "
+            "AND target_id=?),0) LIMIT 1", (session_id, session_id),
+        ).fetchone() is not None
 
     def load_turns(self, session_id: str, limit: int = MAX_TURNS_IN_MEMORY) -> list[Turn]:
         """

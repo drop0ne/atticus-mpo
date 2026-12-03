@@ -88,7 +88,8 @@ def test_native_apply_save_and_reopen(native_store):
     controller = SettingsController()
     initial = controller.load()
     draft = replace(initial, enabled_providers=(), openai_key=SecretStr("fixture-secret"),
-                    openai_pcfg=ProviderConfig(temperature=0.0, top_p=0.0), stream=False)
+                    openai_pcfg=ProviderConfig(temperature=0.0, top_p=0.0), stream=False,
+                    participant_order=("gemini", "openai"), max_bridge_turns=13, stop_phrase="finished")
     controller.apply_native_draft(draft)
     assert controller.settings == draft and controller.dirty
     assert not store.CONFIG_PATH.exists() and not keys
@@ -110,7 +111,9 @@ def test_native_validation_precedes_apply_or_save(native_store):
     controller = SettingsController()
     initial = controller.load()
     for invalid in (replace(initial, max_output_tokens=0), replace(initial, max_spend_usd=float("nan")),
-                    replace(initial, starter_provider=ProviderName.OLLAMA)):
+                    replace(initial, starter_provider=ProviderName.OLLAMA),
+                    replace(initial, max_bridge_turns=0), replace(initial, max_bridge_turns=51),
+                    replace(initial, participant_order=("other",)), replace(initial, stop_phrase="a\nb")):
         with pytest.raises(ValueError):
             controller.apply_native_draft(invalid)
         with pytest.raises(ValueError):

@@ -147,15 +147,16 @@ class GeminiBaseProvider(BaseProvider):
             raise _classify(exc) from exc
 
         text = (getattr(response, "text", "") or "").strip()
-        if not text:
-            raise ProviderError("Gemini returned no text output.")
         usage = getattr(response, "usage_metadata", None)
+        self._last_output_tokens = getattr(usage, "candidates_token_count", None)
         tokens = getattr(usage, "candidates_token_count", 0) or max(1, len(text) // 4)
         self._last_input_tokens = getattr(usage, "prompt_token_count", None)
         # Gemini finish_reason lives on candidates[0].finish_reason (an enum).
         candidates = getattr(response, "candidates", None)
         raw_reason = getattr(candidates[0], "finish_reason", None) if candidates else None
         self._last_finish_reason = str(raw_reason) if raw_reason is not None else None
+        if not text:
+            raise ProviderError("Gemini returned no text output.")
         return text, tokens
 
     def generate_stream(
@@ -186,13 +187,16 @@ class GeminiBaseProvider(BaseProvider):
 
         full: list[str] = []
         last_usage: Any = None
-        last_chunk: Any = None
+        finish_reason: str | None = None
         try:
             for chunk in stream:
                 if stop_event.is_set():
                     log.info("Gemini stream cancelled by stop_event")
                     break
-                last_chunk = chunk
+                candidates = getattr(chunk, "candidates", None)
+                raw_reason = getattr(candidates[0], "finish_reason", None) if candidates else None
+                if raw_reason is not None:
+                    finish_reason = str(raw_reason)
                 chunk_text = (getattr(chunk, "text", "") or "")
                 if chunk_text:
                     full.append(chunk_text)
@@ -206,14 +210,13 @@ class GeminiBaseProvider(BaseProvider):
         full_text = "".join(full).strip()
         token_count = max(1, len(full_text) // 4) if full_text else 0
         self._last_input_tokens = getattr(last_usage, "prompt_token_count", None)
+        self._last_output_tokens = getattr(last_usage, "candidates_token_count", None)
         if last_usage is not None:
             out_tok = getattr(last_usage, "candidates_token_count", 0)
             if out_tok:
                 token_count = out_tok
-        # Gemini finish_reason on last chunk's first candidate
-        candidates = getattr(last_chunk, "candidates", None) if last_chunk else None
-        raw_reason = getattr(candidates[0], "finish_reason", None) if candidates else None
-        self._last_finish_reason = str(raw_reason) if raw_reason is not None else None
+        # A trailing usage-only chunk can follow the terminal candidate.
+        self._last_finish_reason = finish_reason
         on_done(full_text, token_count)
 
 

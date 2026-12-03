@@ -21,6 +21,8 @@ from collections.abc import Callable
 from dataclasses import dataclass, field
 from typing import Protocol, runtime_checkable
 
+from core.types import Turn
+
 
 @dataclass(frozen=True, slots=True)
 class SessionTurnResult:
@@ -74,6 +76,22 @@ class SessionTurnExecutor(Protocol):
         *,
         system_prompt: str,
         transcript_context: tuple[str, ...],
+        objective: str,
+        on_chunk: Callable[[str], None] | None = None,
+        stop_event: threading.Event | None = None,
+    ) -> SessionTurnResult: ...
+
+
+class TypedTurnExecutor(Protocol):
+    """Auto adapter with its provider, prompt and resolved dispatch model frozen."""
+
+    @property
+    def dispatch_model_id(self) -> str: ...
+
+    def execute_typed(
+        self,
+        *,
+        history: tuple[Turn, ...],
         objective: str,
         on_chunk: Callable[[str], None] | None = None,
         stop_event: threading.Event | None = None,

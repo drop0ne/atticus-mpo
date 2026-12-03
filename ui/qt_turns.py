@@ -1,4 +1,4 @@
-"""Bridge a headless manual WorkerSession to Qt's GUI thread."""
+"""Bridge headless WorkerSessions to the Qt workbench's GUI thread."""
 
 from __future__ import annotations
 
@@ -14,12 +14,14 @@ from core.session import SessionState, WorkerSession
 from core.trace_context import bind_trace
 from core.types import ProgramSettings, ProviderName, SessionInfo
 from persistence.sqlite_store import SqliteStore
+from services.bridge_run import plan_bridge_auto
 from services.command_dispatch import dispatch, is_command
 from services.conversation_service import ConversationService
 from services.cost_service import estimate_turn_cost
 from services.manual_turn import build_turn_adapter, eligible_bridge_providers, manual_turn_mission
 from services.orchestrator import TurnPolicy
 from services.transcript_manager import TranscriptManager
+from ui.qt_auto_run import AutoRun
 
 
 class ManualTurns(QObject):
@@ -38,6 +40,7 @@ class ManualTurns(QObject):
         self._worker: WorkerSession | None = None
         self._session_id: str | None = None
         self._provider: ProviderName | None = None
+        self._auto: AutoRun | None = None
         self._dispatching = False
         self._outcome = ""
         self._timer = QTimer(self)
@@ -47,6 +50,10 @@ class ManualTurns(QObject):
     @property
     def busy(self) -> bool:
         return self._worker is not None
+
+    @property
+    def auto_active(self) -> bool:
+        return self._auto is not None
 
     def send(self, provider: ProviderName, config: ProgramSettings, text: str) -> None:
         self._dispatch(config, text, provider)
@@ -63,6 +70,48 @@ class ManualTurns(QObject):
         if config.turn_policy == TurnPolicy.SINGLE:
             raise ValueError("Bridge Step requires the Bridge turn policy.")
         self._dispatch(config, text, None)
+
+    def bridge_auto(self, config: ProgramSettings, text: str) -> None:
+        if self.busy or self._dispatching:
+            raise ValueError("Wait for the current request to finish.")
+        self._dispatching = True
+        try:
+            self._start_auto(config, text.strip())
+        finally:
+            self._dispatching = False
+
+    def _start_auto(self, config: ProgramSettings, text: str) -> None:
+        sid = self._svc.session_id
+        if sid is None:
+            raise ValueError("Select or create a session first.")
+        info = self._store.get_session(sid)
+        if info is None:
+            raise ValueError("The selected session no longer exists.")
+        if self._command(config, text, sid):
+            return
+        seed = self._transcript.get_committed_typed_turns()
+        with bind_trace(session_id=sid, actor="operator"):
+            plan = plan_bridge_auto(
+                config, info, seed, text,
+                has_unpriced_turns=config.max_spend_usd is not None and self._store.has_unpriced_auto_turns(sid),
+            )
+            if text:
+                seed = (*seed, self._svc.commit_auto_draft(sid, text))
+            try:
+                worker = plan.build_worker(seed)
+                worker.start()
+            except (RuntimeError, ValueError) as exc:  # Worker configuration and thread startup.
+                self.changed.emit()
+                detail = " Draft already saved." if text else ""
+                self.status.emit(f"Could not start Bridge Auto: {exc}.{detail}")
+                return
+        self._worker = worker
+        self._session_id = sid
+        self._auto = AutoRun(plan, worker, self._svc, self._transcript, self._store, self.status.emit)
+        self.busy_changed.emit(True)
+        self.changed.emit()
+        self.status.emit(self._auto.progress(f"Starting with {plan.participants[0].value}."))
+        self._timer.start()
 
     def _dispatch(self, config: ProgramSettings, text: str, provider: ProviderName | None) -> None:
         if self.busy or self._dispatching:
@@ -81,15 +130,7 @@ class ManualTurns(QObject):
         if not text and (provider is not None or not self._svc.get_transcript()):
             raise ValueError("Enter a message to begin.")
 
-        if is_command(text):
-            result = dispatch(
-                text, config=config, cell_registry=get_registry(),
-                transcript=self._transcript.get_committed_typed_turns(), session_id=sid,
-            )
-            self._svc.add_user_turn(text)
-            self._svc.add_system_turn(f"[CMD] {result}")
-            self.changed.emit()
-            self.status.emit("Command completed locally.")
+        if self._command(config, text, info.id):
             return
 
         if provider is None:
@@ -119,6 +160,19 @@ class ManualTurns(QObject):
         self.changed.emit()
         self.status.emit(f"Waiting for {provider.value}…")
         self._timer.start()
+
+    def _command(self, config: ProgramSettings, text: str, sid: str) -> bool:
+        if not is_command(text):
+            return False
+        result = dispatch(
+            text, config=config, cell_registry=get_registry(),
+            transcript=self._transcript.get_committed_typed_turns(), session_id=sid,
+        )
+        self._svc.add_user_turn(text)
+        self._svc.add_system_turn(f"[CMD] {result}")
+        self.changed.emit()
+        self.status.emit("Command completed locally.")
+        return True
 
     @staticmethod
     def _validate(provider: ProviderName, config: ProgramSettings, session: SessionInfo) -> None:
@@ -156,6 +210,10 @@ class ManualTurns(QObject):
             self._finish("Session changed during the request. Response discarded.")
             return
 
+        if self._auto is not None:
+            self._poll_auto(self._auto)
+            return
+
         dirty = False
         try:
             for event in worker.drain_events():
@@ -178,6 +236,28 @@ class ManualTurns(QObject):
         except (sqlite3.Error, PersistenceError) as exc:
             worker.cancel_and_discard()
             self._finish(f"Could not record the response or its usage: {exc}")
+            return
+        if dirty:
+            self.changed.emit()
+
+    def _poll_auto(self, run: AutoRun) -> None:
+        dirty = False
+        worker = run.worker
+        try:
+            for event in worker.drain_events():
+                dirty |= run.consume(event)
+            result = worker.get_result()
+            if result is not None:
+                # The worker may publish its terminal turn between the drain and
+                # this read. All turn events precede publication of get_result().
+                for event in worker.drain_events():
+                    run.consume(event)
+                reason = "; ".join(result.errors) or result.report or result.final_state
+                self._finish(reason)
+                return
+        except (PersistenceError, sqlite3.Error, ValueError) as exc:
+            worker.cancel_and_discard()
+            self._finish(f"Bridge Auto stopped: {exc}")
             return
         if dirty:
             self.changed.emit()
@@ -216,7 +296,13 @@ class ManualTurns(QObject):
 
     def _finish(self, message: str) -> None:
         self._timer.stop()
-        if self._transcript.is_streaming:
+        if self._auto is not None:
+            try:
+                message = self._auto.finish(message)
+            except (PersistenceError, sqlite3.Error, ValueError) as exc:
+                message += f" Could not save the partial response: {exc}"
+            self._auto = None
+        elif self._transcript.is_streaming:
             if self._transcript.pending_text.strip():
                 self._transcript.finalize_stream(token_count=0)
                 message += " Partial response retained."
