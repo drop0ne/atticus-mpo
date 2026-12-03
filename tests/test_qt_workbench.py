@@ -48,6 +48,9 @@ class FakeTurns(QObject):
         self.closed = False
         self.sent = []
 
+    def next_bridge_provider(self, config):
+        return config.starter_provider
+
     def send(self, provider, config, text):
         self.sent.append((provider, config.objective, text))
         self.service.add_user_turn(text)
@@ -177,3 +180,85 @@ def test_provider_editor_preserves_secret_and_session_on_accept_and_cancel(app, 
             window._edit_providers()
         assert window.session_config.ollama_model == "local-model"
         window.close()
+
+
+def test_step_preserves_rejected_draft_and_runs_command_locally(app, tmp_path):
+    from dataclasses import replace
+
+    with SqliteStore(tmp_path / "step.db") as store:
+        window = qt_workbench.QtWorkbench(store, ProgramSettings(enabled_providers=()))
+        assert not window.step_button.isEnabled()
+        window.create_session("Bridge", "Selected objective")
+        sid = window.service.session_id
+        window.composer.setPlainText("keep this")
+        window.step_button.click()
+        assert window.composer.toPlainText() == "keep this"
+        assert not store.load_turns(sid)
+        window.composer.setPlainText("/help")
+        window.step_button.click()
+        assert window.composer.toPlainText() == ""
+        assert len(store.load_turns(sid)) == 2
+        window.session_config = replace(window.session_config, turn_policy="single")
+        window._sync_controls()
+        assert not window.step_button.isEnabled()
+        window.close()
+
+
+def test_step_uses_selected_session_objective_and_locks_selection(app, tmp_path, monkeypatch):
+    import time
+    from unittest.mock import Mock
+
+    from core.session_executor import SessionTurnResult
+    from core.types import SecretStr
+
+    execute = Mock(return_value=SessionTurnResult(success=True, provider="openai", model_id="fixture",
+                                                  text="response", input_tokens=3, output_tokens=2))
+    build = Mock(return_value=execute)
+    monkeypatch.setattr("ui.qt_turns.build_turn_adapter", build)
+    cfg = ProgramSettings(openai_key=SecretStr("fixture"))
+    with SqliteStore(tmp_path / "sessions.db") as store:
+        first = store.new_session("Duplicate", "First objective")
+        second = store.new_session("Duplicate", "Second objective")
+        window = qt_workbench.QtWorkbench(store, cfg)
+        select(window, second)
+        window.composer.setPlainText("other draft")
+        select(window, first)
+        window.composer.setPlainText("question")
+        window.step_button.click()
+        window.step_button.click()
+        select(window, second)
+        assert window.service.session_id == first
+        assert not window.step_button.isEnabled()
+        deadline = time.monotonic() + 5
+        while window.turns.busy and time.monotonic() < deadline:
+            app.processEvents()
+            time.sleep(0.005)
+        assert not window.turns.busy
+        build.assert_called_once()
+        assert build.call_args.args[1].objective == "First objective"
+        assert [t.text for t in store.load_turns(first)] == ["question", "response"]
+        assert not store.load_turns(second)
+        assert store.get_session(second).total_input_tokens == 0
+        select(window, second)
+        assert window.composer.toPlainText() == "other draft"
+        window.close()
+
+
+def test_starter_editor_rejects_unconfigured_choice(app):
+    from PySide6.QtWidgets import QWidget
+
+    from ui.qt_provider_settings import ProviderSettingsDialog
+
+    parent = QWidget()
+    original = ProgramSettings()
+    dialog = ProviderSettingsDialog(original, parent)
+    dialog.starter.setCurrentIndex(dialog.starter.findData(ProviderName.OLLAMA.value))
+    dialog.accept()
+    assert dialog.result() != dialog.DialogCode.Accepted
+    assert dialog.validation.text()
+    dialog.enabled[ProviderName.OLLAMA].setChecked(True)
+    dialog.models[ProviderName.OLLAMA].setCurrentText("fixture")
+    dialog.accept()
+    assert dialog.result() == dialog.DialogCode.Accepted
+    assert dialog.apply_to(original).starter_provider == ProviderName.OLLAMA
+    assert original.starter_provider == ProviderName.OPENAI

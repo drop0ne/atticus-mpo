@@ -10,6 +10,16 @@ from core.work_chunk import WorkChunk
 from services.session_turn_adapter import ProviderTurnAdapter
 
 
+def eligible_bridge_providers(config: ProgramSettings) -> list[ProviderName]:
+    """Return configured participants in the stable Bridge Step rotation order."""
+    return [
+        provider for provider in ProviderName
+        if provider.value in config.enabled_providers
+        and config.model_for(provider).strip()
+        and config.key_for(provider).get_secret().strip()
+    ]
+
+
 def build_turn_adapter(
     provider: ProviderName, cfg: ProgramSettings, seed_turns: tuple[Turn, ...],
 ) -> ProviderTurnAdapter:

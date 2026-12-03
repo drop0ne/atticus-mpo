@@ -20,7 +20,7 @@ The first branch exposes session browsing, creation, transcript filtering, Markd
 | Next milestone | Acceptance check |
 |---|---|
 | Python development environment (MPO-DEV-208) | Track native Windows RSS, full regression and clean-wheel results in CI. Record the operator's repeat setup, both launchers and retained-profile retest separately. |
-| Bridge Step (MPO-DEV-201) | After the installer merges, pin the new base and verify a single dispatch, participant eligibility, typed transcript, cancellation and usage. |
+| Bridge Step (MPO-DEV-201) | Native Step uses the configured starter and rotates through eligible participants. Operator acceptance covers initial send, continuation after reload, cancellation and spend rejection. |
 | Bridge Auto | After Step acceptance, verify bounded rotation, within-run speaker identity, stop conditions and per-provider usage. |
 | Worker windows and remaining controls | Exercise interruption, resume, discard, send-to-main, persistent settings, prompt packs, cost dashboard, JSONL, diagnostics, attachments and TTS. |
 | Desktop cutover | Run the source and installed launchers on Windows, verify existing profiles and sessions, and run operator-approved live provider checks before changing the default. |

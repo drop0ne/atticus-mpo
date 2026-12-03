@@ -9,6 +9,11 @@ on:
       - install_atticus_windows_requirements.cmd
       - scripts/setup_windows.py
       - services/introspection_service.py
+      - ui/qt_turns.py
+      - ui/qt_workbench.py
+      - ui/qt_provider_settings.py
+      - tests/test_qt_turns.py
+      - tests/test_qt_workbench.py
       - tests/test_beta2_1.py
       - tests/test_windows_setup.py
       - pyproject.toml
