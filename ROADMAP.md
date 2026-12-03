@@ -19,7 +19,9 @@ The first branch exposes session browsing, creation, transcript filtering, Markd
 
 | Next milestone | Acceptance check |
 |---|---|
-| Bridge Step and Bridge Auto | Compare rotation, bounded turns, typed context, stop, usage and final transcript with the existing console. |
+| Python development environment (MPO-DEV-208) | Verify repeatable Windows setup, both installed launchers and the retained profile on the 3.15.2 development interpreter. |
+| Bridge Step (MPO-DEV-201) | After the installer merges, pin the new base and verify a single dispatch, participant eligibility, typed transcript, cancellation and usage. |
+| Bridge Auto | After Step acceptance, verify bounded rotation, within-run speaker identity, stop conditions and per-provider usage. |
 | Worker windows and remaining controls | Exercise interruption, resume, discard, send-to-main, persistent settings, prompt packs, cost dashboard, JSONL, diagnostics, attachments and TTS. |
 | Desktop cutover | Run the source and installed launchers on Windows, verify existing profiles and sessions, and run operator-approved live provider checks before changing the default. |
 
