@@ -202,10 +202,10 @@ class TestProviderFinishReasonCapture:
 class TestWindowsRSSDiagnostic:
     """Windows RSS path must produce diagnostic output, not silent failure."""
 
-    def test_posix_rss_returns_int(self) -> None:
-        """On Linux/macOS, _get_memory_rss should return a positive int."""
+    def test_supported_platform_rss_returns_int(self) -> None:
+        """The native memory API should return a positive byte count."""
         from services.introspection_service import _get_memory_rss
-        if sys.platform in ("linux", "darwin"):
+        if sys.platform in ("linux", "darwin", "win32"):
             rss = _get_memory_rss()
             assert rss is not None
             assert rss > 0

@@ -64,7 +64,9 @@ class RuntimeSnapshot:
 
 
 def _get_memory_rss() -> int | None:
-    """Get current process RSS in bytes.  Returns None if unavailable."""
+    """Return Windows working-set size or POSIX peak RSS, in bytes."""
+    if sys.platform == "win32":
+        return _get_memory_rss_windows()
     try:
         import resource
         # POSIX: ru_maxrss is in kilobytes on Linux, bytes on macOS
@@ -74,17 +76,13 @@ def _get_memory_rss() -> int | None:
             return rss_kb  # already bytes on macOS
         return rss_kb * 1024  # KB → bytes on Linux
     except (ImportError, AttributeError):
-        pass
-    # Windows fallback via ctypes (best-effort).
-    # BUG-003 fix: try kernel32.K32GetProcessMemoryInfo first (Win7+),
-    # fall back to psapi, and log specific failure reasons.
-    if sys.platform == "win32":
-        return _get_memory_rss_windows()
-    return None
+        return None
 
 
 def _get_memory_rss_windows() -> int | None:
     """Windows-specific RSS retrieval with diagnostic logging."""
+    if sys.platform != "win32":
+        return None
     try:
         import ctypes
         from ctypes import wintypes
@@ -110,7 +108,7 @@ def _get_memory_rss_windows() -> int | None:
     counters.cb = ctypes.sizeof(PROCESS_MEMORY_COUNTERS)
 
     try:
-        kernel32 = ctypes.windll.kernel32  # type: ignore[attr-defined]
+        kernel32 = ctypes.windll.kernel32
         handle = kernel32.GetCurrentProcess()
     except (AttributeError, OSError) as exc:
         log.warning("Windows RSS: cannot get process handle: %s", exc)
@@ -128,7 +126,7 @@ def _get_memory_rss_windows() -> int | None:
 
     # Legacy path: psapi.GetProcessMemoryInfo
     try:
-        psapi = ctypes.windll.psapi  # type: ignore[attr-defined]
+        psapi = ctypes.windll.psapi
         if psapi.GetProcessMemoryInfo(handle, ctypes.byref(counters), counters.cb):
             return int(counters.WorkingSetSize)
         log.warning("Windows RSS: psapi.GetProcessMemoryInfo returned false")

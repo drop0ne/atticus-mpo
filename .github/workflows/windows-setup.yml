@@ -109,20 +109,32 @@ jobs:
 
           # The pip-generated console executable can start a separate python.exe.
           # Locate the window in that process tree and close it through WM_CLOSE.
-          Set-Content -LiteralPath 'enter.txt' -Value '' -Encoding ascii
           foreach ($mode in @('qt', 'tk')) {
-            $options = @{
-              FilePath = Join-Path $scripts 'workbench.exe'
-              WorkingDirectory = $work.FullName
-              RedirectStandardInput = Join-Path $work.FullName 'enter.txt'
-              PassThru = $true
-            }
+            $start = New-Object System.Diagnostics.ProcessStartInfo
+            $start.FileName = Join-Path $scripts 'workbench.exe'
             if ($mode -eq 'qt') {
-              $options.FilePath = Join-Path $scripts 'atticus.exe'
-              $options.ArgumentList = '--qt'
+              $start.FileName = Join-Path $scripts 'atticus.exe'
+              $start.Arguments = '--qt'
             }
-            $process = Start-Process @options
+            $start.WorkingDirectory = $work.FullName
+            $start.UseShellExecute = $false
+            $start.CreateNoWindow = $true
+            $start.RedirectStandardInput = $true
+            $start.RedirectStandardOutput = $true
+            $start.RedirectStandardError = $true
+            $start.EnvironmentVariables['PYTHONIOENCODING'] = 'utf-8'
+            $start.StandardOutputEncoding = [Text.Encoding]::UTF8
+            $start.StandardErrorEncoding = [Text.Encoding]::UTF8
+
+            # Start directly through .NET so the launcher handle and its exit
+            # status remain available in Windows PowerShell 5.1 after shutdown.
+            $process = [Diagnostics.Process]::Start($start)
+            $output = $process.StandardOutput.ReadToEndAsync()
+            $errors = $process.StandardError.ReadToEndAsync()
             try {
+              Write-Host "Started $($start.FileName) $($start.Arguments) as PID $($process.Id)"
+              if ($mode -eq 'tk') { $process.StandardInput.WriteLine() }
+              $process.StandardInput.Close()
               $deadline = (Get-Date).AddSeconds(60)
               $window = $null
               while (-not $window -and -not $process.HasExited -and (Get-Date) -lt $deadline) {
@@ -139,9 +151,29 @@ jobs:
                   Select-Object -First 1
                 if (-not $window) { Start-Sleep -Milliseconds 250 }
               }
-              if (-not $window -or -not $window.CloseMainWindow()) { throw "Could not close the $mode workbench." }
-              if (-not $process.WaitForExit(15000) -or $process.ExitCode -ne 0) { throw "$mode shutdown failed." }
+              if (-not $window) {
+                if ($process.HasExited) { throw "$mode launcher exited before showing a window, code $($process.ExitCode)." }
+                throw "$mode window did not appear within 60 seconds."
+              }
+              # Hold the GUI process handle before WM_CLOSE, even when the
+              # launcher delegates to a separate python.exe that exits first.
+              $guiHandle = $window.Handle
+              Write-Host "$mode window '$($window.MainWindowTitle)' mapped by PID $($window.Id), handle $guiHandle."
+              if (-not $window.CloseMainWindow()) { throw "$mode GUI PID $($window.Id) rejected WM_CLOSE." }
+              if (-not $window.WaitForExit(30000)) { throw "$mode GUI PID $($window.Id) still running 30 seconds after WM_CLOSE." }
+              if (-not $process.WaitForExit(10000)) { throw "$mode launcher PID $($process.Id) still running after the GUI exited." }
+              $guiCode = $window.ExitCode
+              $launcherCode = $process.ExitCode
+              Write-Host "$mode closed: GUI PID $($window.Id) exit=$guiCode; launcher PID $($process.Id) exit=$launcherCode"
+              if ($null -eq $guiCode -or $guiCode -ne 0 -or $null -eq $launcherCode -or $launcherCode -ne 0) {
+                throw "$mode expected exit code 0 from both the GUI and its launcher."
+              }
             } finally {
               if (-not $process.HasExited) { taskkill /PID $process.Id /T /F | Out-Null }
+              foreach ($stream in @($output, $errors)) {
+                if ($stream.Wait(3000) -and $stream.Result) { Write-Host $stream.Result }
+              }
+              if ($window) { $window.Dispose() }
+              $process.Dispose()
             }
           }
