@@ -57,6 +57,15 @@ No recovery work remains in progress. The post-recovery implementation program (
 
 ---
 
+### 2026-12-03 — Atomic SQLite upgrades
+
+- **Branch** `fix/atomic-sqlite-upgrades`. [PR #102](https://github.com/drop0ne/atticus-mpo/pull/102) targets `release-candidate`. [Implementation and per-file diff](https://github.com/drop0ne/atticus-mpo/commit/383a4db89b0befdaf74a4ac0ce484e71d922e1da).
+- **Changed files** `persistence/migrations.py` keeps DDL and its version update in a single write transaction. `tests/test_migration_atomicity.py` reproduces failures at four upgrade steps, checks previously saved data, reopens and retries, and covers competing openers. All five new cases pass. Four failed on the base implementation.
+- **Verification** Schema version stays at 9. The targeted migration and memory-cell tests passed. Ruff and mypy pass on the migration changes. On this independent branch the full run produced 1,519 passed, 25 skipped and the same 18 historical failures recorded on the base.
+- **Recovery scope** Retrying an upgrade is supported after a failure under the fixed runner. A database already left inconsistent by an older build still needs diagnosis.
+
+---
+
 ### 2026-04-12 — Packet 013: UI Wiring Audit + Operator-Truth Fixes
 - **Packet ID:** ORCH-20260411-013
 - **Branch:** refactor/2026-04-11-ui-wiring-audit
