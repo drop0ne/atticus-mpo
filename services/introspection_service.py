@@ -20,6 +20,11 @@ import sys
 import threading
 from dataclasses import dataclass, field
 from datetime import UTC, datetime
+from functools import cache
+from typing import TYPE_CHECKING
+
+if TYPE_CHECKING:
+    from ctypes import CDLL
 
 from core.component_identity import get_component_registry
 from core.logging_config import get_logger
@@ -79,6 +84,15 @@ def _get_memory_rss() -> int | None:
         return None
 
 
+@cache
+def _windows_memory_dll(name: str) -> CDLL:
+    if sys.platform != "win32":
+        raise OSError("Windows memory APIs require Windows")
+    import ctypes
+
+    return ctypes.WinDLL(name, use_last_error=True)
+
+
 def _get_memory_rss_windows() -> int | None:
     """Windows-specific RSS retrieval with diagnostic logging."""
     if sys.platform != "win32":
@@ -108,31 +122,29 @@ def _get_memory_rss_windows() -> int | None:
     counters.cb = ctypes.sizeof(PROCESS_MEMORY_COUNTERS)
 
     try:
-        kernel32 = ctypes.windll.kernel32
-        handle = kernel32.GetCurrentProcess()
+        get_process = _windows_memory_dll("kernel32").GetCurrentProcess
+        get_process.argtypes = ()
+        get_process.restype = wintypes.HANDLE  # the pseudo-handle is pointer-sized
+        handle = get_process()
     except (AttributeError, OSError) as exc:
         log.warning("Windows RSS: cannot get process handle: %s", exc)
         return None
 
-    # Modern path: K32GetProcessMemoryInfo (kernel32, Win7+)
-    try:
-        if kernel32.K32GetProcessMemoryInfo(
-            handle, ctypes.byref(counters), counters.cb,
-        ):
-            return int(counters.WorkingSetSize)
-        log.debug("Windows RSS: K32GetProcessMemoryInfo returned false, trying psapi")
-    except (AttributeError, OSError) as exc:
-        log.debug("Windows RSS: K32 path unavailable (%s), trying psapi", exc)
-
-    # Legacy path: psapi.GetProcessMemoryInfo
-    try:
-        psapi = ctypes.windll.psapi
-        if psapi.GetProcessMemoryInfo(handle, ctypes.byref(counters), counters.cb):
-            return int(counters.WorkingSetSize)
-        log.warning("Windows RSS: psapi.GetProcessMemoryInfo returned false")
-    except (AttributeError, OSError) as exc:
-        log.warning("Windows RSS: psapi path failed: %s", exc)
-
+    failures: list[str] = []
+    for library, symbol in (("kernel32", "K32GetProcessMemoryInfo"), ("psapi", "GetProcessMemoryInfo")):
+        try:
+            # Indexing gets a fresh function wrapper for this call's structure type.
+            get_info = _windows_memory_dll(library)[symbol]
+            get_info.argtypes = (wintypes.HANDLE, ctypes.POINTER(PROCESS_MEMORY_COUNTERS), wintypes.DWORD)
+            get_info.restype = wintypes.BOOL
+            if get_info(handle, ctypes.byref(counters), counters.cb):
+                return int(counters.WorkingSetSize)
+            error = ctypes.get_last_error()
+            failures.append(f"{symbol} returned false (WinError {error})")
+        except (AttributeError, OSError) as exc:
+            failures.append(f"{symbol}: {exc}")
+        log.debug("Windows RSS: %s", failures[-1])
+    log.warning("Windows RSS unavailable: %s", "; ".join(failures))
     return None
 
 

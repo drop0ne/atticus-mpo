@@ -24,7 +24,7 @@ Baseline: v5.0.1 on `release-candidate`
 
 ## Desktop migration
 
-- Installer acceptance on the operator’s Windows machine includes rerunning setup, opening each desktop, and reopening an existing session. Track the local interpreter and commit with that result. The Linux source and wheel checks are recorded in the work log.
+- Installer acceptance on the operator’s Windows machine includes rerunning setup, opening each desktop, reopening an existing session and reading a positive process working set. PR #105 exposed the Windows RSS diagnostic failure. The corrective tests exercise both Windows APIs and retain the positive-memory assertion.
 
 - The PySide6 workbench covers manual turns and session workflows. The roadmap lists controls still available only in the Tk console.
 - Qt provider settings are held in memory for the current run. The full console continues to manage persistent settings and profiles.

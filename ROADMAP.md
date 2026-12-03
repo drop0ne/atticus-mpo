@@ -19,7 +19,7 @@ The first branch exposes session browsing, creation, transcript filtering, Markd
 
 | Next milestone | Acceptance check |
 |---|---|
-| Python development environment (MPO-DEV-208) | Verify repeatable Windows setup, both installed launchers and the retained profile on the 3.15.2 development interpreter. |
+| Python development environment (MPO-DEV-208) | Track native Windows RSS, full regression and clean-wheel results in CI. Record the operator's repeat setup, both launchers and retained-profile retest separately. |
 | Bridge Step (MPO-DEV-201) | After the installer merges, pin the new base and verify a single dispatch, participant eligibility, typed transcript, cancellation and usage. |
 | Bridge Auto | After Step acceptance, verify bounded rotation, within-run speaker identity, stop conditions and per-provider usage. |
 | Worker windows and remaining controls | Exercise interruption, resume, discard, send-to-main, persistent settings, prompt packs, cost dashboard, JSONL, diagnostics, attachments and TTS. |

@@ -10,6 +10,8 @@ from __future__ import annotations
 
 import sys
 
+import pytest
+
 from core.session_executor import SessionTurnResult
 from core.types import APP_VERSION, SessionInfo, Turn
 
@@ -225,6 +227,76 @@ class TestWindowsRSSDiagnostic:
             result = _get_memory_rss_windows()
             # Should not raise; returns None or int
             assert result is None or isinstance(result, int)
+
+    @pytest.mark.parametrize(
+        ("modern", "legacy", "expected"),
+        [("success", False, 654321), ("missing", True, 654321), ("denied", True, 654321), ("denied", False, None)],
+    )
+    def test_windows_rss_native_contract(
+        self, modern: str, legacy: bool, expected: int | None, monkeypatch: pytest.MonkeyPatch,
+    ) -> None:
+        import ctypes
+        from ctypes import wintypes
+        from types import SimpleNamespace
+        from unittest.mock import MagicMock, call
+
+        from services import introspection_service as diagnostics
+
+        # Exercise the Win32 ABI even when the test host uses LP64.
+        monkeypatch.setattr(wintypes, "DWORD", ctypes.c_uint32)
+        monkeypatch.setattr(wintypes, "BOOL", ctypes.c_int32)
+        monkeypatch.setattr(diagnostics, "sys", SimpleNamespace(platform="win32"))
+        pseudo_handle = ctypes.c_void_p(-1).value
+        kernel32, psapi = MagicMock(), MagicMock()
+        kernel32.GetCurrentProcess.return_value = pseudo_handle
+        loader = MagicMock(side_effect={"kernel32": kernel32, "psapi": psapi}.__getitem__)
+        # Match WinDLL's real argument contract, including thread-local last-error capture.
+        def load_dll(name: str, *, use_last_error: bool) -> object:
+            assert use_last_error
+            return loader(name)
+
+        monkeypatch.setattr(ctypes, "WinDLL", load_dll, raising=False)
+        last_error = MagicMock(side_effect=[6, 5])
+        monkeypatch.setattr(ctypes, "get_last_error", last_error, raising=False)
+        logger = MagicMock()
+        monkeypatch.setattr(diagnostics, "log", logger)
+
+        def native_call(success: bool) -> MagicMock:
+            function = MagicMock()
+
+            def read(handle: int, pointer: object, length: int) -> int:
+                handle_arg, counter_arg, length_arg = function.argtypes
+                assert (handle_arg, length_arg, function.restype) == (wintypes.HANDLE, wintypes.DWORD, wintypes.BOOL)
+                assert handle == pseudo_handle
+                counters = ctypes.cast(pointer, counter_arg).contents
+                assert length == counters.cb == 8 + 8 * ctypes.sizeof(ctypes.c_size_t)
+                assert type(counters).WorkingSetSize.offset == 8 + ctypes.sizeof(ctypes.c_size_t)
+                counters.PeakWorkingSetSize = 999999
+                counters.WorkingSetSize = 654321
+                return int(success)
+
+            function.side_effect = read
+            return function
+
+        if modern == "missing":
+            kernel32.__getitem__.side_effect = AttributeError("K32GetProcessMemoryInfo")
+        else:
+            kernel32.__getitem__.return_value = native_call(modern == "success")
+        psapi.__getitem__.return_value = native_call(legacy)
+
+        diagnostics._windows_memory_dll.cache_clear()
+        try:
+            assert diagnostics._get_memory_rss_windows() == expected
+        finally:
+            diagnostics._windows_memory_dll.cache_clear()
+        assert kernel32.GetCurrentProcess.restype is wintypes.HANDLE
+        assert kernel32.GetCurrentProcess.argtypes == ()
+        assert loader.call_args_list == ([call("kernel32")] if modern == "success" else [call("kernel32"), call("psapi")])
+        if expected is None:
+            assert last_error.call_count == 2
+            message = logger.warning.call_args.args[1]
+            assert "K32GetProcessMemoryInfo returned false (WinError 6)" in message
+            assert "GetProcessMemoryInfo returned false (WinError 5)" in message
 
     def test_format_snapshot_unavailable_text(self) -> None:
         """When memory_rss_bytes is None, format shows 'unavailable'."""
