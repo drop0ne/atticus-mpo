@@ -1,310 +1,60 @@
-# ATTICUS Multi-Model Orchestration Policy v1.1
+# ATTICUS MPO development governance
 
-MPO_SPEC_VERSION: 1.1
+MPO_SPEC_VERSION: 1.3
 
----
+Jake’s standing decision of December 3, 2026 (ORCH-20261203-003 / MPO-DEV-209) assigns MPO development to ChatGPT. This policy governs repository work. The packet format has its own version. See [VERSIONING.md](VERSIONING.md) for the application and embedded ATTICUS framework versions and [README.md](README.md) for runtime provider support.
 
-## 1. Core Operating Policy
+## Roles and authority
 
-This repository operates under strict multi-model, single-writer governance.
+| Who | Responsibilities |
+| --- | --- |
+| Jake, operator | Sets objectives, scope, priorities and acceptance criteria. Decides material policy changes, authorizes merges and makes release decisions. Records observations from operator testing. |
+| ChatGPT engineering teammate, packet controller | Analyzes sources and operator reports, prepares the packet, identifies affected interfaces and tests, and maintains handoff records. Has read-only access to the repository in this role. |
+| Designated ChatGPT coding workspace, writer of record | Owns the authorized packet through implementation, test execution, technical review and reporting. It is the sole repository writer and may commit, open PRs and merge within the operator’s authorization. |
 
-1. The operator (Jake) is the final authority.
-2. Claude Code (`ATTICUS-BUILD-NODE`) is the sole repository writer.
-3. ChatGPT, Gemini, and Claude Desktop App / Cowork are review/planning peers and are non-writing by default.
-4. Every chat output is a handoff packet using the canonical scaffold: `[Signal Intake]` `[Plan & DoD]` `[Execution]` `[Verification]` `[Final]` `[Backlog / Next]`
-5. The `[Execution]` block must contain orchestration metadata, the last review note, the consensus ledger, and the builder packet.
-6. No build may begin until consensus is reached and the operator approves.
-7. Claude Code may execute only the approved builder packet.
-8. **Post-Build Audit:** Post-build output must be re-audited. At least one post-build audit pass from a non-Claude model (ChatGPT or Gemini) is required before marking the packet `COMPLETE`.
-9. Scope expansion is forbidden unless explicitly approved by the operator.
-10. Unresolved disagreements must be preserved in the packet, not silently erased.
-11. **Consensus Override Policy:** If a required reviewer is unavailable after an operator-verified attempt, the operator may set `CONSENSUS_OVERRIDE` to one of:
-    - `operator_bypass` — reviewer unreachable
-    - `operator_override` — reviewer disagreed, operator proceeds
+The teammate and workspace can review evidence produced in the other surface. Identify the actual reviewing surface and the evidence it inspected. A review by two ChatGPT surfaces is a same-platform review. Record a workspace self-audit as such.
 
-    The override reason must be recorded in the consensus ledger. No override may be used to skip the operator approval step itself.
+## From request to delivery
 
----
+1. **Scope and packet.** The teammate records the operator’s requested outcome, approval source, stable packet ID, scope limits, failure and rollback considerations, and measurable acceptance criteria. Identify relevant code, tests and earlier records. Deliver the exact packet text or its authorized location and revision to the workspace. Keep private reports, raw chat evidence and credentials in their authorized records.
+2. **Workspace receipt and preflight.** Record the packet ID and revision received. Resolve the current remote default branch (normally `release-candidate`) and full base commit. Compare it with the packet, inspect the working tree, outstanding changes and relevant protected surfaces. If the base advanced, record the new SHA and overlap assessment before editing. Resolve existing authorization once. Routine choices inside the locked scope belong to the workspace.
+3. **Build.** The workspace may begin once the operator has authorized the scope, the packet is grounded in sources and preflight supports the change. Work on a task branch against the verified base. A material change in scope or policy, an unresolved material risk, or a required permission outside the authorization goes back to Jake.
+4. **Verify and audit.** Record actual commands, environment, results, skips, failures and limits. The workspace reviews its diff. The teammate or workspace audits the resulting changes and evidence against the locked scope and each acceptance criterion. Identify reviewer and revision, record open findings and repeat affected checks after corrections. Use [the development lifecycle](DEV_LIFECYCLE.md) for regression gates and protected surfaces.
+5. **Deliver and close.** Record the branch, commit, PR and its state. Verify an authorized merge on the target branch. Record operator retest and release decisions separately, with dates and evidence as applicable. Log partial outcomes and remaining work under the same ID. Use [the work log](WORK_LOG.md) and maintain the corresponding project records.
 
-## 2. Canonical Orchestration Topology & Surfaces
+| Packet status | Meaning |
+| --- | --- |
+| `DRAFT` / `UNDER_REVIEW` | The teammate is preparing the packet or reviewing its scope and evidence. |
+| `READY_FOR_OPERATOR` | The packet needs a scope or policy decision from Jake. |
+| `APPROVED_FOR_BUILD` | The approval source covers the proposed work. The workspace records receipt and preflight before editing. |
+| `BUILT_PENDING_AUDIT` | The workspace has a specific implementation and verification record to audit. |
+| `COMPLETE` | The packet’s acceptance and audit outcomes support closure. Record PR, merge, retest and release separately. Any criterion requiring an outstanding retest remains pending. |
 
-### Role Table
+## Branch and workspace
 
-| Role | ID | Default Occupant | Surface | Authority |
-|------|----|------------------|---------|-----------|
-| Packet Controller | `ATTICUS-CTRL-NODE` | ChatGPT | ChatGPT session | non-writing |
-| Strategist / Verifier | `ATTICUS-STRAT-NODE` | Gemini | browser session | non-writing |
-| Implementation Reviewer | `ATTICUS-IMPL-NODE` | Claude Desktop App (primary) / Cowork (alternate) | Claude desktop app | non-writing |
-| Builder / Writer | `ATTICUS-BUILD-NODE` | Claude Code | Claude Code + local repo + VS26 | sole writer |
+Use a task branch named for the change, such as `bugfix/<date>-<slug>`, `feature/<date>-<slug>`, `refactor/<date>-<slug>`, `test/<date>-<slug>`, `docs/<date>-<slug>` or `orchestration/<date>-<slug>`. The workspace records the branch and exact base in the packet. Visual Studio 2026 can host local inspection and testing. Repository authority comes from the operator’s assignment to the coding workspace.
 
-### Tool-Surface Map
+## Packet format 1.3
 
-- **ChatGPT** — packet author, packet normalizer, contradiction detector, backlog and handoff manager.
-- **Gemini (browser)** — external verifier, alternate-read strategist, scope hardener, blind-spot check against the other models.
-- **Claude Desktop App / Cowork** — deep technical reviewer, architecture critic, failure-mode detector, implementation-quality reviewer.
-- **Claude Code** — only system allowed to mutate the repository. Edits files, runs local commands/tests, prepares commits/PRs, reports exact changed files and outcomes.
-- **Visual Studio 2026** — not a cognitive node. IDE surface / local workspace host. Primary observable editing environment for Claude Code.
+Copy [the current packet template](templates/PACKET_TEMPLATE.md). Replace the example identities, baseline, scope and evidence with the actual assignment. Keep the six bracketed headings in order and the four literal block names inside `[Execution]`. Put each field on one line as `- field: value`. Use a concrete pending status where a review or result has yet to occur.
 
-### Critical Claude Surface Split
+| Block | Required fields |
+| --- | --- |
+| `ORCHESTRATION_METADATA` | `MPO_SPEC_VERSION`, `PACKET_ID`, `REPO`, `BASE_BRANCH`, `BASE_COMMIT` (40 hex digits), `TARGET_BRANCH`, `TASK_CLASS`, `OPERATOR`, `CONSENSUS_STATUS`, `WRITER_OF_RECORD`, `TEAMMATE_OF_RECORD`, `OPERATOR_APPROVAL_SOURCE` |
+| `LAST_REVIEW_NOTE` | `reviewer`, `assessment` |
+| `CONSENSUS_LEDGER` | `ChatGPT` for teammate review, `Workspace` for receipt and preflight, `Operator` for the scope decision |
+| `BUILDER_PACKET` | `objective`, `files_expected_to_change`, `acceptance_criteria`, `in_scope`, `out_of_scope`, `verification_evidence`, `acceptance_evidence`, `post_build_audit` |
 
-Do not treat "Claude" as one thing. Use these separate identities:
+Use [the builder brief](templates/BUILD_PACKET_TEMPLATE.md) to relay an approved packet without reconstructing its original chat. [Review notes](templates/REVIEW_APPEND_TEMPLATE.md) retain findings and handoff decisions across revisions. The [work log entry](templates/WORK_LOG_ENTRY_TEMPLATE.md) records delivery. A successful structural check confirms that the packet can be read. The operator’s actual instruction supplies authority.
 
-- `CLAUDE_REVIEW_SURFACE` — Claude Desktop App / Cowork. Review only.
-- `CLAUDE_BUILD_SURFACE` — Claude Code. Writer only.
+To check a full packet from the repository root, replace the template path with the path of the packet under review:
 
-This prevents one Claude surface from silently self-approving the other.
+```sh
+python -c "from pathlib import Path; from core.packet_validator import validate_packet; r=validate_packet(Path('templates/PACKET_TEMPLATE.md').read_text(encoding='utf-8')); print(r.summary()); raise SystemExit(int(not r.valid))"
+```
 
-### Independence Rule
+## Historical packets
 
-Claude Desktop App / Cowork review is **required but not independence-qualifying**. Both Claude surfaces share a model family, so IMPL-NODE review does not count toward the cross-model independence gate.
+MPO 1.1 and the [April v1.2 template](templates/PACKET_TEMPLATE_v1_2.md) recorded earlier assignments to ChatGPT, Gemini, Claude Desktop/Cowork and Claude Code. The [policy at the preceding baseline](https://github.com/drop0ne/atticus-mpo/blob/1fa1501071bb892b0685d5d024d277ddb8988eed/ORCHESTRATION.md), [archived packets](archive/packets/) and Git history preserve those attributions. The validator supports legacy required fields and the historical `CLAUDE_CODE_BUILD_PACKET` alias for those formats.
 
-The true cross-model independence gate requires:
-
-- ChatGPT = pass
-- Gemini = pass
-- Operator = approved
-
-Claude review is mandatory before build but does not satisfy an independence slot.
-
----
-
-## 3. Authority Model
-
-- **Final authority:** Jake (operator)
-- **Writer of record:** Claude Code (`ATTICUS-BUILD-NODE`)
-- **Non-writing reviewers:** ChatGPT, Gemini, Claude Desktop App / Cowork
-- **Repository mutation rule:** only `ATTICUS-BUILD-NODE` may edit tracked files, stage, commit, open PRs, or merge (when authorized by the operator).
-
----
-
-## 4. How VS26 Fits
-
-Claude Code works against the same local folder that Visual Studio 2026 already has open.
-
-- **Primary mode:** Claude Code performs file mutations in the local repo. VS26 reflects that work as the visible IDE shell, editor, terminal, diff viewer, and test-observation surface.
-- **Secondary mode:** GUI interaction with VS26 only when necessary for debugging, run configuration, IDE-specific commands, or local inspection.
-
-Policy: Claude Code writes to the local repo. VS26 reflects and hosts that work. GUI automation is not required for every edit.
-
----
-
-## 5. Packet Lifecycle
-
-### Phase 1 — Packet Draft
-
-ChatGPT creates the initial work packet. Status: `DRAFT`
-
-### Phase 2 — Strategic Challenge
-
-Gemini reviews scope, alternative fix paths, hidden assumptions, and regression risk. Status: `UNDER_REVIEW`
-
-### Phase 3 — Deep Implementation Review
-
-Claude Desktop App / Cowork reviews architecture, failure modes, patch quality, deadlocks, lifecycle, and test risk. Status: `UNDER_REVIEW`
-
-### Phase 4 — Operator Approval
-
-Jake approves, sends back for revision, narrows scope, or rejects. Status: `READY_FOR_OPERATOR` → `APPROVED_FOR_BUILD`
-
-### Phase 5 — Build Execution
-
-Claude Code executes against the local repo in the VS26-open workspace. Status: `APPROVED_FOR_BUILD`
-
-### Phase 6 — Post-Build Audit
-
-At least one non-Claude model (ChatGPT or Gemini) audits changed files, test outcomes, diff summary, and scope compliance. Status: `BUILT_PENDING_AUDIT` → `COMPLETE`
-
----
-
-## 6. Consensus Policy
-
-### Minimum Build Gate
-
-- ChatGPT = pass
-- Gemini = pass
-- Claude review = pass (required, not independence-qualifying)
-- Operator = approved
-
-All required changes from reviewers must be resolved before build. Unresolved blocking objections halt the packet.
-
-### Override
-
-If a required reviewer is unavailable after operator-verified attempt, the operator may override per Rule 11 above. The override is logged in the consensus ledger with a reason string.
-
----
-
-## 7. Canonical Handoff Packet Schema
-
-Every model-to-model relay must embed this structure within the `[Execution]` block:
-
-    ORCHESTRATION_METADATA
-    - MPO_SPEC_VERSION: 1.1
-    - PACKET_ID: ORCH-YYYYMMDD-###
-    - REPO: drop0ne/atticus-mpo
-    - BASE_BRANCH: release/stable
-    - TARGET_BRANCH: <branch>
-    - TASK_CLASS: bugfix | feature | refactor | test | docs | infra
-    - OPERATOR: Jake
-
-    - CTRL_ROLE_ID: ATTICUS-CTRL-NODE
-    - CTRL_SURFACE: chatgpt
-    - STRAT_ROLE_ID: ATTICUS-STRAT-NODE
-    - STRAT_SURFACE: gemini-browser
-    - IMPL_ROLE_ID: ATTICUS-IMPL-NODE
-    - IMPL_SURFACE: claude-desktop-app | cowork
-    - BUILD_ROLE_ID: ATTICUS-BUILD-NODE
-    - BUILD_SURFACE: claude-code
-
-    - WRITER_OF_RECORD: Claude Code
-    - WRITER_IDENTITY: claude-code-local
-    - IDE_SURFACE: visual-studio-2026
-    - REPO_WRITE_ALLOWED: true (for ATTICUS-BUILD-NODE only)
-
-    - CONSENSUS_STATUS: DRAFT | UNDER_REVIEW | READY_FOR_OPERATOR | APPROVED_FOR_BUILD | BUILT_PENDING_AUDIT | COMPLETE
-    - CONSENSUS_OVERRIDE: none | operator_bypass | operator_override
-    - LAST_REVIEWER: <model_name>
-    - NEXT_REVIEWER: <model_name>
-
-    - SCOPE_LOCK:
-      - IN_SCOPE: ...
-      - OUT_OF_SCOPE: ...
-
-    LAST_REVIEW_NOTE
-    - reviewer: <model>
-    - assessment: pass | pass_with_changes | blocked
-    - key_findings:
-      - ...
-    - required_changes:
-      - ...
-    - risk_flags:
-      - ...
-
-    CONSENSUS_LEDGER
-    - ChatGPT: <status>
-    - ClaudeReview: <status>
-    - Gemini: <status>
-    - Operator: pending | approved | blocked
-
-    BUILDER_PACKET
-    - objective:
-    - files_expected_to_change:
-    - tests_to_run:
-    - acceptance_criteria:
-    - constraints:
-    - commit_message_template:
-    - stop_conditions:
-
----
-
-## 8. Review Append Standard
-
-Each reviewer appends exactly one note per review round in this format:
-
-    REVIEW_APPEND
-    - reviewer: <model>
-    - review_round: <n>
-    - verdict: pass | pass_with_changes | blocked
-    - confidence: high | medium | low
-    - scope_check: pass | fail
-    - safety_check: pass | fail
-    - factuality_check: pass | fail
-    - clarity_check: pass | fail
-    - issues_found:
-      1. ...
-    - required_edits_before_build:
-      1. ...
-    - optional_improvements:
-      1. ...
-    - handoff_decision: relay_to_next_reviewer | relay_to_operator | blocked
-
----
-
-## 9. Claude Code Build Packet
-
-When consensus is reached, hand Claude Code only this stripped execution packet:
-
-    CLAUDE_CODE_BUILD_PACKET
-
-    REPO
-    - repo: drop0ne/atticus-mpo
-    - base_branch: release/stable
-    - target_branch: <bugfix/...>
-
-    AUTHORITY
-    - writer_of_record: Claude Code
-    - approved_by: Jake
-    - consensus_status: APPROVED_FOR_BUILD
-
-    OBJECTIVE
-    - <single concrete objective>
-
-    IN_SCOPE
-    - ...
-
-    OUT_OF_SCOPE
-    - ...
-
-    FILES_EXPECTED_TO_CHANGE
-    - path/to/file1.py
-    - path/to/file2.py
-
-    REQUIRED_ACTIONS
-    1. ...
-    2. ...
-
-    TEST_PLAN
-    - command: ...
-
-    ACCEPTANCE_CRITERIA
-    - ...
-
-    STOP_CONDITIONS
-    - do not widen scope
-    - do not rename unrelated files
-    - do not edit docs unless listed
-    - stop and report if hidden dependency blocks progress
-
-    OUTPUT_FORMAT
-    - summary
-    - changed files
-    - tests run
-    - failures
-    - diff notes
-    - commit message proposal
-    - PR summary draft
-
-Claude Code should receive the normalized builder packet, not the full chat history.
-
----
-
-## 10. Branching Discipline
-
-- **Base branch:** `release/stable`
-- **Task branches:**
-  - `bugfix/<date>-<slug>`
-  - `feature/<date>-<slug>`
-  - `refactor/<date>-<slug>`
-  - `test/<date>-<slug>`
-  - `docs/<date>-<slug>`
-  - `orchestration/<date>-<slug>`
-
-Example: `bugfix/2026-04-05-worker-session-teardown`
-
----
-
-## 11. Repo-Side Governance Files
-
-Required minimum:
-
-- `INDEX.md` — master entry point and documentation map
-- `ORCHESTRATION.md` — this file
-- `DEV_LIFECYCLE.md` — engineering rules, gates, and protected surfaces
-- `WORK_LOG.md` — consolidated work history (append after every sprint)
-- `core/packet_validator.py` — raw-text MPO v1.1 packet validator (`validate_packet(text: str) -> PacketValidationResult`)
-
-Templates (in `templates/`):
-
-- `templates/PACKET_TEMPLATE.md` — orchestration packet starting point
-- `templates/BUILD_PACKET_TEMPLATE.md` — stripped builder execution packet
-- `templates/REVIEW_APPEND_TEMPLATE.md` — reviewer note format
-- `templates/WORK_LOG_ENTRY_TEMPLATE.md` — work log entry format
+When an open legacy packet resumes under the December decision, identify superseded external review slots as `NOT_REQUIRED` and cite the standing directive in the handoff. Preserve any real votes already recorded. Use current approval, receipt and audit evidence for the remaining work.

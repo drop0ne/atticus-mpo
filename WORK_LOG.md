@@ -9,6 +9,15 @@ Baseline: v5.0.1
 
 ---
 
+## 2026-12-03 — Development governance and packet format 1.3
+
+- ORCH-20261203-003 / MPO-DEV-209. Jake authorized the ChatGPT engineering teammate and designated coding workspace roles. The workspace implemented and reviewed the changes from `release-candidate` at `1fa1501071bb892b0685d5d024d277ddb8988eed`. [Implementation and per-file diff](https://github.com/drop0ne/atticus-mpo/commit/ea07faa71a8da6f7ab13bb16c1f511973fbe2d59) · [PR #104](https://github.com/drop0ne/atticus-mpo/pull/104).
+- Changed the contributor policy, lifecycle, index, README process wording, packet/build/review/log templates, structural validator and its tests. Format 1.3 distinguishes the recorded approval source, workspace receipt, evidence and audit. Verified a draft packet still passes structural validation. Existing v1.1 and v1.2 ledger fields, builder aliases and historical attribution remain readable.
+- Linux x86-64, standard CPython 3.15.2, Xorg virtual display. `git diff --check` passed. `python -m pytest tests/test_packet_validator.py tests/test_packet_dispatch.py -v` passed 66. Full `python -m pytest -ra` passed 1,585, with 25 skips for the deprecated LoopEngine. `python -m ruff check .` passed. `python -m mypy .` passed across 89 source files.
+- An initial full run identified a missing historical role reference in the lifecycle guide. The corrected guide passes the existing assertion. Another run counted an untracked wheel build directory in the source inventory. The clean run above used only the checkout sources. The workspace reviewed the diff and acceptance criteria. At this entry the PR is open.
+
+---
+
 ## How to Use This Log
 
 - **New entries go at the top** (reverse chronological order).

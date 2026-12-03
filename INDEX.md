@@ -28,7 +28,7 @@ If you are an AI model or human contributor joining this project, read in this o
 |-------|----------|---------|
 | 1 | **INDEX.md** (this file) | Orientation, doc map, roles |
 | 2 | **DEV_LIFECYCLE.md** | Engineering rules, gates, protected surfaces |
-| 3 | **ORCHESTRATION.md** | Multi-model governance, packet schema, review pipeline |
+| 3 | **ORCHESTRATION.md** | Development governance, packet format and audit workflow |
 | 4 | **ROADMAP.md** | Current status, backlog, deferred tracks, how to add work |
 | 5 | **KNOWN_ISSUES.md** | Open debt, test failures, active verification items |
 | 6 | **ARCHITECTURE.md** | Code structure, layers, runtime flow |
@@ -45,7 +45,7 @@ If you are an AI model or human contributor joining this project, read in this o
 | Document | Content | Update Frequency |
 |----------|---------|------------------|
 | `DEV_LIFECYCLE.md` | Sprint scaffold, gate requirements, protected surfaces, epistemic discipline | Updated when process rules change |
-| `ORCHESTRATION.md` | Four-layer role model, packet lifecycle, consensus policy, handoff schema | Updated when governance structure changes |
+| `ORCHESTRATION.md` | Operator and ChatGPT development roles, packet lifecycle, scope authorization and handoff schema | Updated when governance structure changes |
 | `VERSIONING.md` | Version surfaces, increment policy, builder checklist | Updated when versioning policy changes |
 | `SECURITY.md` | Secret handling, key storage, logging safety, runtime paths | Updated when security posture changes |
 
@@ -69,8 +69,9 @@ If you are an AI model or human contributor joining this project, read in this o
 
 | Template | Use |
 |----------|-----|
-| `templates/PACKET_TEMPLATE.md` | Starting point for new orchestration packets |
-| `templates/BUILD_PACKET_TEMPLATE.md` | Stripped execution packet for `ATTICUS-BUILD-NODE` |
+| [Current packet template](templates/PACKET_TEMPLATE.md) | Validatable MPO v1.3 draft for new work |
+| [Historical packet template v1.2](templates/PACKET_TEMPLATE_v1_2.md) | Read older assignments and packet fields |
+| `templates/BUILD_PACKET_TEMPLATE.md` | Handoff brief for the designated ChatGPT coding workspace |
 | `templates/REVIEW_APPEND_TEMPLATE.md` | Reviewer note format |
 | `templates/WORK_LOG_ENTRY_TEMPLATE.md` | Format for logging completed work |
 
@@ -78,44 +79,24 @@ If you are an AI model or human contributor joining this project, read in this o
 
 ## Role Table
 
-ATTICUS is developed using a four-layer, single-writer orchestration pipeline. Every worker — human or AI — must know which role they occupy before starting work.
+| Role | Project responsibility |
+| --- | --- |
+| Jake, operator | Sets scope, priorities, merge authorization and release decisions. |
+| ChatGPT engineering teammate | Read-only repository analysis, test intake, packet preparation, handoffs and evidence review. |
+| Designated ChatGPT coding workspace | Sole repository writer. Implements the authorized packet, runs tests, reviews the diff and records delivery. |
 
-| Role | ID | Function | Constraint |
-|------|----|----------|------------|
-| **Operator** | — | Final authority on all decisions | Approves or rejects all work |
-| **Packet Controller** | `ATTICUS-CTRL-NODE` | Drafts scope, normalizes packets, tracks backlog | No repo writes |
-| **Strategist / Verifier** | `ATTICUS-STRAT-NODE` | Challenges assumptions, hardens scope, alternate-path review | No repo writes |
-| **Implementation Reviewer** | `ATTICUS-IMPL-NODE` | Deep technical review, architecture critique, failure-mode analysis | No repo writes |
-| **Builder / Writer** | `ATTICUS-BUILD-NODE` | Executes approved packets, edits repo, runs tests, prepares commits/PRs | No scope expansion; sole writer |
-
-Default bindings (current baseline):
-
-| Role | Default Occupant | Surface |
-|------|-----------------|---------|
-| Operator | Jake | All surfaces |
-| `ATTICUS-CTRL-NODE` | ChatGPT | ChatGPT session |
-| `ATTICUS-STRAT-NODE` | Gemini | Browser session |
-| `ATTICUS-IMPL-NODE` | Claude Desktop App / Cowork | Claude desktop app |
-| `ATTICUS-BUILD-NODE` | Claude Code | Claude Code + local repo |
-
-**You must identify which role you are assigned before proceeding.** Your role is specified in the builder prompt you received. If no role is specified, ask the operator.
+The December 3, 2026 working agreement superseded earlier development role bindings. [Historical packets](archive/packets/) retain their original contributors and votes.
 
 ---
 
 ## How New Work Enters the System
 
-All work — features, bugs, refactors, docs — follows the same pipeline:
+1. The teammate matches Jake’s requested outcome to the backlog, sources and tests. It prepares an [MPO v1.3 packet](templates/PACKET_TEMPLATE.md) with scope, base commit, approval source and acceptance criteria.
+2. The workspace records receipt and preflight at the verified revision. Approved scope plus a grounded packet and satisfactory preflight permit implementation. Material changes in scope or policy and unresolved risks go to Jake.
+3. The workspace implements the change, runs tests and reviews the diff. The teammate or workspace records a post-build audit against the criteria and records open discrepancies.
+4. Record the PR, authorized merge, operator retest and release as separate outcomes. Log the work in `WORK_LOG.md` and update affected project-state records.
 
-1. **Propose:** Identify the work item. Consult `ROADMAP.md` for existing backlog.
-2. **Draft:** The Packet Controller creates an orchestration packet using `templates/PACKET_TEMPLATE.md`.
-3. **Review:** Strategist and Implementation Reviewer challenge and harden the packet.
-4. **Approve:** The Operator approves, revises, or rejects.
-5. **Build:** The Builder executes the approved packet. No scope expansion.
-6. **Audit:** At least one non-Claude model audits the result.
-7. **Log:** The completed work is recorded in `WORK_LOG.md` using `templates/WORK_LOG_ENTRY_TEMPLATE.md`.
-8. **Update:** `ROADMAP.md` and `KNOWN_ISSUES.md` are updated to reflect the new state.
-
-Full details: `DEV_LIFECYCLE.md` (rules), `ORCHESTRATION.md` (governance).
+See [the development lifecycle](DEV_LIFECYCLE.md) and [the orchestration policy](ORCHESTRATION.md) for protected surfaces, gates and packet details.
 
 ---
 

@@ -1,23 +1,16 @@
 # ATTICUS Development Lifecycle
 
-**This file is a directive for AI models and human contributors operating on this codebase.**
-
-If you are an AI model (Claude, ChatGPT, Gemini, or any other) reading this as part of a build, audit, or review task, follow the process described below. If you are a human contributor, the same rules apply.
+Every AI model or human contributor preparing, building or auditing a change follows this lifecycle.
 
 ---
 
-## Multi-Model Orchestration Roles
+## Development roles
 
-ATTICUS is developed using a four-layer, single-writer orchestration pipeline. Full governance details are in `ORCHESTRATION.md`. The role table and default bindings are in `INDEX.md`.
+Jake sets scope, priorities and release decisions. The ChatGPT engineering teammate is the repository’s non-writing controller. It prepares work packets from operator reports, source files and tests. The designated ChatGPT coding workspace is the sole writer and carries an authorized packet through implementation, testing, technical review and reporting. Both surfaces maintain the authorized project records. See [ORCHESTRATION.md](ORCHESTRATION.md) for the handoff and approval rules.
 
-| Role | ID | Function | Constraint |
-|------|----|----------|------------|
-| **Packet Controller** | `ATTICUS-CTRL-NODE` | Drafts scope, normalizes packets, tracks backlog and handoff state | No repo writes |
-| **Strategist / Verifier** | `ATTICUS-STRAT-NODE` | Challenges assumptions, hardens scope, performs alternate-path review | No repo writes |
-| **Implementation Reviewer** | `ATTICUS-IMPL-NODE` | Performs deep technical review, architecture critique, and failure-mode analysis | No repo writes |
-| **Builder / Writer** | `ATTICUS-BUILD-NODE` | Executes approved packets, edits repo, runs tests, prepares commit/PR output | No scope expansion; sole writer |
+Historical multi-model packets use `ATTICUS-IMPL-NODE` for the April implementation reviewer. Preserve that attribution when tracing an older change.
 
-**You must identify which role you are assigned before proceeding.** Your role is specified in the builder prompt you received. If no role is specified, ask the operator.
+Identify the packet, the role and the actual surface in each handoff. The workspace acts on routine decisions within scope and escalates material changes or unresolved risks to Jake.
 
 ---
 
@@ -71,7 +64,7 @@ Every sprint produces:
 
 1. **Changed files list** — Exact paths, line counts, and summary of changes.
 2. **Test evidence** — Gate results (pytest, ruff, mypy) with counts.
-3. **Commit/PR reference** — SHA and PR number.
+3. **Commit/PR reference** — Base and head SHAs, PR number and state, and the authorized target commit if merged.
 4. **Work log entry** — Appended to `WORK_LOG.md`.
 5. **Updated state docs** — `ROADMAP.md` and `KNOWN_ISSUES.md` reflect the new baseline.
 
@@ -99,17 +92,12 @@ These must not be modified without explicit sprint scope:
 
 ## How to Add New Work
 
-1. Consult `ROADMAP.md` for the current backlog and priorities.
-2. New work must be proposed as a sprint with locked scope.
-3. The sprint goes through the orchestration pipeline (see `ORCHESTRATION.md`):
-   - **Controller** drafts the packet
-   - **Strategist** challenges and hardens scope
-   - **Reviewer** validates architecture and failure modes
-   - **Operator** approves or rejects
-   - **Builder** executes after operator approval
-   - **Auditor** post-build audits before marking COMPLETE
-4. Each sprint produces the standard deliverable set (see above).
-5. After delivery, the work is logged in `WORK_LOG.md` and state docs are updated.
+1. Consult `ROADMAP.md` and the current operator instruction. Use a stable packet ID for the assignment.
+2. The teammate prepares the [current packet](templates/PACKET_TEMPLATE.md) with relevant sources, a pinned base, scope, acceptance criteria and approval provenance. Record delivery of the packet and its revision.
+3. The workspace records receipt, resolves the current base, checks the tree and overlapping changes, and verifies authorization for the locked scope. Record a changed baseline and its impact.
+4. The workspace executes the authorized work, runs the applicable regression gates, and reviews the complete diff. Record what ran, what failed and what remains unverified.
+5. The teammate or workspace audits the implementation and evidence against the packet’s criteria. Identify the reviewing surface and revision. Track PR, authorized merge, operator retest and release as separate events.
+6. Record the outcome in `WORK_LOG.md` and update the affected state documents and project records.
 
 ---
 
@@ -120,7 +108,7 @@ After every sprint, packet, or significant change:
 1. Open `WORK_LOG.md`.
 2. Add a new entry at the top of the log (reverse chronological order).
 3. Use the format in `templates/WORK_LOG_ENTRY_TEMPLATE.md`.
-4. Include: date, packet ID, scope, changed files, test evidence, commit/PR, decisions made.
+4. Include date, packet ID, scope and approval source, changed files, test evidence, acceptance review, commit/PR state and material decisions. Identify the authoring and reviewing surfaces. Record operator retest and release when evidenced.
 5. Update `ROADMAP.md` status table and `KNOWN_ISSUES.md` as needed.
 
 This ensures that any future worker — human or AI — can reconstruct the project state without chat logs or tribal knowledge.

@@ -1,5 +1,7 @@
 # ORCH-YYYYMMDD-###
 
+> Historical MPO v1.2 template from April 2026. For a new work packet, copy [the current template](PACKET_TEMPLATE.md). The original assignments and scaffold below are preserved for interpreting older records.
+
 Status: DRAFT
 Packet Class: bugfix | feature | refactor | test | docs | infra
 Repo: drop0ne/atticus-mpo

@@ -7,11 +7,14 @@ Copy this block and fill it in. Add it at the **top** of `WORK_LOG.md` (reverse 
 ```markdown
 ### YYYY-MM-DD — <Title: brief scope description>
 - **Packet ID:** ORCH-YYYYMMDD-### (if applicable)
-- **Branch:** <branch name>
+- **Roles and authority:** <actual teammate, writing workspace, approved scope and source reference safe for this audience>
+- **Branch and base:** <branch name and full base SHA>
 - **PR:** #<number> — **Commit:** <short SHA>
 - **Scope:** <2–4 sentence description of what was done and why.>
 - **Changed Files:** <list of files with line counts: `path/to/file.py` (+N, -N)>
 - **Gate Results:** pytest <N> passed / <N> skipped / <N> failures; ruff <status>; mypy <status>
+- **Acceptance and audit:** <criterion, evidence, reviewing surface, reviewed revision and unresolved findings>
+- **Delivery:** <PR state, authorized merge SHA, operator retest and release decision; mark pending where applicable>
 - **Decisions Made:** <any engineering decisions made during this sprint — reference DECISIONS.md if a new Dxx entry was added>
 - **Notes:** <anything notable: out-of-scope findings, risks identified, follow-up needed>
 ```

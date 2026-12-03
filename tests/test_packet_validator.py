@@ -254,3 +254,92 @@ class TestResultDataclass:
         )
         with pytest.raises(AttributeError):
             issue.message = "changed"  # type: ignore[misc]
+
+
+def _current_packet() -> str:
+    """Build an unapproved v1.3 record independently of the checked-in example."""
+    return (
+        MINIMAL_VALID_PACKET.replace("MPO_SPEC_VERSION: 1.1", "MPO_SPEC_VERSION: 1.3")
+        .replace("APPROVED_FOR_BUILD", "DRAFT")
+        .replace(
+            "- WRITER_OF_RECORD: Claude Code",
+            "- WRITER_OF_RECORD: ChatGPT coding workspace\n"
+            "- TEAMMATE_OF_RECORD: ChatGPT documentation teammate\n"
+            "- OPERATOR_APPROVAL_SOURCE: Pending operator decision\n"
+            "- BASE_COMMIT: 1234567890abcdef1234567890abcdef12345678",
+        )
+        .replace("- ClaudeReview: pass\n- Gemini: pass", "- Workspace: receipt pending")
+        .replace("- Operator: approved", "- Operator: pending")
+        .replace(
+            "- acceptance_criteria: Tests pass",
+            "- acceptance_criteria: Tests pass\n"
+            "- in_scope: Validate handoff structure\n"
+            "- out_of_scope: Runtime dispatch changes\n"
+            "- verification_evidence: Not run\n"
+            "- acceptance_evidence: Pending\n"
+            "- post_build_audit: Pending",
+        )
+    )
+
+
+class TestVersionedPackets:
+    @pytest.mark.parametrize("version", ["1.1", "1.2"])
+    @pytest.mark.parametrize("header", ["BUILDER_PACKET", "CLAUDE_CODE_BUILD_PACKET"])
+    def test_preserves_legacy_formats(self, version: str, header: str) -> None:
+        legacy = MINIMAL_VALID_PACKET.replace("MPO_SPEC_VERSION: 1.1", f"MPO_SPEC_VERSION: {version}")
+        assert validate_packet(legacy.replace("BUILDER_PACKET", header)).valid
+        assert not validate_packet(legacy.replace("- Gemini: pass", "")).valid
+
+    def test_unapproved_current_packet_is_structurally_valid(self) -> None:
+        packet = _current_packet().replace("\n", "\r\n")
+        assert "ClaudeReview" not in packet and "Gemini" not in packet
+        assert validate_packet(packet).issues == ()
+
+    def test_current_repository_template(self) -> None:
+        from pathlib import Path
+
+        template = Path(__file__).resolve().parents[1] / "templates" / "PACKET_TEMPLATE.md"
+        result = validate_packet(template.read_text(encoding="utf-8"))
+        assert result.valid, result.summary()
+
+    @pytest.mark.parametrize("field", [
+        "BASE_COMMIT", "TEAMMATE_OF_RECORD", "WRITER_OF_RECORD", "OPERATOR_APPROVAL_SOURCE",
+        "ChatGPT", "Workspace", "Operator", "in_scope", "out_of_scope",
+        "verification_evidence", "acceptance_evidence", "post_build_audit",
+    ])
+    def test_required_current_fields(self, field: str) -> None:
+        packet = "\n".join(line for line in _current_packet().splitlines() if not line.startswith(f"- {field}:"))
+        result = validate_packet(packet)
+        assert not result.valid
+        assert any(field in issue.message for issue in result.issues)
+
+    @pytest.mark.parametrize("value", ["", "HEAD", "123abcd", "6" * 39, "g" * 40, "6" * 41])
+    def test_pinned_base_must_be_a_full_hex_id(self, value: str) -> None:
+        packet = _current_packet().replace("1234567890abcdef1234567890abcdef12345678", value)
+        assert not validate_packet(packet).valid
+
+    @pytest.mark.parametrize("declaration", [
+        "", "- MPO_SPEC_VERSION:", "- MPO_SPEC_VERSION: 1.4", "- MPO_SPEC_VERSION=1.3",
+        "- MPO_SPEC_VERSION: 1.3.0", "- MPO_SPEC_VERSION: 1.1\n- MPO_SPEC_VERSION: 1.3",
+        "- MPO_SPEC_VERSION: 1.1\n- MPO_SPEC_VERSION=1.3",
+    ])
+    def test_bad_declarations_never_use_legacy_validation(self, declaration: str) -> None:
+        assert not validate_packet(MINIMAL_VALID_PACKET.replace("- MPO_SPEC_VERSION: 1.1", declaration)).valid
+
+    def test_conflicting_metadata_blocks_rejected(self) -> None:
+        assert not validate_packet(
+            MINIMAL_VALID_PACKET + "\nORCHESTRATION_METADATA\n- MPO_SPEC_VERSION: 1.3"
+        ).valid
+
+    def test_current_builder_alias_rejected(self) -> None:
+        assert not validate_packet(_current_packet().replace("BUILDER_PACKET", "CLAUDE_CODE_BUILD_PACKET")).valid
+
+    def test_evidence_must_be_in_builder_block(self) -> None:
+        evidence = "- verification_evidence: Not run"
+        misplaced = _current_packet().replace(evidence, "").replace("[Verification]", f"[Verification]\n{evidence}")
+        assert not validate_packet(misplaced).valid
+
+    def test_embedded_or_duplicate_field_cannot_supply_role_identity(self) -> None:
+        marker = "- TEAMMATE_OF_RECORD: ChatGPT documentation teammate"
+        for replacement in ("example " + marker, marker + "\n" + marker, "- TEAMMATE_OF_RECORD: "):
+            assert not validate_packet(_current_packet().replace(marker, replacement)).valid

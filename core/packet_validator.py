@@ -1,14 +1,7 @@
-"""
-core/packet_validator.py
-────────────────────────
-Minimal raw-text validator for MPO v1.1 orchestration handoff packets.
+"""Structural validation of raw MPO v1.1, v1.2 and v1.3 handoff packets.
 
-Sprint: MPO-HARDEN-001
-Packet: ORCH-20260405-001
-
-Validates that a raw markdown packet string contains the required
-scaffold sections, orchestration metadata blocks, and critical fields
-defined by the Multi-Model Orchestration Policy v1.1.
+The result describes the document's format. Approval, identity and evidence
+are operator records and cannot be authenticated by this parser.
 """
 from __future__ import annotations
 
@@ -129,73 +122,103 @@ def _extract_block_text(text: str, block_name: str) -> str | None:
     return text[start:end_match.start()] if end_match else text[start:]
 
 
+_CURRENT_METADATA_FIELDS = (
+    *ORCHESTRATION_METADATA_FIELDS, "BASE_COMMIT", "TEAMMATE_OF_RECORD", "OPERATOR_APPROVAL_SOURCE",
+)
+_CURRENT_BUILDER_FIELDS = (
+    *BUILDER_PACKET_FIELDS, "in_scope", "out_of_scope", "verification_evidence",
+    "acceptance_evidence", "post_build_audit",
+)
+_SCAFFOLD_LINE = re.compile(
+    r"^[ \t]*(" + "|".join(map(re.escape, REQUIRED_SCAFFOLD_SECTIONS)) + r")[ \t]*$",
+    re.MULTILINE,
+)
+_FIELD_LINE = re.compile(r"^[ \t]*[-•][ \t]*([\w]+)[ \t]*:[ \t]*(.*)$", re.MULTILINE)
+
+
+def _declared_version(text: str, issues: list[ValidationIssue]) -> str | None:
+    block = "ORCHESTRATION_METADATA"
+    if len(re.findall(r"^[ \t]*ORCHESTRATION_METADATA[ \t]*$", text, re.MULTILINE)) != 1:
+        issues.append(ValidationIssue(Severity.ERROR, block, f"Expected exactly one {block} block."))
+        return None
+    metadata = _extract_block_text(text, block)
+    if not metadata or not metadata.strip():
+        issues.append(ValidationIssue(Severity.ERROR, block, "Metadata block is empty."))
+        return None
+    declarations: list[str] = re.findall(
+        r"^[ \t]*[-•][ \t]*MPO_SPEC_VERSION\b([^\n]*)$", metadata, re.IGNORECASE | re.MULTILINE,
+    )
+    if len(declarations) != 1 or not declarations[0].lstrip().startswith(":"):
+        issues.append(ValidationIssue(Severity.ERROR, block, "Expected one MPO_SPEC_VERSION field."))
+        return None
+    version = declarations[0].lstrip()[1:].strip()
+    if version not in {"1.1", "1.2", "1.3"}:
+        issues.append(ValidationIssue(Severity.ERROR, block, f"Unsupported MPO_SPEC_VERSION: {version!r}"))
+        return None
+    return version
+
+
 def _check_block_fields(
     text: str,
-    block_name: str,
-    required_fields: tuple[str, ...],
+    block: str,
+    required: tuple[str, ...],
+    *,
+    current: bool,
 ) -> list[ValidationIssue]:
+    content = _extract_block_text(text, block)
+    if content is None:
+        return [ValidationIssue(Severity.ERROR, block, f"Missing required block: {block}")]
+    if not content.strip():
+        return [ValidationIssue(Severity.ERROR, block, f"Block {block} is present but empty.")]
     issues: list[ValidationIssue] = []
-    block_text = _extract_block_text(text, block_name)
-    if block_text is None:
-        issues.append(ValidationIssue(
-            severity=Severity.ERROR,
-            section=block_name,
-            message=f"Missing required block: {block_name}",
-        ))
-        return issues
-
-    stripped = block_text.strip()
-    if not stripped:
-        issues.append(ValidationIssue(
-            severity=Severity.ERROR,
-            section=block_name,
-            message=f"Block {block_name} is present but empty.",
-        ))
-        return issues
-
-    for f in required_fields:
-        pattern = re.compile(rf"[-•]\s*{re.escape(f)}\s*:", re.IGNORECASE)
-        if not pattern.search(block_text):
-            issues.append(ValidationIssue(
-                severity=Severity.ERROR,
-                section=block_name,
-                message=f"Missing required field: {f}",
-            ))
+    fields: dict[str, list[str]] = {}
+    if current:
+        for name, value in _FIELD_LINE.findall(content):
+            fields.setdefault(name.lower(), []).append(value.strip())
+    for name in required:
+        if current:
+            values = fields.get(name.lower(), [])
+            if len(values) != 1 or not values[0]:
+                issues.append(ValidationIssue(Severity.ERROR, block, f"Expected one nonempty field: {name}"))
+            elif name == "BASE_COMMIT" and not re.fullmatch(r"[0-9a-fA-F]{40}", values[0]):
+                issues.append(ValidationIssue(Severity.ERROR, block, "BASE_COMMIT must be a full 40-hex commit ID."))
+        elif not re.search(rf"[-•]\s*{re.escape(name)}\s*:", content, re.IGNORECASE):
+            # Historical builder packets may place values on following lines.
+            issues.append(ValidationIssue(Severity.ERROR, block, f"Missing required field: {name}"))
     return issues
 
 
-def _find_execution_block_issues(text: str) -> list[ValidationIssue]:
-    issues: list[ValidationIssue] = []
-
-    # Verify the [Execution] section exists before checking blocks.
+def _find_execution_block_issues(text: str, *, current: bool) -> list[ValidationIssue]:
     if "[Execution]" not in text:
-        return issues  # Already caught by scaffold check.
+        return []
+    if current:
+        sections = list(_SCAFFOLD_LINE.finditer(text))
+        if tuple(part[1] for part in sections) != REQUIRED_SCAFFOLD_SECTIONS:
+            return [ValidationIssue(Severity.ERROR, "scaffold", "Expected each scaffold section once, in order.")]
+        text = text[sections[2].end():sections[3].start()]
 
-    for block_name in REQUIRED_EXECUTION_BLOCKS:
-        if block_name == "ORCHESTRATION_METADATA":
-            issues.extend(_check_block_fields(text, block_name, ORCHESTRATION_METADATA_FIELDS))
-        elif block_name == "CONSENSUS_LEDGER":
-            issues.extend(_check_block_fields(text, block_name, CONSENSUS_LEDGER_FIELDS))
-        elif block_name == "LAST_REVIEW_NOTE":
-            issues.extend(_check_block_fields(text, block_name, LAST_REVIEW_NOTE_FIELDS))
-        elif block_name == "BUILDER_PACKET":
-            # Accept either BUILDER_PACKET or CLAUDE_CODE_BUILD_PACKET.
-            bp_text = _extract_block_text(text, "BUILDER_PACKET")
-            cc_text = _extract_block_text(text, "CLAUDE_CODE_BUILD_PACKET")
-            if bp_text is None and cc_text is None:
-                issues.append(ValidationIssue(
-                    severity=Severity.ERROR,
-                    section="BUILDER_PACKET",
-                    message="Missing required block: BUILDER_PACKET or CLAUDE_CODE_BUILD_PACKET",
-                ))
-            else:
-                actual_name = "BUILDER_PACKET" if bp_text is not None else "CLAUDE_CODE_BUILD_PACKET"
-                issues.extend(_check_block_fields(text, actual_name, BUILDER_PACKET_FIELDS))
+    builder = "BUILDER_PACKET"
+    if (
+        not current and _extract_block_text(text, builder) is None
+        and _extract_block_text(text, "CLAUDE_CODE_BUILD_PACKET") is not None
+    ):
+        builder = "CLAUDE_CODE_BUILD_PACKET"
+    blocks = {
+        "ORCHESTRATION_METADATA": _CURRENT_METADATA_FIELDS if current else ORCHESTRATION_METADATA_FIELDS,
+        "LAST_REVIEW_NOTE": LAST_REVIEW_NOTE_FIELDS,
+        "CONSENSUS_LEDGER": ("ChatGPT", "Workspace", "Operator") if current else CONSENSUS_LEDGER_FIELDS,
+        builder: _CURRENT_BUILDER_FIELDS if current else BUILDER_PACKET_FIELDS,
+    }
+    issues = []
+    for block, required in blocks.items():
+        if current and len(re.findall(rf"^[ \t]*{block}[ \t]*$", text, re.MULTILINE)) > 1:
+            issues.append(ValidationIssue(Severity.ERROR, block, f"Duplicate block: {block}"))
+        issues.extend(_check_block_fields(text, block, required, current=current))
     return issues
 
 
 def validate_packet(text: str) -> PacketValidationResult:
-    """Validate a raw MPO v1.1 handoff packet string.
+    """Validate a raw handoff packet according to its declared MPO format.
 
     Parameters
     ----------
@@ -217,9 +240,11 @@ def validate_packet(text: str) -> PacketValidationResult:
             ),),
         )
 
-    issues: list[ValidationIssue] = []
-    issues.extend(_find_scaffold_issues(text))
-    issues.extend(_find_execution_block_issues(text))
+    text = text.replace("\r\n", "\n")
+    issues = _find_scaffold_issues(text)
+    version = _declared_version(text, issues)
+    if version is not None:
+        issues.extend(_find_execution_block_issues(text, current=version == "1.3"))
 
     has_errors = any(i.severity == Severity.ERROR for i in issues)
     return PacketValidationResult(
