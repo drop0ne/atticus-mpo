@@ -21,12 +21,14 @@ def eligible_bridge_providers(config: ProgramSettings) -> list[ProviderName]:
 
 
 def build_turn_adapter(
-    provider: ProviderName, cfg: ProgramSettings, seed_turns: tuple[Turn, ...],
+    provider: ProviderName, cfg: ProgramSettings, seed_turns: tuple[Turn, ...], *, model_override: str | None = None,
 ) -> ProviderTurnAdapter:
+    # A detached worker's explicit wire model supersedes the configured model profile.
+    model = cfg.model_for(provider) if model_override is None else model_override
     return ProviderTurnAdapter(
         provider_name=provider,
         api_key=cfg.key_for(provider),
-        model_id=cfg.model_for(provider),
+        model_id=model,
         provider_config=cfg.pcfg_for(provider),
         max_output_tokens=cfg.max_output_tokens,
         context_turns=cfg.context_turns,
@@ -35,7 +37,7 @@ def build_turn_adapter(
         ollama_timeout_seconds=cfg.ollama_timeout_seconds,
         seed_turns=seed_turns,
         system_prompt=cfg.system_prompt_for(provider),
-        profile_ids=cfg.provider_profiles,
+        profile_ids=cfg.provider_profiles if model_override is None else (),
     )
 
 

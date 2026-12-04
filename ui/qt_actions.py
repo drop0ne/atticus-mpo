@@ -18,6 +18,7 @@ _MENUS = {
         ("turn.step", "Bridge Step", "Ctrl+Shift+Return"),
         ("turn.auto", "Bridge Auto", "Ctrl+Shift+B"),
         ("turn.stop", "Stop", "Escape"),
+        ("worker.launch", "Launch worker…", "Ctrl+Alt+W"),
     ),
     "&Tools": (("settings.edit", "Settings…", "Ctrl+,"),),
     "&Help": (("help.about", "About ATTICUS", "F1"),),
@@ -40,7 +41,9 @@ class WorkbenchActions:
     def __getitem__(self, identifier: str) -> QAction:
         return self._actions[identifier]
 
-    def refresh(self, *, active: bool, busy: bool, provider: bool, bridge: bool, auto: bool) -> None:
+    def refresh(self, *, active: bool, main_busy: bool, worker_busy: bool, provider: bool, bridge: bool, auto: bool) -> None:
+        busy = main_busy or worker_busy
+        self["worker.launch"].setEnabled(active and provider and not busy)
         self["session.new"].setEnabled(not busy)
         self["session.export"].setEnabled(active)
         self["settings.edit"].setEnabled(not busy)
@@ -48,4 +51,4 @@ class WorkbenchActions:
         self["turn.send"].setEnabled(active and not busy and provider)
         self["turn.step"].setEnabled(active and not busy and bridge)
         self["turn.auto"].setEnabled(active and not busy and auto)
-        self["turn.stop"].setEnabled(busy)
+        self["turn.stop"].setEnabled(main_busy)

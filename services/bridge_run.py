@@ -24,6 +24,23 @@ def validate_auto_turn_limit(value: int) -> None:
         raise ValueError(f"Set the Bridge Auto turn limit to an integer from 1 to {MAX_AUTO_TURNS}.")
 
 
+def validate_provider_connection(provider: ProviderName, config: ProgramSettings, model: str) -> None:
+    if not model.strip():
+        raise ValueError(f"Select a model for {provider.value} in Settings.")
+    if not config.key_for(provider).get_secret().strip():
+        raise ValueError(f"Configure the {provider.value} connection in Settings.")
+    if provider == ProviderName.OLLAMA:
+        try:
+            endpoint = urlsplit(config.ollama_endpoint)
+            if (endpoint.scheme not in {"http", "https"} or not endpoint.hostname
+                    or endpoint.port == 0 or any(c.isspace() for c in endpoint.netloc)):
+                raise ValueError
+        except ValueError as exc:
+            raise ValueError("Set a valid HTTP or HTTPS Ollama endpoint in Settings.") from exc
+        if not math.isfinite(config.ollama_timeout_seconds) or config.ollama_timeout_seconds <= 0:
+            raise ValueError("Set a positive finite Ollama timeout in Settings.")
+
+
 def ordered_bridge_participants(config: ProgramSettings) -> tuple[ProviderName, ...]:
     """Validate every enabled participant and rotate the configured order to its starter."""
     enabled = set(config.enabled_providers)
@@ -34,22 +51,8 @@ def ordered_bridge_participants(config: ProgramSettings) -> tuple[ProviderName, 
     if config.starter_provider not in enabled:
         raise ValueError("Choose an enabled Bridge starter in Settings.")
     for provider in ProviderName:
-        if provider not in enabled:
-            continue
-        if not config.model_for(provider).strip():
-            raise ValueError(f"Select a model for {provider.value} in Settings.")
-        if not config.key_for(provider).get_secret().strip():
-            raise ValueError(f"Configure the {provider.value} connection in Settings.")
-        if provider == ProviderName.OLLAMA:
-            try:
-                endpoint = urlsplit(config.ollama_endpoint)
-                if (endpoint.scheme not in {"http", "https"} or not endpoint.hostname
-                        or endpoint.port == 0 or any(c.isspace() for c in endpoint.netloc)):
-                    raise ValueError
-            except ValueError as exc:
-                raise ValueError("Set a valid HTTP or HTTPS Ollama endpoint in Settings.") from exc
-            if not math.isfinite(config.ollama_timeout_seconds) or config.ollama_timeout_seconds <= 0:
-                raise ValueError("Set a positive finite Ollama timeout in Settings.")
+        if provider in enabled:
+            validate_provider_connection(provider, config, config.model_for(provider))
 
     names = dict.fromkeys((*config.participant_order, *ProviderName))
     sequence = tuple(ProviderName(name) for name in names if name in enabled)
@@ -68,6 +71,19 @@ def auto_turn_cost(
     if estimate_turn_cost(provider.value, model, 1, 1) <= 0.0:
         return None
     return estimate_turn_cost(provider.value, model, input_tokens, output_tokens)
+
+
+def validate_session_budget(session: SessionInfo, limit: float, has_unpriced_turns: bool) -> None:
+    if (not math.isfinite(limit) or limit < 0 or not math.isfinite(session.total_cost_usd)
+            or session.total_cost_usd < 0 or has_unpriced_turns):
+        raise ValueError("Cannot evaluate this session's spend limit.")
+    if session.total_cost_usd >= limit:
+        raise ValueError("This session has reached its estimated spend limit.")
+
+
+def validate_provider_price(provider: ProviderName, model: str) -> None:
+    if auto_turn_cost(provider, model, 1, 1) is None:
+        raise ValueError(f"No pricing estimate for {provider.value}/{model}.")
 
 
 @dataclass(frozen=True, slots=True)
@@ -131,14 +147,9 @@ def plan_bridge_auto(
             raise ValueError(f"Select a valid runtime model for {provider.value} in Settings.")
     limit = config.max_spend_usd
     if limit is not None:
-        if (not math.isfinite(limit) or limit < 0 or not math.isfinite(session.total_cost_usd)
-                or session.total_cost_usd < 0 or has_unpriced_turns):
-            raise ValueError("Cannot evaluate this session's spend limit.")
-        if session.total_cost_usd >= limit:
-            raise ValueError("This session has reached its estimated spend limit.")
+        validate_session_budget(session, limit, has_unpriced_turns)
         for provider, adapter in zip(participants, adapters, strict=True):
-            if auto_turn_cost(provider, adapter.dispatch_model_id, 1, 1) is None:
-                raise ValueError(f"No pricing estimate for {provider.value}/{adapter.dispatch_model_id}.")
+            validate_provider_price(provider, adapter.dispatch_model_id)
 
     chunk, profile = manual_turn_mission(participants[0], config)
     chunk = replace(chunk, parent_job_id="bridge-auto", title="Bridge Auto", objective=session.objective)
