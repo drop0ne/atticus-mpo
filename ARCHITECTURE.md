@@ -230,9 +230,9 @@ The SQLite transaction updates usage totals, records the response if it has text
 
 ### Detached interactive workers
 
-The launch plan captures the parent database ID, bounded context choice, provider, model, objective and budget. The worker uses the typed executor and waits for the owner to accept each staged response and record its usage. A successful turn pauses for an operator instruction, Finish or the turn limit. Sending an instruction resumes the same worker with the typed history. The window displays previews independently of the authoritative terminal response.
+The launch plan captures the parent database ID, bounded context choice, provider, model, objective and budget. The worker uses the typed executor and waits for the owner to accept each staged response and record its usage. A successful turn pauses for an operator instruction, Finish or the turn limit. Sending an instruction resumes the same worker with the typed history. The window shows accepted operator instructions alongside staged responses. Streaming previews appear separately. The headless operator-worker registry owns each run before dispatch and releases its active slot after terminal reconciliation.
 
-SQLite records usage against the captured parent even when a run is discarded. An explicit handoff writes a visible system turn. Successful completion groups finalized responses into one internal system turn. Handoff receipts distinguish the two operations and prevent replay. Qt keeps ownership while a worker is stopping and allows one provider-producing run at a time.
+SQLite records usage against the captured parent even when a run is discarded. An explicit handoff writes a visible system turn. Successful completion groups finalized responses into one internal system turn. For a highlighted passage, the lifecycle service validates the selection against the finalized response, then derives the exported text from that response. Visible handoff receipts identify the run, turn and excerpt range. A full-range selection shares its receipt with the whole response. Internal completion uses a separate receipt. The workbench permits one provider-producing run at a time.
 
 ## Transcript Management
 

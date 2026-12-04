@@ -11,6 +11,7 @@ from PySide6.QtWidgets import QDialog, QWidget
 from core.errors import WorkbenchError
 from core.trace_context import bind_trace
 from core.types import ProgramSettings
+from services.operator_worker_registry import OperatorWorkerRegistry
 from services.session_workspace import SessionWorkspace
 from services.worker_plan import WorkerPlan, plan_worker
 from services.worker_run import WorkerRun
@@ -33,7 +34,7 @@ class WorkerWindows(QObject):
         self._workspace = workspace
         self._parent = parent
         self._windows: dict[str, DetachedWorker] = {}
-        self._active: DetachedWorker | None = None
+        self._registry = OperatorWorkerRegistry()
         self._dialog: WorkerLaunchDialog | None = None
         self._shutting_down = False
         self._timer = QTimer(self)
@@ -42,11 +43,12 @@ class WorkerWindows(QObject):
 
     @property
     def busy(self) -> bool:
-        return self._dialog is not None or self._active is not None
+        return self._dialog is not None or self._registry.active is not None
 
     @property
     def active_window(self) -> WorkerWindow | None:
-        return self._active.window if self._active else None
+        run = self._registry.active
+        return self._windows[run.worker.session_id].window if run is not None else None
 
     def launch(self, config: ProgramSettings) -> None:
         if self.busy or self._shutting_down:
@@ -85,7 +87,7 @@ class WorkerWindows(QObject):
         finally:
             self._dialog = None
             dialog.deleteLater()
-            if self._active is None:
+            if self._registry.active is None:
                 self.busy_changed.emit(False)
 
     def _open(self, plan: WorkerPlan) -> None:
@@ -93,27 +95,30 @@ class WorkerWindows(QObject):
         run = WorkerRun(plan, worker, self._workspace.conversation, self._workspace.store)
         window = WorkerWindow(plan, worker.session_id, self._parent)
         entry = DetachedWorker(run, window)
-        self._windows[worker.session_id] = entry
-        self._active = entry
         started = False
         try:
             window.pause_requested.connect(lambda: self._action(entry, run.pause))
             window.resume_requested.connect(lambda text: self._resume(entry, text))
             window.finish_requested.connect(lambda: self._action(entry, run.finish))
-            window.export_requested.connect(lambda number: self._export(entry, number))
+            window.export_requested.connect(lambda number, selection: self._export(entry, number, selection))
             window.discard_requested.connect(lambda: self._action(entry, run.discard))
-            window.closed.connect(lambda: self._windows.pop(worker.session_id, None))
-            window.show_snapshot(run.snapshot())
-            window.show()
-            worker.start()
+            window.closed.connect(lambda: self._closed(entry))
+            with self._registry.launch(run):
+                self._windows[worker.session_id] = entry
+                window.show_snapshot(run.snapshot())
+                window.show()
             started = True
         finally:
             if not started:
-                self._active = None
-                self._windows.pop(worker.session_id, None)
                 window.release()
         self._timer.start()
         self.status.emit(f"Worker started for parent {plan.parent_name} ({plan.parent_id}).")
+
+    def _closed(self, entry: DetachedWorker) -> None:
+        run_id = entry.run.worker.session_id
+        if self._windows.get(run_id) is entry:
+            self._registry.forget(entry.run)
+            del self._windows[run_id]
 
     def _action(self, entry: DetachedWorker, callback: Callable[[], None]) -> bool:
         try:
@@ -129,27 +134,26 @@ class WorkerWindows(QObject):
         if self._action(entry, lambda: entry.run.resume(text)):
             entry.window.instruction.clear()
 
-    def _export(self, entry: DetachedWorker, number: int | None) -> None:
+    def _export(self, entry: DetachedWorker, number: int, selection: tuple[int, int] | None) -> None:
         try:
-            inserted = entry.run.export(number)
+            inserted = entry.run.export(number, selection=selection)
         except (ValueError, WorkbenchError, sqlite3.Error) as exc:
             entry.window.notice.setText(str(exc))
             return
-        entry.window.notice.setText("Response saved to the original parent." if inserted
-                                    else "This response was already saved to the original parent.")
+        entry.window.notice.setText("Selection saved to the original parent." if inserted
+                                    else "This selection was already saved to the original parent.")
         if inserted and entry.run.plan.parent_id == self._workspace.conversation.session_id:
             self.changed.emit()
 
     def _poll(self) -> None:
-        entry = self._active
-        if entry is None:
+        update = self._registry.poll()
+        if update is None:
             return
-        entry.run.poll()
-        snapshot = entry.run.snapshot()
+        run, snapshot = update
+        entry = self._windows[run.worker.session_id]
         entry.window.show_snapshot(snapshot)
         if snapshot.terminal:
             self._timer.stop()
-            self._active = None
             self.status.emit(snapshot.message)
             if entry.run.plan.parent_id == self._workspace.conversation.session_id:
                 self.changed.emit()
@@ -162,7 +166,7 @@ class WorkerWindows(QObject):
         if self._dialog is not None:
             self._dialog.reject()
         for entry in tuple(self._windows.values()):
-            if entry is self._active:
+            if entry.run is self._registry.active:
                 entry.run.discard()
                 entry.window.show_snapshot(entry.run.snapshot())
             else:

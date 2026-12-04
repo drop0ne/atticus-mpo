@@ -81,6 +81,52 @@ def test_parent_handoff_finalized_only_no_replays(lifecycle):
     assert not svc.get_transcript()
 
 
+def test_export_ranges_use_canonical_text_and_durable_parent_receipts(lifecycle, tmp_path):
+    run, worker, queued, svc, db, parent, other = lifecycle
+    text = "😀 RESPONSE\nfirst\nnext\nfirst\nnext\nEND"
+    excerpt = "first\nnext"
+    first = text.index(excerpt)
+    second = text.rindex(excerpt)
+    selection = (first, first + len(excerpt))
+    queued.extend(turn(text=text))
+    worker.state = SessionState.PAUSED_FOR_OPERATOR
+    run.poll()
+
+    assert run.export(1, selection=selection)
+    assert not run.export(1, selection=selection)
+    assert run.export(selection=(second, second + len(excerpt)))
+    assert run.export(selection=(0, len(text)))
+    assert not run.export()
+    assert not svc.get_transcript() and not db.load_turns(other)
+
+    with SqliteStore(tmp_path / "parent.db") as reopened:
+        rows = reopened.load_turns(parent)
+        assert [r.visibility for r in rows] == ["user", "user", "user"]
+        assert all(r.text.endswith("\n" + excerpt) and "RESPONSE" not in r.text for r in rows[:2])
+        assert rows[2].text.endswith("\n" + text)
+        receipts = reopened.audit.query(action="worker.export", session_id=parent)
+        assert {r["target_id"] for r in receipts} == {
+            f"response-1:range:{first}:{first + len(excerpt)}",
+            f"response-1:range:{second}:{second + len(excerpt)}", "response-1",
+        }
+        assert reopened.get_session(parent).total_input_tokens == 3
+
+
+def test_export_rejects_invalid_ranges_and_unfinalized_text(lifecycle):
+    run, worker, queued, _svc, db, parent, _other = lifecycle
+    queued.extend(turn(text="A B"))
+    run.poll()
+    with pytest.raises(ValueError, match="stable boundary"):
+        run.export(1, selection=(0, 1))
+    worker.state = SessionState.PAUSED_FOR_OPERATOR
+    for invalid in [(-1, 2), (1, 1), (3, 1), (1, 4), (False, 1), (1, 2)]:
+        with pytest.raises(ValueError):
+            run.export(1, selection=invalid)
+    with pytest.raises(ValueError, match="finalized"):
+        run.export(2, selection=(0, 1))
+    assert not db.load_turns(parent)
+
+
 @pytest.mark.parametrize("end", ["failed", "discarded", "late-discard", "incomplete"])
 def test_only_success_imports_and_discard_still_bills(lifecycle, end):
     run, worker, q, _svc, db, sid, _other = lifecycle
@@ -136,6 +182,8 @@ def test_deleted_parent_keeps_stage_and_never_redirects(lifecycle):
     worker.state = SessionState.PAUSED_FOR_OPERATOR
     with pytest.raises(PersistenceError):
         run.export()
+    with pytest.raises(PersistenceError):
+        run.export(1, selection=(0, 2))
     with pytest.raises(PersistenceError):
         run.resume("should not dispatch")
     worker.send_instruction.assert_not_called()

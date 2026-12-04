@@ -125,22 +125,35 @@ class WorkerRun:
             self._discard = True
             self.worker.cancel_and_discard()
 
-    def _handoff(self, responses: list[StagedResponse], key: str, internal: bool) -> bool:
-        text = "\n\n".join(f"Turn {r.number}\n{r.text}" for r in responses)
+    def _handoff(self, text: str, key: str, internal: bool) -> bool:
         label = f"Worker {self.worker.session_id} · {self.plan.provider.value}/{self.plan.model_id}"
         return self._service.handoff_worker_output(
             self.plan.parent_id, run_id=self.worker.session_id, handoff_id=key,
             text=f"{label}\nObjective: {self.plan.objective}\n\n{text}", internal=internal,
         )
 
-    def export(self, turn_number: int | None = None) -> bool:
+    def export(self, turn_number: int | None = None, *, selection: tuple[int, int] | None = None) -> bool:
+        """Export a finalized response or its half-open Unicode code point range."""
         if not self.snapshot().can_export:
             raise ValueError("Only finalized worker output at a stable boundary can be sent.")
         selected = next((r for r in reversed(self._responses)
                          if r.complete and r.usage_saved and (turn_number is None or r.number == turn_number)), None)
         if selected is None:
             raise ValueError("Select a finalized worker response.")
-        return self._handoff([selected], f"response-{selected.number}", False)
+        key = f"response-{selected.number}"
+        heading = f"Turn {selected.number}"
+        text = selected.text
+        if selection is not None:
+            start, end = selection
+            if type(start) is not int or type(end) is not int or not 0 <= start < end <= len(text):
+                raise ValueError("Select a valid range within the finalized response.")
+            if (start, end) != (0, len(text)):
+                text = text[start:end]
+                if not text.strip():
+                    raise ValueError("Select nonblank finalized text.")
+                key += f":range:{start}:{end}"
+                heading += f" (excerpt, characters {start + 1} to {end})"
+        return self._handoff(f"{heading}\n{text}", key, False)
 
     def poll(self) -> None:
         if self._ended is not None:
@@ -249,7 +262,8 @@ class WorkerRun:
             self._error = "Worker ended without a complete, accounted sequence of responses."
             return
         try:
-            self._handoff(self._responses, "complete", True)
+            text = "\n\n".join(f"Turn {r.number}\n{r.text}" for r in self._responses)
+            self._handoff(text, "complete", True)
         except (PersistenceError, sqlite3.Error) as exc:
             self._error = f"Worker output remains staged. Handoff to the original parent failed: {exc}"
             return

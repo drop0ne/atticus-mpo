@@ -9,6 +9,7 @@ import pytest
 
 os.environ.setdefault("QT_QPA_PLATFORM", "offscreen")
 pytest.importorskip("PySide6.QtWidgets")
+from PySide6.QtGui import QTextCursor
 from PySide6.QtWidgets import QApplication, QDialog, QWidget
 
 from core.session_executor import SessionTurnResult
@@ -76,8 +77,13 @@ def test_real_detached_controls_and_explicit_parent_export(desktop, monkeypatch)
     window.instruction.setPlainText("Continue once")
     window.resume.click()
     assert not window.instruction.toPlainText()
-    until(app, lambda: window.finish.isEnabled() and window.responses.count() == 2)
+    until(app, lambda: window.finish.isEnabled() and window.responses.count() == 3)
     assert histories == [[], ["response 1", "Continue once"]]
+    assert window.responses.item(0).text().startswith("Turn 1")
+    assert "Continue once" in window.responses.item(1).text()
+    assert window.responses.item(2).text().startswith("Turn 2")
+    window.responses.setCurrentRow(1)
+    assert window.detail.toPlainText() == "Continue once" and not window.export.isEnabled()
     window.finish.click()
     until(app, lambda: not windows.busy)
     assert not windows._timer.isActive()
@@ -97,6 +103,58 @@ def test_real_detached_controls_and_explicit_parent_export(desktop, monkeypatch)
     assert not workspace.conversation.get_transcript()
     assert window.close()
     assert not windows._windows
+
+
+def test_highlighted_finalized_passages_and_latest_whole_response(desktop, monkeypatch):
+    app, windows, cfg, store, sid, workspace = desktop
+    source = "before🔵\r\nfirst\xa0line\r\nsecond🚀\rend\u2028tail"
+
+    def execute(adapter, *, on_chunk, **_):
+        on_chunk("preview only")
+        return SessionTurnResult(True, text=source, input_tokens=1, output_tokens=2,
+                                 provider="openai", model_id=adapter.dispatch_model_id)
+    monkeypatch.setattr(ProviderTurnAdapter, "execute_typed", execute)
+    windows.launch(cfg)
+    window = windows.active_window
+    until(app, window.finish.isEnabled)
+    window.finish.click()
+    until(app, lambda: not windows.busy)
+    other = store.new_session("Duplicate", "Other")
+    workspace.select(other, "")
+
+    # No row selection: detail shows the latest response. Qt counts UTF-16 units
+    # and normalizes CRLF, CR, NBSP and line separators in its plain-text view.
+    window.responses.setCurrentRow(-1)
+    view = window.detail.toPlainText()
+    assert view == "before🔵\nfirst line\nsecond🚀\nend\ntail"
+    cursor = window.detail.textCursor()
+
+    def highlight(passage):
+        start = view.index(passage)
+        left = len(view[:start].encode("utf-16-le")) // 2
+        right = left + len(passage.encode("utf-16-le")) // 2
+        cursor.setPosition(right)
+        cursor.setPosition(left, QTextCursor.MoveMode.KeepAnchor)
+        window.detail.setTextCursor(cursor)
+
+    highlight("first line\nsecond🚀")
+    window.export.click()
+    window.export.click()
+    # A selected row can also export a different passage of that same response.
+    window.responses.setCurrentRow(0)
+    cursor = window.detail.textCursor()
+    highlight("🚀\nend\ntail")
+    window.export.click()
+    cursor.clearSelection()
+    window.detail.setTextCursor(cursor)
+    window.responses.setCurrentRow(-1)
+    window.export.click()
+    turns = store.load_turns(sid)
+    assert [turn.visibility for turn in turns] == ["internal", "user", "user", "user"]
+    assert [turn.text.split("\n\nTurn 1")[1].split("\n", 1)[1] for turn in turns[1:]] == [
+        "first\xa0line\r\nsecond🚀", "🚀\rend\u2028tail", source,
+    ]
+    assert not store.load_turns(other)
 
 
 def test_window_return_discard_and_pending_close(desktop, monkeypatch):

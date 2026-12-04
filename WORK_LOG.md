@@ -9,6 +9,15 @@ Baseline: v5.1.0b3
 
 ---
 
+## 2026-12-03 — Worker transcript and ownership review, PR #110
+
+- ORCH-20261203-006 / MPO-DEV-202. A review of the first candidate, `8dec6cf06c5da908dd0ff3db963f19b01780783c`, found that highlighting a passage exported the full response, accepted follow-up instructions were missing from the visible history, and Qt still held the run registry. This correction is part of the same 5.1.0b3 increment.
+- The headless registry owns startup, polling and the active slot through terminal reconciliation. The window displays accepted instructions in turn order. A highlighted passage maps back to its original finalized text, including Unicode and original line endings. Repeating the same selection produces a single visible handoff. Different passages can be sent separately, and a completed worker still saves its internal result to the original parent.
+- Verification on Linux CPython 3.15.2 passed 225 targeted tests in 19 modules and the full suite passed 1,784 with 28 skips. Ruff, mypy (101 sources), pip check, version progression and staged diff checks passed. A new isolated wheel installed outside the checkout passed both CLI version commands, Qt title/About, worker launch, internal completion and duplicate excerpt export. The Windows job now exercises that excerpt check on its installed wheel too.
+- The first candidate separately passed Windows CI with 1,780 tests and 26 skips. CI and approval apply to each PR head. Physical Windows and credentialed provider acceptance remain open.
+
+---
+
 ## 2026-12-03 — Native worker windows and lifecycle controls
 
 - ORCH-20261203-006 / MPO-DEV-202. Branch `feature/2026-12-03-native-worker-windows` starts at PR #109 merge `909074db74225907b47d22dd3d18ba526e90be89`. Application 5.1.0b2 → 5.1.0b3. SQLite schema 9.
