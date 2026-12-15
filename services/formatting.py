@@ -24,10 +24,12 @@ Rules:
 """
 from __future__ import annotations
 
+import re
 from collections.abc import Sequence
 
 from core.logging_config import get_logger
-from core.types import Speaker, Turn
+from core.types import Role, Speaker, Turn
+from services.provider_history import permits_worker_content
 
 log = get_logger("formatting")
 
@@ -60,6 +62,27 @@ def format_turn_header(turn: Turn) -> str:
     return f"{label}:"
 
 
+def _visible_tk_handoff(turn: Turn) -> bool:
+    # The legacy desktop commits a deliberate passage with a 12-hex session
+    # label. It remains local and does not acquire provider-input permission.
+    return (not turn.worker_origin and turn.visibility == "user"
+            and turn.speaker == Speaker.SYSTEM and turn.role == Role.SYSTEM
+            and re.match(r"^\[from worker:[0-9a-f]{12}\] ", turn.text) is not None)
+
+
+def exportable_turns(turns: Sequence[Turn], *, include_internal: bool = False) -> list[Turn]:
+    """Allow visible transcript content and verified handoffs in ordinary exports.
+
+    An explicit internal export can include non-Worker internal context.
+    The debug display and provider input use their own visibility rules.
+    """
+    return [
+        turn for turn in turns
+        if (turn.visibility == "user" or (include_internal and turn.visibility == "internal"))
+        and (permits_worker_content(turn) or _visible_tk_handoff(turn))
+    ]
+
+
 def format_transcript_turn(turn: Turn) -> str:
     """Format a single Turn into the canonical display string.
 
@@ -67,7 +90,10 @@ def format_transcript_turn(turn: Turn) -> str:
         Multi-line string with header + content + trailing blank line.
     """
     header = format_turn_header(turn)
-    return f"{header}\n{turn.text.strip()}"
+    # Never trim an explicitly transferred passage. The surrounding spaces,
+    # tabs and line endings can be part of the selected source range.
+    text = turn.text if turn.worker_origin or _visible_tk_handoff(turn) else turn.text.strip()
+    return f"{header}\n{text}"
 
 
 def format_transcript(
@@ -110,10 +136,7 @@ def format_transcript_markdown(
     parts.append("Transcript:")
     parts.append("")
 
-    for turn in turns:
-        vis = getattr(turn, "visibility", "user")
-        if vis == "internal" and not include_internal:
-            continue
+    for turn in exportable_turns(turns, include_internal=include_internal):
         parts.append(format_transcript_turn(turn))
         parts.append("")
 

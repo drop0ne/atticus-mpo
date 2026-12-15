@@ -28,6 +28,7 @@ from collections.abc import Callable
 from dataclasses import replace
 
 from core.logging_config import get_logger
+from core.measurements import measured_tokens
 from core.memory_cells import compile_system_prompt
 from core.provider_contract import TaskPacket
 from core.session_executor import SessionTurnResult
@@ -262,9 +263,9 @@ class ProviderTurnAdapter:
                     result = replace(result, success=False, text="", error="Malformed terminal content")
                 reason = result.finish_reason if isinstance(result.finish_reason, str) else ""
                 reason = reason.lower().removeprefix("finishreason.")
-                measured = _measured_tokens(client._last_output_tokens)
+                measured = measured_tokens(client._last_output_tokens)
                 result = replace(
-                    result, input_tokens=_measured_tokens(
+                    result, input_tokens=measured_tokens(
                         result.input_tokens if result.input_tokens is not None else getattr(client, "_last_input_tokens", None)
                     ),
                     output_tokens=measured if measured is not None else 0,
@@ -278,8 +279,8 @@ class ProviderTurnAdapter:
                 "ProviderTurnAdapter failed (%s/%s): %s  %s",
                 self._provider_name.value, self._model_id, exc, trace_fields(),
             )
-            measured = _measured_tokens(client._last_output_tokens) if client is not None and typed else None
-            inputs = _measured_tokens(getattr(client, "_last_input_tokens", None)) if typed else None
+            measured = measured_tokens(client._last_output_tokens) if client is not None and typed else None
+            inputs = measured_tokens(getattr(client, "_last_input_tokens", None)) if typed else None
             return SessionTurnResult(
                 success=False, complete=False, input_tokens=inputs, output_tokens=measured or 0,
                 error=f"{type(exc).__name__}: {exc}",
@@ -578,11 +579,6 @@ class ProviderTurnAdapter:
             finish_reason=finish_reason,
             complete=is_complete,
         )
-
-
-def _measured_tokens(value: object) -> int | None:
-    """Reject malformed or absent SDK usage instead of estimating billable tokens."""
-    return value if type(value) is int and value >= 0 else None
 
 
 def adapt_typed(turns: tuple[Turn, ...]) -> list[Turn]:

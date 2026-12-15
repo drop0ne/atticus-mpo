@@ -1,7 +1,7 @@
-# KNOWN_ISSUES.md — ATTICUS v5.1.0b3
+# KNOWN_ISSUES.md — ATTICUS v5.1.0b4
 
 Updated: 2026-12-15
-Build under verification: v5.1.0b3
+Build under verification: v5.1.0b4
 
 ---
 
@@ -39,6 +39,9 @@ Build under verification: v5.1.0b3
 - Outside the strict Auto path, the common conversation service logs an append failure and can retain an in-memory turn that was never saved. A follow-up should surface a durable-write failure to the operator and cover response/usage consistency.
 
 ## Under Active Verification
+
+- R4 replaces the R3 candidate for review after PR #110 merged. Malformed or contradictory Worker charges and unrepresentable totals block further finite paid use. Recovery never rewrites damaged history. A failed charge can be retried only from trustworthy measurements. Preserve evidence for review if retry fails.
+- R4 limits ordinary exports to eligible content. Visible legacy Tk passages can remain in local exports. Old system labels still need conservative interpretation where receipts are absent. Physical OS clipboard and real provider fidelity remain operator checks.
 
 - **Observability completeness:** Wave 1-3 debug finger expansion covers 24 service/provider/persistence classes. Remaining uncovered: `core/types.py`, `core/session_executor.py`, `providers/base.py`.
 - **Budget enforcement live-provider verification:** Enforcement logic tested with deterministic cost estimators only; not yet verified with real provider API calls.

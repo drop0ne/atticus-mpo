@@ -42,6 +42,7 @@ from typing import Final
 # Console-first bootstrap (replaces Tk boot overlay)
 from bootstrap.controller import BootState, BootstrapController
 from core.env_diagnostics import get_env_report
+from core.errors import PersistenceError
 from core.events import COMPLETED, ERROR_RAISED, OUTPUT_CHUNK, TURN_COMPLETED
 from core.logging_config import (
     configure_logging,
@@ -87,7 +88,7 @@ from services.command_dispatch import dispatch as dispatch_command
 from services.command_dispatch import is_command
 from services.conversation_service import ConversationService
 from services.cost_service import CostService
-from services.formatting import format_turn_header
+from services.formatting import exportable_turns, format_turn_header
 from services.loop_engine import TurnMetrics
 from services.manual_turn import build_turn_adapter, manual_turn_mission
 from services.orchestrator import TURN_POLICY_DESCRIPTIONS, TurnPolicy
@@ -156,6 +157,7 @@ class _WorkerEntry:
     session: WorkerSession
     window: WorkerWindow | None = None
     completed: bool = False
+    chunk: WorkChunk | None = None
 
 
 @dataclass(slots=True)
@@ -1385,91 +1387,65 @@ class DualLLMWorkbench(tk.Tk):
 
     # ── R2D: Worker registry (D126) ──────────────────────────────────────
 
-    def _register_worker(
-        self,
-        session: WorkerSession,
-        window: WorkerWindow | None = None,
-    ) -> None:
-        """Add a worker session to the parent registry."""
-        self._worker_registry[session.session_id] = _WorkerEntry(
-            session=session, window=window,
-        )
+    def _register_worker(self, session: WorkerSession, chunk: WorkChunk) -> _WorkerEntry:
+        """Reserve the frozen launch context before any window can poll the session."""
+        entry = _WorkerEntry(session=session, chunk=chunk)
+        self._worker_registry[session.session_id] = entry
         log.info("Worker registered: %s", session.session_id)
+        return entry
 
     def _unregister_worker(self, session_id: str) -> None:
-        """Remove a worker from the registry on terminal completion."""
-        self._worker_registry.pop(session_id, None)
+        entry = self._worker_registry.pop(session_id, None)
+        if entry is not None:
+            entry.window = None
         log.info("Worker unregistered: %s", session_id)
 
     def _on_worker_complete(self, session_id: str, result: MissionResult | None) -> None:
-        """Callback fired by WorkerWindow when a windowed session completes.
-
-        Commits canonical finalized turns from the worker session transcript
-        to the parent ConversationService / SQLite.  Discarded sessions are
-        NOT merged (semantic constraint from D128).
-        """
+        """Handle a single definitive result against its original parent."""
         entry = self._worker_registry.get(session_id)
-        if entry is not None:
-            entry.completed = True
-
-        # Transcript merge: only on success (NOT on discard/cancel/fail)
-        if result is not None and result.success and result.transcript:
-            merged_lines: list[str] = []
-            for line in result.transcript:
-                if (
-                    line.startswith(("[operator", "[error", "[stub]", "Completed "))
-                    or not line.strip()
-                ):
-                    continue
-                merged_lines.append(f"[worker:{session_id}] {line}")
-            if merged_lines:
-                self._svc.add_system_turn(
-                    "\n".join(merged_lines),
-                    visibility="internal",
-                )
-                log.info(
-                    "Transcript merge COMMITTED: session_id=%s lines=%d (1 turn)",
-                    session_id, len(merged_lines),
-                )
-            else:
-                log.info("Transcript merge SKIPPED (no canonical content): session_id=%s", session_id)
-        elif result is not None:
-            log.info(
-                "Transcript merge DISCARDED: session_id=%s success=%s discarded=%s",
-                session_id, result.success, result.discarded,
-            )
-
+        if entry is None or self._shutdown_flag:
+            return
         self._unregister_worker(session_id)
-        log.info(
-            "Worker completed: session_id=%s success=%s",
-            session_id, result.success if result else "N/A",
-        )
+        if (entry.chunk is None or result is None or not result.success or result.discarded or result.errors
+                or result.final_state != "COMPLETED" or result.session_id != session_id
+                or result.chunk_id != entry.chunk.chunk_id):
+            log.info("Transcript merge DISCARDED: session_id=%s", session_id)
+            return
+        # A successful window can still export after releasing the active slot.
+        entry.completed = True
+        try:
+            if self._svc.commit_legacy_worker_output(
+                entry.chunk.parent_job_id, session_id, result.transcript, internal=True,
+            ):
+                log.info("Transcript merge COMMITTED: session_id=%s", session_id)
+        except PersistenceError:
+            self._set_status("Worker result could not be saved to its original parent.")
 
     def _on_worker_cancel(self, session_id: str) -> None:
-        """Callback fired by WorkerWindow on Cancel & Discard.
-
-        Unregisters the worker WITHOUT merging transcript.
-        The window closes itself after calling this.
-        """
+        """Retire without importing a discarded result or erasing earlier exports."""
         log.info("Worker CANCELLED (no merge): session_id=%s", session_id)
-        entry = self._worker_registry.get(session_id)
-        if entry is not None:
-            entry.completed = True
         self._unregister_worker(session_id)
 
-    def _on_worker_send_to_main(self, session_id: str, text: str) -> None:
-        """Callback fired by WorkerWindow 'Send to Main Chat'.
-
-        Commits the exported text as a system turn in the parent transcript.
-        """
-        if not text.strip():
+    def _on_worker_send_to_main(
+        self, session_id: str, text: str, *, owner: _WorkerEntry | None = None,
+    ) -> None:
+        """Accept the active window or a retained successful result window."""
+        active = self._worker_registry.get(session_id)
+        entry = owner or active
+        if (self._shutdown_flag or entry is None or entry.chunk is None or entry.session.session_id != session_id
+                or (entry is not active and not entry.completed) or not text.strip()):
             return
-        self._svc.add_system_turn(f"[from worker:{session_id}] {text}")
-        self._render_transcript()
-        log.info(
-            "Worker → Main Chat: session_id=%s len=%d",
-            session_id, len(text),
-        )
+        parent_id = entry.chunk.parent_job_id
+        try:
+            self._svc.commit_legacy_worker_output(parent_id, session_id, (text,), internal=False)
+        except PersistenceError:
+            self._set_status("Worker export could not be saved to its original parent.")
+            return
+        if self._svc.session_id == parent_id:
+            self._render_transcript()
+        else:
+            self._set_status("Worker export saved in the original parent.")
+        log.info("Worker → Main Chat: session_id=%s len=%d", session_id, len(text))
 
     # ── R3: Headless session send (D126) ─────────────────────────────────
     #
@@ -2555,6 +2531,10 @@ class DualLLMWorkbench(tk.Tk):
         """
         if not self._require_idle():
             return
+        parent_id = self._svc.session_id
+        if not parent_id:
+            self._set_status("Select a parent session before launching a worker.")
+            return
         cfg = self._gather_config()
 
         # Determine the provider to use — starter provider from config
@@ -2571,10 +2551,13 @@ class DualLLMWorkbench(tk.Tk):
         )
         if not objective:
             return  # cancelled
+        if self._svc.session_id != parent_id or self._store.get_session(parent_id) is None:
+            self._set_status("The original parent changed. Launch the worker again.")
+            return
 
         chunk = WorkChunk(
             chunk_id=_uuid.uuid4().hex[:12],
-            parent_job_id=_uuid.uuid4().hex[:8],
+            parent_job_id=parent_id,
             title=f"Worker: {provider.value}",
             objective=objective,
             context="",
@@ -2609,25 +2592,31 @@ class DualLLMWorkbench(tk.Tk):
         )
 
         session = WorkerSession(chunk, profile, executor=adapter)
-        session.start()
-
-        parent_id = self._svc.session_id
 
         def can_continue() -> bool:
-            if self._svc.session_id != parent_id:
+            if self._svc.session_id != parent_id or self._store.get_session(parent_id) is None:
                 self._set_status("Select the original parent to resume the worker.")
                 return False
             return self._validate_provider(provider, self._gather_config())
 
         # Explicit callbacks — no master introspection (D126/D128)
-        window = WorkerWindow(
-            self, session, chunk, profile,
-            on_complete=self._on_worker_complete,
-            on_cancel=self._on_worker_cancel,
-            on_send_to_main=self._on_worker_send_to_main,
-            can_continue=can_continue,
-        )
-        self._register_worker(session, window=window)
+        entry = self._register_worker(session, chunk)
+        try:
+            session.start()
+            window = WorkerWindow(
+                self, session, chunk, profile,
+                on_complete=self._on_worker_complete,
+                on_cancel=self._on_worker_cancel,
+                on_send_to_main=lambda sid, text: self._on_worker_send_to_main(sid, text, owner=entry),
+                can_continue=can_continue,
+            )
+        except (RuntimeError, ValueError, tk.TclError):
+            self._unregister_worker(session.session_id)
+            session.cancel_and_discard()
+            raise
+        if session.session_id not in self._worker_registry:
+            return
+        entry.window = window
         log.info(
             "Worker session launched: session_id=%s provider=%s model=%s chunk_id=%s",
             session.session_id, provider.value, cfg.model_for(provider), chunk.chunk_id,
@@ -3004,9 +2993,9 @@ class DualLLMWorkbench(tk.Tk):
 
     def _copy_transcript_markdown(self) -> None:
         """Copy the current transcript as Markdown to the system clipboard."""
-        turns = self._svc.get_transcript()
+        turns = exportable_turns(self._svc.get_transcript())
         if not turns:
-            self._set_status("Nothing to copy — transcript is empty.")
+            self._set_status("Nothing visible to copy.")
             return
         cfg = self._gather_config()
         md = self._transcript_export.to_markdown(turns, objective=cfg.objective)
@@ -3146,7 +3135,7 @@ class DualLLMWorkbench(tk.Tk):
         self._tts_service.speak_text(text)
 
     def export_md(self) -> None:
-        turns = self._svc.get_transcript()
+        turns = exportable_turns(self._svc.get_transcript())
         if not turns:
             messagebox.showinfo("Empty", "Nothing to export.")
             return
@@ -3167,7 +3156,7 @@ class DualLLMWorkbench(tk.Tk):
         self._set_status(f"Exported → {target}")
 
     def export_jsonl(self) -> None:
-        turns = self._svc.get_transcript()
+        turns = exportable_turns(self._svc.get_transcript())
         if not turns:
             messagebox.showinfo("Empty", "Nothing to export.")
             return

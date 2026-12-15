@@ -25,7 +25,7 @@ import uuid
 from dataclasses import asdict, dataclass
 from datetime import UTC, datetime
 from pathlib import Path
-from typing import Final
+from typing import Final, cast
 
 from core.errors import PersistenceError
 from core.logging_config import get_logger
@@ -35,13 +35,17 @@ from core.worker_delivery import WorkerDelivery, WorkerIdentity
 from persistence.migrations import run_migrations
 from persistence.worker_receipts import (
     check_delivery,
-    unresolved,
+    has_unpriced_history,
+    pending_states,
     usage_rows,
+    validate_totals,
+    validate_usage,
     verify_turn,
     worker_origins,
     write_receipt,
 )
 from services.audit_service import AuditService
+from services.formatting import exportable_turns
 
 log = get_logger("sqlite_store")
 
@@ -330,14 +334,18 @@ class SqliteStore:
             ),
         )
 
-    def append_turn(self, session_id: str, turn: Turn) -> None:
+    def append_turn(self, session_id: str, turn: Turn, *, verify_legacy_worker: bool = False) -> None:
         try:
             with self._db:
-                self._insert_turn(session_id, turn)
-                self._db.execute(
+                inserted = self._insert_turn(session_id, turn)
+                updated = self._db.execute(
                     "UPDATE sessions SET updated_at=? WHERE id=?",
                     (_now(), session_id),
                 )
+                if verify_legacy_worker:
+                    if turn.session_id != session_id or inserted.rowcount != 1 or updated.rowcount != 1:
+                        raise PersistenceError("Could not confirm the original Worker parent or turn.")
+                    verify_turn(self._db, inserted.lastrowid, session_id, turn)
         except sqlite3.Error as exc:
             raise PersistenceError("Failed to append turn", detail=str(exc)) from exc
         log.debug(
@@ -410,6 +418,7 @@ class SqliteStore:
     ) -> bool:
         """Account once. Only the owner can supply a commitment to a finalized source."""
         state = asdict(receipt)
+        validate_usage(state)
         run = receipt.run_id
         if owner is not None:
             if ((owner.parent_id, owner.run_id, owner.provider, owner.model_id)
@@ -443,15 +452,32 @@ class SqliteStore:
                 if db.execute("SELECT 1 FROM audit_log WHERE correlation_id=? AND action='worker.merge'",
                               (run,)).fetchone():
                     raise PersistenceError("Worker is already finalized.")
+                # An outstanding measurement may be settled only with the same evidence.
+                key = (parent_id, run, str(number))
+                queued = pending_states(db, parent_id, self._unsaved, run=run)
+                if key in queued:
+                    # A direct retry of the original completed call is billing-only too.
+                    if queued[key] != dict(state, complete=False, source_sha256=None):
+                        raise PersistenceError("Conflicting pending Worker charge.")
+                    state = queued[key]
                 attempted = True
+                # Reject damage before SQLite can coerce text to zero or offset a negative balance.
+                validate_totals(db.execute(
+                    "SELECT total_tokens,total_input_tokens,total_output_tokens,total_cost_usd FROM sessions WHERE id=?",
+                    (parent_id,),
+                ).fetchone())
                 expected = self._apply_usage_delta(parent_id, receipt)
                 if expected is None:
                     raise PersistenceError("Worker usage counters were not saved.")
+                validate_totals(expected)
                 write_receipt(db, _now(), parent_id, run, "worker.record_usage", str(number), state)
                 actual = db.execute(
                     "SELECT total_tokens,total_input_tokens,total_output_tokens,total_cost_usd FROM sessions WHERE id=?",
                     (parent_id,),
                 ).fetchone()
+                if actual is None:
+                    raise PersistenceError("Worker parent no longer exists.")
+                validate_totals(actual)
                 if actual != expected:
                     raise PersistenceError("Worker usage totals could not be confirmed.")
         except (sqlite3.Error, PersistenceError) as exc:
@@ -460,6 +486,7 @@ class SqliteStore:
             if isinstance(exc, PersistenceError):
                 raise
             raise PersistenceError("Could not record worker usage.", detail=str(exc)) from exc
+        self._unsaved.pop(key, None)
         return True
 
     def _retain_failed_usage(self, parent: str, run: str, target: str, state: dict[str, object]) -> None:
@@ -475,17 +502,14 @@ class SqliteStore:
 
     def retry_worker_usage(self, parent: str) -> None:
         """Retry billing only, without provider dispatch, output delivery or duplicate charges."""
-        pending = {(parent, r["correlation_id"], r["target_id"]): json.loads(r["after_state"])
-                   for r in unresolved(self._db, parent)}
-        pending.update({k: v for k, v in self._unsaved.items() if k[0] == parent})
+        pending = pending_states(self._db, parent, self._unsaved)
         for key, state in pending.items():
-            try:
-                receipt = TurnUsageReceipt(**{name: state[name] for name in TurnUsageReceipt.__annotations__})
-            except (KeyError, TypeError) as exc:
-                raise PersistenceError("Unreadable pending Worker usage.") from exc
-            if (receipt.run_id != key[1] or str(receipt.turn_number) != key[2]
-                    or receipt.complete is not False or state.get("source_sha256") is not None):
-                raise PersistenceError("Invalid pending Worker usage.")
+            # pending_states has checked the exact JSON types, binding and delivery prohibition.
+            receipt = TurnUsageReceipt(
+                key[1], cast(int, state["turn_number"]), cast(str, state["provider"]), cast(str, state["model_id"]),
+                cast(int | None, state["input_tokens"]), cast(int | None, state["output_tokens"]),
+                cast(float | None, state["cost_usd"]), False,
+            )
             self._save_worker_usage(parent, receipt, state, remember_failure=False)
             self._unsaved.pop(key, None)
 
@@ -521,15 +545,8 @@ class SqliteStore:
         return self._has_unpriced_turns(session_id, include_auto=True)
 
     def _has_unpriced_turns(self, session_id: str, *, include_auto: bool) -> bool:
-        if any(k[0] == session_id for k in self._unsaved) or unresolved(self._db, session_id):
-            return True
-        return self._db.execute(
-            "SELECT 1 FROM audit_log WHERE session_id=? "
-            "AND (action='worker.record_usage' OR (? AND action='bridge_auto.record_turn')) "
-            "AND json_type(after_state,'$.cost_usd')='null' "
-            "AND id>COALESCE((SELECT MAX(id) FROM audit_log WHERE action='session.clear_turns' "
-            "AND target_id=?),0) LIMIT 1", (session_id, include_auto, session_id),
-        ).fetchone() is not None
+        return (any(k[0] == session_id for k in self._unsaved)
+                or has_unpriced_history(self._db, session_id, include_auto=include_auto))
 
     def load_turns(self, session_id: str, limit: int = MAX_TURNS_IN_MEMORY) -> list[Turn]:
         """
@@ -574,6 +591,7 @@ class SqliteStore:
         objective: str,
         session_name: str = "",
     ) -> None:
+        turns = exportable_turns(turns)
         header = "# Dual LLM Workbench Transcript"
         if session_name:
             header += f" — {session_name}"
@@ -584,7 +602,7 @@ class SqliteStore:
             lines.append("")
             lines.append(turn.text)
             lines.append("")
-        path.write_text("\n".join(lines), encoding="utf-8")
+        path.write_text("\n".join(lines), encoding="utf-8", newline="")
         log.info("Exported Markdown to %s (%d turns)  %s", path, len(turns), trace_fields())
         self.audit.record(
             action="transcript.export_markdown",
@@ -593,7 +611,8 @@ class SqliteStore:
         )
 
     def export_jsonl(self, path: Path, turns: list[Turn]) -> None:
-        with path.open("w", encoding="utf-8") as fh:
+        turns = exportable_turns(turns)
+        with path.open("w", encoding="utf-8", newline="") as fh:
             for turn in turns:
                 fh.write(json.dumps(turn.to_dict(), ensure_ascii=False) + "\n")
         log.info("Exported JSONL to %s (%d turns)  %s", path, len(turns), trace_fields())

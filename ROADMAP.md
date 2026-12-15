@@ -1,7 +1,7 @@
 # ATTICUS Roadmap
 
 Updated: 2026-12-15
-Reconstruction build: v5.1.0b3
+Reconstruction build: v5.1.0b4
 
 ---
 
@@ -23,7 +23,8 @@ Native reconstruction proceeds in versioned increments on `release-candidate`. P
 | Bridge Step (MPO-DEV-201) | Native Step uses the configured starter and rotates through eligible participants. Operator acceptance covers initial send, continuation after reload, cancellation and spend rejection. |
 | Versioned native shell (first increment of MPO-DEV-203) | Compare CLI, About and installed build metadata. Verify action availability, Apply, Save, Cancel, failure feedback and restart with an existing session. |
 | Native Bridge Auto (MPO-DEV-201) | Build 5.1.0b2 adds bounded rotation with typed provider history and durable completion. Operator retest covers configured starter/order, Stop, partial output and reload. |
-| Native interactive workers (MPO-DEV-202) | Build 5.1.0b3 adds bounded operator-launched workers. Verify pause, instruction, finish, explicit handoff, privacy after reload, retry, discard and close on Windows. R3 remains under review. Concurrent worker spend and ownership need separate acceptance. |
+| Native interactive workers (MPO-DEV-202) | Build 5.1.0b3 adds bounded operator-launched workers. Verify pause, instruction, finish, explicit handoff, privacy after reload, retry, discard and close on Windows. PR #110 merged with technical acceptance withheld. R4 (5.1.0b4) requires independent audit of terminal validity, billing, recovery, passage fidelity, parent binding and ordinary exports. Concurrent worker spend and ownership need separate acceptance. |
+| Persistence integrity (MPO-DEV-206, proposed) | Reproduce ordinary Send and Step write failures and compare transcript, receipt and totals after restart. See the [R4 assessment](ARCHITECTURE.md#r4-architecture-assessment). |
 | Remaining controls | Settings and profiles, prompt packs, cost dashboard, JSONL, diagnostics, attachments and TTS. |
 | Desktop cutover | Run the source and installed launchers on Windows, verify existing profiles and sessions, and run operator-approved live provider checks before changing the default. |
 

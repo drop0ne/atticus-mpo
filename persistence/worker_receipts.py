@@ -5,14 +5,62 @@ import json
 import sqlite3
 
 from core.errors import PersistenceError
-from core.types import Role, Speaker, Turn
+from core.measurements import measured_tokens, valid_cost
+from core.types import ProviderName, Role, Speaker, Turn
 from core.worker_delivery import WorkerDelivery, text_hash
+
+
+def _unique(pairs: list[tuple[str, object]]) -> dict[str, object]:
+    result = dict(pairs)
+    if len(result) != len(pairs):
+        raise PersistenceError("Ambiguous Worker receipt.")
+    return result
+
+
+def _identifier(value: object) -> bool:
+    return isinstance(value, str) and bool(value.strip())
+
+
+def _digest(value: object) -> bool:
+    return isinstance(value, str) and len(value) == 64 and all(c in "0123456789abcdef" for c in value)
+
+
+def validate_usage(state: dict[str, object]) -> None:
+    """Validate without coercion. Null means unknown, a missing key is damaged evidence."""
+    if (not _identifier(state.get("run_id")) or not _identifier(state.get("model_id"))
+            or state.get("provider") not in tuple(p.value for p in ProviderName)
+            or not measured_tokens(state.get("turn_number")) or type(state.get("complete")) is not bool):
+        raise PersistenceError("Invalid Worker usage identity.")
+    for key in ("input_tokens", "output_tokens"):
+        if key not in state or (state[key] is not None and measured_tokens(state[key]) is None):
+            raise PersistenceError("Invalid Worker token measurement.")
+    if "cost_usd" not in state or (state["cost_usd"] is not None and not valid_cost(state["cost_usd"])):
+        raise PersistenceError("Invalid Worker cost measurement.")
+    # Billing-only records can predate the introduction of source commitments.
+    bound = state.keys() & {"chunk_id", "objective_sha256", "source_sha256"}
+    if bound and (not _identifier(state.get("chunk_id")) or not _digest(state.get("objective_sha256"))
+                or "source_sha256" not in state
+                or not (_digest(state["source_sha256"]) if state["complete"] else state["source_sha256"] is None)):
+        raise PersistenceError("Invalid Worker usage commitment.")
+
+
+def validate_totals(row: sqlite3.Row) -> None:
+    # SQLite silently promotes overflowing integer sums to REAL.
+    if (any(measured_tokens(row[k]) is None for k in ("total_tokens", "total_input_tokens", "total_output_tokens"))
+            or not valid_cost(row["total_cost_usd"])):
+        raise PersistenceError("Worker totals exceed the supported range.")
+
+
+def _check_identity(state: dict[str, object], run: str, target: str) -> None:
+    validate_usage(state)
+    if state["run_id"] != run or str(state["turn_number"]) != target:
+        raise PersistenceError("Conflicting Worker usage identity.")
 
 
 def _state(raw: str) -> dict[str, object]:
     try:
-        value = json.loads(raw)
-    except (TypeError, ValueError) as exc:
+        value = json.loads(raw, object_pairs_hook=_unique)
+    except (TypeError, ValueError, RecursionError) as exc:
         raise PersistenceError("Unreadable Worker receipt.") from exc
     if not isinstance(value, dict):
         raise PersistenceError("Invalid Worker receipt.")
@@ -32,7 +80,9 @@ def usage_rows(db: sqlite3.Connection, parent: str, run: str) -> list[dict[str, 
             raise PersistenceError("The worker run belongs to a different parent session.")
         if row["worker_id"] != run or row["target_id"] != str(n):
             raise PersistenceError("Conflicting Worker usage sequence.")
-        result.append(_state(row["after_state"]))
+        state = _state(row["after_state"])
+        _check_identity(state, run, str(n))
+        result.append(state)
     return result
 
 
@@ -153,10 +203,68 @@ def worker_origins(db: sqlite3.Connection, parent: str, rows: list[sqlite3.Row])
 def unresolved(db: sqlite3.Connection, parent: str) -> list[sqlite3.Row]:
     """A failed accounting attempt is evidence of risk, never evidence of payment or output."""
     return db.execute(
-        "SELECT p.correlation_id, p.target_id, p.after_state FROM audit_log p "
+        "SELECT p.correlation_id, p.worker_id, p.target_id, p.after_state FROM audit_log p "
         "WHERE p.session_id=? AND p.action='worker.pending_usage' "
         "AND p.id>COALESCE((SELECT MAX(id) FROM audit_log WHERE action='session.clear_turns' AND target_id=?),0) "
         "AND NOT EXISTS (SELECT 1 FROM audit_log r WHERE r.session_id=p.session_id "
         "AND r.correlation_id=p.correlation_id AND r.target_id=p.target_id AND r.action='worker.record_usage')",
         (parent, parent),
     ).fetchall()
+
+
+def pending_states(
+    db: sqlite3.Connection, parent: str, unsaved: dict[tuple[str, str, str], dict[str, object]],
+    *, run: str | None = None,
+) -> dict[tuple[str, str, str], dict[str, object]]:
+    """Preflight the entire selected batch before posting any charge, including memory fallback."""
+    pending: dict[tuple[str, str, str], dict[str, object]] = {}
+
+    def add(key: tuple[str, str, str], state: dict[str, object]) -> None:
+        _check_identity(state, key[1], key[2])
+        if (state["complete"] is not False or state.get("source_sha256") is not None
+                or pending.setdefault(key, state) != state):
+            raise PersistenceError("Invalid or conflicting pending Worker charge.")
+
+    for row in unresolved(db, parent):
+        correlation = row["correlation_id"]
+        if run is None or correlation == run:
+            if row["worker_id"] != correlation:
+                raise PersistenceError("Conflicting pending Worker identity.")
+            add((parent, correlation, row["target_id"]), _state(row["after_state"]))
+    for key, state in unsaved.items():
+        if key[0] == parent and (run is None or key[1] == run):
+            add(key, state)
+    return pending
+
+
+def has_unpriced_history(db: sqlite3.Connection, parent: str, *, include_auto: bool) -> bool:
+    """Inspect the current accounting epoch without invoking SQL JSON on damaged evidence."""
+    pending: dict[tuple[str, str], dict[str, object]] = {}
+    posted: set[tuple[str, str]] = set()
+    for row in db.execute(
+        "SELECT action,correlation_id,worker_id,target_id,after_state FROM audit_log "
+        "WHERE session_id=? AND (action IN ('worker.record_usage','worker.pending_usage') "
+        "OR (? AND action='bridge_auto.record_turn')) "
+        "AND id>COALESCE((SELECT MAX(id) FROM audit_log WHERE action='session.clear_turns' AND target_id=?),0) "
+        "ORDER BY id", (parent, include_auto, parent),
+    ):
+        try:
+            state = _state(row["after_state"])
+            if not valid_cost(state.get("cost_usd")):
+                return True
+            if row["action"] == "bridge_auto.record_turn":
+                continue
+            key = (row["correlation_id"], row["target_id"])
+            if row["worker_id"] != key[0] or key in posted:
+                return True
+            _check_identity(state, *key)
+            if row["action"] == "worker.pending_usage":
+                if state["complete"] or pending.setdefault(key, state) != state:
+                    return True
+            else:
+                if key in pending and pending.pop(key) != state:
+                    return True
+                posted.add(key)
+        except PersistenceError:
+            return True
+    return bool(pending)

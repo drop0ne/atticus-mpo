@@ -2,7 +2,7 @@
 
 ATTICUS is a governed desktop orchestrator for multi-provider AI workflows. It lets an operator run individual or bridged conversations across OpenAI, Anthropic, Gemini and local Ollama, reload SQLite sessions, and compile provider prompts from memory cells. The PySide6 workbench supports manual sends, single-step rotation, bounded Bridge Auto conversations and operator-launched worker windows. The original desktop console also supports speech.
 
-**Application build** v5.1.0b3 · **Embedded framework** ATTICUS v6.4.1-HCII · **SQLite schema** v9. Development targets the `release-candidate` branch.
+**Application build** v5.1.0b4 · **Embedded framework** ATTICUS v6.4.1-HCII · **SQLite schema** v9. Development targets the `release-candidate` branch.
 
 ## Documentation
 

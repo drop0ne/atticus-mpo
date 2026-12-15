@@ -5,7 +5,57 @@
 This file is append-only (new entries at top). It is the project's institutional memory. Every completed sprint, packet, or significant change must be recorded here. See `templates/WORK_LOG_ENTRY_TEMPLATE.md` for the entry format.
 
 Updated: 2026-12-15
-Baseline: v5.1.0b3
+Baseline: v5.1.0b4
+
+---
+
+## 2026-12-15 — Worker integrity R4, corrective prerelease 5.1.0b4
+
+ORCH-20261203-006 / MPO-DEV-202, MPO 1.3. The approved corrective packet validated before construction. PR #110 had merged as `398c3cb045a9f38b1d3108ef0d47951024a73149` on the default `release-candidate`. Its tree `0958bdbe4ef2ca4cc5429835e80468013b67aca3` matched R3 `0931a50eacd7fc6e305f859b452e2f3867f02237`. Technical acceptance was withheld. The initial clean checkout, 70 branches and open PR list showed no existing R4. The new branch is `bugfix/2026-12-15-worker-integrity-r4`. This advances 5.1.0b3 once. Schema 9, the embedded framework, Tk default, Qt opt-in and single native provider slot remain unchanged.
+
+### Reproduction and corrections
+
+The same seven permanent test modules ran on the merged tree with only those tests added, then on R4. Synthetic profiles, disposable SQLite stores and mocked transports were used throughout. Failing cases overlap and do not represent distinct defect counts.
+
+| Test module suffix after test_r4_ | R3 failed | R3 passed | R4 passed | Observable boundary |
+|---|---:|---:|---:|---|
+| stream | 21 | 3 | 24 | Reject corrupt NDJSON, explicit errors and invalid typed terminal flags. Preserve valid empty stops, cancellation and separately measured usage. Never log broken frame text. |
+| budget | 52 | 33 | 85 | Send, Step, Auto, launch and Resume honor unknown or damaged charges under finite paid limits. Preserve valid local and unlimited operation. |
+| accounting | 35 | 19 | 54 | Reject invalid balances, charges, identities and overflow. Preserve the valid side of a 2^63 token measurement. Verify recovery, duplicate retry and conflicting evidence. |
+| fidelity | 6 | 12 | 18 | Inspect exact mocked sync and streaming requests across four providers before and after reopen. Preserve the ordinary Worker safety topic. |
+| tk_parent | 13 | 1 | 14 | Freeze launch identity before callbacks. Verify same-name switches, deletion, completion, prior exports, cancellation and discard. |
+| tk_selection | 2 | 1 | 3 | Preserve the passage verbatim. A blank selection cannot authorize the whole response. |
+| export | 21 | 0 | 21 | Apply ordinary visibility to Tk Markdown, JSONL, clipboard, direct store and shared exports. Preserve private rows in storage. |
+| **Total** | **150** | **69** | **219** | |
+
+The negative pending recovery reduced a synthetic 0.50 balance to 0.25 on R3. R4 retains 0.50 and the restriction. A valid 0.10 retry produces 0.60 once. A direct retry may settle the matching amount but cannot substitute a new charge or authorize a new source. An initial overly strict retry check broke two rollback controls. Both now pass. Extra red cases exposed missing content, duplicate JSON fields, invalid constants and late invalid counters before the final stream change.
+
+The protected WorkerSession change validates typed terminal status and normalizes each measurement before the existing owner acknowledgement. The store checks current and resulting aggregates inside the original transaction, rejects silently promoted REAL token sums, and keeps failed accounting separate from output. A new Tk callback path verifies the captured parent's durable turn before projection. No historical repair, schema change, live request or replacement application is part of the increment.
+
+### Local reproduction
+
+On standard CPython 3.15.2 x64 Linux, pytest 9.2.0, Qt bindings 6.12.1 and SQLite 3.54.1, use a disposable home, an empty credential environment, blocked outbound provider traffic and `QT_QPA_PLATFORM=offscreen`. The base comparison uses a separate extraction of the merged tree plus just the new tests.
+
+```bash
+python -m pytest -q -ra --tb=line tests/test_r4_*.py
+python -m pytest -q -ra tests/test_r4_*.py
+python -m pytest -q -ra tests/test_worker_{integrity,measurements,cloud_usage,stream_usage,discard,history,isolation}.py
+python -m pytest tests/test_worker_window.py tests/test_worker_session.py tests/test_session_executor.py tests/test_acknowledged_auto_worker.py tests/test_auto_persistence.py tests/test_qt_auto_turns.py tests/test_qt_turns.py tests/test_qt_workbench.py tests/test_alpha4.py tests/test_ui_wiring_audit.py tests/test_interactive_worker_engine.py tests/test_interactive_worker_roundtrip.py tests/test_native_worker_lifecycle.py tests/test_operator_worker_plan.py tests/test_qt_worker_window.py tests/test_worker_persistence.py tests/test_native_auto_roundtrip.py tests/test_version_metadata.py tests/test_operator_worker_registry.py -q -ra
+python -m pytest -q -ra
+python -m pytest -q -ra tests/test_beta2_1.py::TestWindowsRSSDiagnostic
+python -m pytest -q -ra tests/test_windows_setup.py
+python -m pytest -q -ra tests/test_version_metadata.py
+python -m ruff check .
+python -m mypy .
+python -m pip check
+python scripts/check_build_version.py 398c3cb045a9f38b1d3108ef0d47951024a73149
+python main.py --version
+git diff --check 398c3cb045a9f38b1d3108ef0d47951024a73149 HEAD
+```
+
+Local full pytest reported 2,165 passes, 32 skips and 13 Tk fixture errors with no X display. The 19 targeted modules had 212 passes and those same 13 errors. The skips comprise 25 deprecated LoopEngine cases, four display checks and three Windows-only checks. A rerun excluding only those fixture errors must report them as deselected. Prior R3 cases passed 179/179. RSS diagnostics passed 9/9, setup passed 31 with three Windows skips, version passed 5/5. Ruff and mypy (105 source files) passed. The PR records the fetched revision, exact reruns, installed wheel, additional probes, hosted checkout verification and acceptance limits.
+
+See the [architecture assessment](ARCHITECTURE.md#r4-architecture-assessment). A rollback before merge leaves the target unchanged. A later authorized revert would restore known privacy and billing defects. Preserve audit evidence and keep affected workflows out of use pending review. Do not edit existing balances or replay provider requests as recovery. Independent audit, physical Windows, live-provider qualification, merge and release are separate decisions.
 
 ---
 

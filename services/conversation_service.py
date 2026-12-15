@@ -10,7 +10,6 @@ v4.0.0a1 additions:
 """
 from __future__ import annotations
 
-import math
 import queue
 import threading
 from collections.abc import Sequence
@@ -18,6 +17,7 @@ from typing import Final
 
 from core.errors import PersistenceError, WorkbenchError
 from core.logging_config import get_logger
+from core.measurements import measured_tokens, valid_cost
 from core.memory_cells import compile_system_prompt, get_cell_pack
 from core.trace_context import trace_fields
 from core.types import (
@@ -163,6 +163,25 @@ class ConversationService:
         self._commit_turn(turn)
         return turn
 
+    def commit_legacy_worker_output(
+        self, parent_id: str, run_id: str, lines: tuple[str, ...], *, internal: bool,
+    ) -> bool:
+        """Keep the local legacy format. Only the captured parent can receive the turn."""
+        if internal:
+            lines = tuple(line for line in lines if line.strip()
+                          and not line.startswith(("[operator", "[error", "[stub]", "Completed ")))
+        if not lines or not parent_id or not run_id:
+            return False
+        prefix = f"[worker:{run_id}]" if internal else f"[from worker:{run_id}]"
+        turn = Turn(speaker=Speaker.SYSTEM, role=Role.SYSTEM, session_id=parent_id,
+                    text="\n".join(f"{prefix} {line}" for line in lines),
+                    visibility="internal" if internal else "user")
+        with self._lock:
+            self._store.append_turn(parent_id, turn, verify_legacy_worker=True)
+            if self._session_id == parent_id:
+                self._remember_turn(turn)
+        return True
+
     def apply_transcript_mutation(
         self,
         summary_text: str,
@@ -248,9 +267,9 @@ class ConversationService:
     ) -> TurnUsageReceipt:
         if not run_id.strip() or type(turn_number) is not int or turn_number < 1 or not model_id.strip():
             raise PersistenceError("Missing provider dispatch identity.")
-        if any(n is not None and (type(n) is not int or n < 0) for n in (input_tokens, output_tokens)):
+        if any(n is not None and measured_tokens(n) is None for n in (input_tokens, output_tokens)):
             raise PersistenceError("Invalid provider token count.")
-        if cost_usd is not None and (not math.isfinite(cost_usd) or cost_usd < 0):
+        if cost_usd is not None and not valid_cost(cost_usd):
             raise PersistenceError("Invalid provider cost estimate.")
         return TurnUsageReceipt(
             run_id, turn_number, provider.value, model_id, input_tokens, output_tokens, cost_usd, complete,
