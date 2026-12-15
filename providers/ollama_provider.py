@@ -18,6 +18,7 @@ import httpx
 
 from core.errors import ProviderError
 from core.logging_config import get_logger
+from core.measurements import measured_tokens
 from core.provider_contract import ProviderResult, TaskPacket
 from core.trace_context import trace_fields
 from core.types import ProviderConfig, Turn
@@ -30,6 +31,17 @@ log = get_logger("ollama_provider")
 # Mid-stream chunk stall should fail faster.
 _DEFAULT_TIMEOUT = 360.0   # seconds — default for connection/model-load + sync
 _STREAM_READ_TIMEOUT = 120.0  # seconds — max wait between stream chunks (hardcoded)
+
+
+def _stream_object(pairs: list[tuple[str, object]]) -> dict[str, object]:
+    obj = dict(pairs)
+    if len(obj) != len(pairs):
+        raise ValueError("Duplicate stream key")
+    return obj
+
+
+def _invalid_constant(value: str) -> None:
+    raise ValueError("Non-JSON stream constant")
 
 
 class OllamaProvider(BaseProvider):
@@ -192,6 +204,7 @@ class OllamaProvider(BaseProvider):
             pool=30.0,
         )
         stream_started = False
+        stream_error = ""
         self._last_input_tokens = None
         self._last_output_tokens = None
         self._last_finish_reason = None
@@ -206,41 +219,55 @@ class OllamaProvider(BaseProvider):
                             break
                         continue
                     try:
-                        chunk = json.loads(line)
-                    except json.JSONDecodeError:
+                        chunk = json.loads(line, object_pairs_hook=_stream_object, parse_constant=_invalid_constant)
+                    except (ValueError, RecursionError):
+                        chunk = None
+                    if not isinstance(chunk, dict):
+                        stream_error = "Ollama returned a malformed stream record"
                         if stop_event.is_set():
                             break
-                        log.warning("Ollama: malformed NDJSON line: %s", line[:100])
                         continue
 
-                    # Capture measurements before decoding the body. A malformed
-                    # terminal must never promote accumulated preview to success.
-                    done = chunk.get("done", False)
-                    if done or strict_terminal:
-                        if chunk.get("eval_count") is not None:
-                            self._last_output_tokens = chunk["eval_count"]
-                        if chunk.get("prompt_eval_count") is not None:
-                            self._last_input_tokens = chunk["prompt_eval_count"]
+                    # Once any record fails, drain only for measurements. A valid
+                    # stop cannot restore integrity or finalize the earlier preview.
+                    done = chunk.get("done")
+                    if done is True or strict_terminal:
+                        if (outputs := measured_tokens(chunk.get("eval_count"))) is not None:
+                            self._last_output_tokens = outputs
+                        if (inputs := measured_tokens(chunk.get("prompt_eval_count"))) is not None:
+                            self._last_input_tokens = inputs
                     if stop_event.is_set():
                         log.info("Ollama stream cancelled by stop_event")
                         break
-                    if strict_terminal and type(done) is not bool:
-                        raise ProviderError("Ollama returned an invalid stream completion flag")
-                    msg = chunk.get("message", {})
-                    text = msg.get("content", "") if isinstance(msg, dict) else None
-                    if not isinstance(text, str):
-                        raise ProviderError("Ollama returned invalid stream content")
+                    msg = chunk.get("message", {"content": ""} if done is True else None)
+                    text = msg.get("content") if isinstance(msg, dict) else None
+                    if "error" in chunk:
+                        stream_error = "Ollama reported a stream error"
+                    elif type(done) is not bool or not isinstance(text, str):
+                        stream_error = "Ollama returned an invalid stream record"
+                    elif text:
+                        try:
+                            text.encode("utf-8")
+                        except UnicodeEncodeError:
+                            stream_error = "Ollama returned invalid stream text"
+                    if stream_error:
+                        if done is True:
+                            break
+                        continue
                     if text:
                         stream_started = True
                         full_text += text
                         on_token(text)
                     if done:
-                        token_count = chunk.get("eval_count", 0)
+                        token_count = self._last_output_tokens or 0
                         self._last_finish_reason = chunk.get("done_reason", None if strict_terminal else "stop")
                         break
                 else:
-                    if not stop_event.is_set():
+                    if not stop_event.is_set() and not stream_error:
                         raise ProviderError("Ollama stream ended before its terminal response")
+                if stream_error:
+                    # No raw provider error payloads or malformed NDJSON in logs.
+                    raise ProviderError(stream_error)
 
         except httpx.ConnectError as exc:
             raise ProviderError(

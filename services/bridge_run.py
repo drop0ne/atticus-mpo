@@ -5,6 +5,7 @@ import math
 from dataclasses import dataclass, replace
 from urllib.parse import urlsplit
 
+from core.measurements import valid_cost
 from core.profiles import MissionProfile
 from core.session import WorkerSession
 from core.types import ProgramSettings, ProviderName, SessionInfo, Turn
@@ -75,8 +76,7 @@ def auto_turn_cost(
 
 
 def validate_session_budget(session: SessionInfo, limit: float, has_unpriced_turns: bool) -> None:
-    if (not math.isfinite(limit) or limit < 0 or not math.isfinite(session.total_cost_usd)
-            or session.total_cost_usd < 0 or has_unpriced_turns):
+    if not valid_cost(limit) or not valid_cost(session.total_cost_usd) or has_unpriced_turns:
         raise ValueError("Cannot evaluate this session's spend limit.")
     if session.total_cost_usd >= limit:
         raise ValueError("This session has reached its estimated spend limit.")

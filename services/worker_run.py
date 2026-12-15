@@ -8,6 +8,7 @@ from typing import TYPE_CHECKING
 
 from core.errors import PersistenceError
 from core.events import OUTPUT_CHUNK, TURN_COMPLETED, TURN_STARTED, SessionEvent
+from core.measurements import measured_tokens
 from core.session import SessionState, WorkerSession
 from core.types import ProviderName
 from core.worker_delivery import WorkerDelivery
@@ -46,14 +47,6 @@ class WorkerSnapshot:
     can_export: bool
     can_discard: bool
     can_retry: bool = False
-
-
-def _tokens(value: object) -> int | None:
-    if value is None:
-        return None
-    if type(value) is not int or value < 0:
-        raise ValueError("Invalid worker token count.")
-    return value
 
 
 class WorkerRun:
@@ -238,8 +231,8 @@ class WorkerRun:
         text, complete = p.get("text"), p.get("complete")
         if not isinstance(text, str) or type(complete) is not bool:
             raise ValueError("Malformed worker completion.")
-        ins = _tokens(p.get("input_tokens"))
-        outs = None if p.get("output_tokens_known") is False else _tokens(p.get("output_tokens"))
+        ins = measured_tokens(p.get("input_tokens"))
+        outs = None if p.get("output_tokens_known") is False else measured_tokens(p.get("output_tokens"))
         cost = auto_turn_cost(self.plan.provider, self.plan.model_id, ins, outs)
         accepted = bool(complete and text.strip() and not p.get("error") and not p.get("cancelled"))
         response = StagedResponse(number, text if text.strip() else "".join(self._chunks),

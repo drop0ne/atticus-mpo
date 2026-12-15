@@ -48,8 +48,9 @@ def _gemini_role_for_turn(turn: Turn) -> str:
 
 
 def _gemini_text_for_turn(turn: Turn) -> str:
-    text = turn.text.strip()
-    if not text:
+    # Test emptiness without trimming an authorized passage or its line endings.
+    text = turn.text
+    if not text.strip():
         return ""
     if turn.speaker == Speaker.SYSTEM:
         return f"System note: {text}"

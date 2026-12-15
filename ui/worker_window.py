@@ -251,11 +251,13 @@ class WorkerWindow(tk.Toplevel):
 
         # Check for text selection first
         try:
-            selected = self._transcript.get(tk.SEL_FIRST, tk.SEL_LAST).strip()
+            selected = self._transcript.get(tk.SEL_FIRST, tk.SEL_LAST)
         except tk.TclError:
             selected = ""
 
         if selected:
+            if not selected.strip():
+                return  # A blank selection never authorizes the rest of the response.
             payload = selected
         elif self._last_assistant_turn:
             payload = self._last_assistant_turn

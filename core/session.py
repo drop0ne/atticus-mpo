@@ -55,6 +55,7 @@ from core.events import (
     SessionEvent,
 )
 from core.logging_config import get_logger
+from core.measurements import measured_tokens
 from core.profiles import MissionProfile
 from core.results import MissionResult
 from core.session_executor import SessionTurnExecutor, SessionTurnResult, TypedTurnExecutor
@@ -911,6 +912,17 @@ class WorkerSession:
                 success=False, provider=provider, model_id=model, complete=False,
                 error=str(exc) or type(exc).__name__, metrics={"output_tokens_known": False},
             )
+        # A custom typed executor may bypass the SDK adapters. Normalize before
+        # publishing a terminal event or accumulating mission totals.
+        inputs = measured_tokens(result.input_tokens)
+        metrics = result.metrics if isinstance(result.metrics, dict) else {}
+        outputs = measured_tokens(result.output_tokens) if metrics.get("output_tokens_known", True) is True else None
+        if (not isinstance(result.metrics, dict) or not isinstance(result.error, str)
+                or any(type(flag) is not bool for flag in (result.success, result.complete, result.cancelled))):
+            result = _dc_replace(result, success=False, complete=False, cancelled=result.cancelled is True,
+                                 error="Invalid terminal provider status")
+        result = _dc_replace(result, input_tokens=inputs, output_tokens=outputs or 0,
+                             metrics={**metrics, "output_tokens_known": outputs is not None})
         cancelled = result.cancelled or self._cancel.is_set()
         # An invalid body must still reach the owner for usage reconciliation.
         terminal_text = result.text if isinstance(result.text, str) and result.text.strip() else ""

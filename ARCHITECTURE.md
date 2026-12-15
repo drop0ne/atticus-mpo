@@ -4,7 +4,49 @@
 
 ATTICUS is a governed multi-provider AI orchestrator with two desktop entry paths during the PySide6 migration. The architecture is intentionally layered and flat to keep imports predictable, testing practical, and provider logic separate from UI code.
 
-Application build **v5.1.0b3** · SQLite schema **9** · Embedded framework **ATTICUS v6.4.1-HCII**. The MPO development packet specification remains 1.3.
+Application build **v5.1.0b4** · SQLite schema **9** · Embedded framework **ATTICUS v6.4.1-HCII**. The MPO development packet specification remains 1.3.
+
+---
+
+## R4 architecture assessment
+
+**Recommendation B for MPO-DEV-202, 2026-12-15.** Keep the qualified headless components. Replace individual responsibilities behind explicit, tested interfaces. The working assumption is that operators need continuous access to existing sessions and a usable desktop while Qt reaches parity. The assessment authorizes no replacement or cutover.
+
+### Findings at the merged 5.1.0b3 baseline
+
+- **Execution and ownership.** An import inspection of 74 Python files in core, services, providers and persistence found no direct imports of ui, Tk or Qt. WorkerSession already dispatches typed history and waits for owner acknowledgement. WorkerPlan binds the parent, chunk, provider and model. OperatorWorkerRegistry owns one native provider slot. WorkerRun reconciles usage on the store owner thread. WorkerDelivery and the schema-9 audit records bind an explicit export to its source. Keep these responsibilities and the duplicate-delivery tests. Cooperative shutdown can wait for a blocked transport. Replay of one operation across connections establishes no guarantee about two distinct simultaneous runs.
+- **Desktop duplication.** At that baseline, ui/app.py had 3,258 lines and ui/qt_workbench.py had 361. The latter delegates to controllers. Size alone says little about quality. The demonstrated problem was two independent definitions of parent ownership, completion and transcript export. Legacy Tk callbacks followed selection, while the native path retained the original parent. Keep the small Tk compatibility fix until the migration is accepted. Move shared operations out of callbacks one at a time.
+- **Provider contract.** Only Ollama overrides the packet execution methods on BaseProvider. ProviderTurnAdapter also supports the three cloud SDK paths and reads mutable last-call measurements. R4 reproduced preview promotion after invalid records and whitespace loss in Gemini. Preserve transports behind a per-call result carrying validated terminal state, exact text, usage, identity and cancellation. Replace the mutable measurement channel after parity tests for each transport. Never infer success from a preview.
+- **State and recovery.** Storage, screen visibility, ordinary export and provider input have different audiences. R4 reproduced disclosure through Tk files even when normal rendering hid the rows. Preserve the original transcript and verify provenance before projecting it. Where schema 9 lacks provenance, labels can still misclassify legacy content. Treat the label fallback as transitional. The owner can inspect history locally. Private content must never become implicit provider context.
+- **Accounting.** A missing or nonnumeric cost bypassed a finite paid limit. Negative pending usage could reduce an existing total. R4 validates measurements separately, checks current and resulting totals, and compares pending and posted records. Invalid evidence remains visible for diagnosis. Scanning the current accounting history costs time proportional to its length. No large-profile benchmark or concurrent reservation protocol was qualified. An entirely unwritable store can preserve evidence only in process memory.
+- **Remaining risk.** ConversationService._commit_turn remembers ordinary turns before append and catches a write failure. ManualTurns._commit_result saves a response and totals separately. Worker handoff checks a durable transaction before memory projection. The difference is observable in source. The extent of divergence after a crash is unmeasured. Propose MPO-DEV-206 as a separate fault-injection packet for failed writes, reopen, retries and receipt equality on ordinary Send and Step before any wider refactor.
+- **What the tests establish.** The prior suite passed while additional tests still reproduced defects. The R4 suite exercises actual mocked requests, malformed streams, owner callbacks, menu output bytes, SQLite fault injection and restart. Keep those observations as acceptance tests for each implementation. A green suite cannot settle real-provider behavior, physical desktop usability, or recovery from lost storage.
+
+### Future compatibility and migration choices
+
+Preserve schema 9, source commitments and the headless state machine directly. Refactor delivery and budget policy into shared services behind the existing desktop actions. A prospective replacement for ordinary turn persistence should make the response, usage and operation identity atomic and recoverable before changing either desktop. Preserve adapter implementations behind a revised result interface. Retire duplicated Tk controllers and deprecated loop shims only after all remaining consumers, profiles, installer paths and operator workflows have verified equivalents.
+
+- **Desktop.** Qt already supports detached workers and bounded rotation. MPO-DEV-203 should compare one missing workflow per increment. MPO-DEV-204 covers physical Windows and separately authorized live calls. MPO-DEV-205 needs a cutover rehearsal, existing-data readback, a rollback path and an operator decision before changing the default.
+- **Models and privacy.** Multiple providers, model settings and rotation exist. Capability flags and advisory routing do not validate an arbitrary assignment. Ollama supports local inference, but validate_provider_connection also accepts remote HTTP(S) endpoints. A zero price cannot establish local execution. Require explicit network permission, model provenance, resource limits and a fail-closed capability check for future routing. Hugging Face model loading, runtime support and licensing require separate evaluation.
+- **Artifacts and computation.** Turn text and ProviderResult.text cannot specify media types, ownership, retention or artifact access. Before multimodal I/O, scientific jobs, Personality Engine work or simulation orchestration, define typed artifacts with provenance and explicit transfer permissions. Evaluate deterministic replay, isolation, dependency ordering, deadlines and cancellation across jobs. No integration was attempted.
+- **Concurrency.** Keep single admission until a proposed multi-run scheduler demonstrates atomic budget reservations across independent runs, reconciliation of unknown charges, fair cancellation, and restart safety under competing writers. Binding network trust to provider names, embedding binary data in prose, changing stored identity semantics, or retiring Tk before data parity would be expensive to undo.
+
+### Comparison under the same acceptance requirements
+
+| Criterion | A · Continue repairs | B · Replace in increments | C · Reconstruct from scratch |
+|---|---|---|---|
+| Correctness | Closes individual failures, divergent paths remain | One invariant tested across both paths | Re-establish every invariant from a behavioral reference |
+| Reliability | Existing recovery plus local patches | Retain proven replay and qualify each new failure boundary | Rebuild shutdown, replay and recovery together |
+| Maintainability | Parallel policies accumulate | Shared contracts reduce duplication, adapters add transition work | Simpler target possible, two systems to support during transition |
+| Migration risk | Small immediate change | Bounded by one reversible workflow | Full parity and switchover required |
+| Existing data | Same reader and schema | Keep reader, compare stored results after each change | Independently prove migration, reopening and rollback |
+| Regression risk | Hidden path differences persist | Test old and new paths against the same fixtures | Broad exposure to undocumented behavior |
+| Engineering effort | Low per patch, recurring audits | Interface, parity and migration work per subsystem | New runtime, UI, adapters, installer and migration work |
+| Extensibility | Constrained by existing text and usage channels | Evolve typed interfaces independently | Broad design freedom, unproved compatibility |
+| Time to useful operation | Immediate repairs on current desktop | Current desktop usable throughout migration | Depends on delivering a usable replacement slice |
+| Verification per increment | Strong for a specific reproducer | Compare requests, receipts and displays after each change | Unit checks early, end-to-end parity later |
+
+Use A for a maintenance-only horizon if product scope stops expanding. Reconsider C if bounded trials demonstrate that a retained interface prevents a required invariant, and resources exist for parallel operation, verified data migration and rollback. Current evidence supports keeping the working runtime while removing duplicated decisions. There is no measured schedule or cost estimate.
 
 ---
 
