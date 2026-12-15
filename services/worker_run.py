@@ -9,6 +9,8 @@ from typing import TYPE_CHECKING
 from core.errors import PersistenceError
 from core.events import OUTPUT_CHUNK, TURN_COMPLETED, TURN_STARTED, SessionEvent
 from core.session import SessionState, WorkerSession
+from core.types import ProviderName
+from core.worker_delivery import WorkerDelivery
 from services.bridge_run import auto_turn_cost, validate_session_budget
 
 if TYPE_CHECKING:
@@ -43,6 +45,7 @@ class WorkerSnapshot:
     can_finish: bool
     can_export: bool
     can_discard: bool
+    can_retry: bool = False
 
 
 def _tokens(value: object) -> int | None:
@@ -58,12 +61,17 @@ class WorkerRun:
 
     def __init__(self, plan: WorkerPlan, worker: WorkerSession,
                  service: ConversationService, store: SqliteStore) -> None:
-        self.plan = plan
-        self.worker = worker
+        self._identity = plan.bind(worker)
+        if not service.owns_store(store) or store.get_session(plan.parent_id) is None:
+            raise PersistenceError("The original Worker parent or store is unavailable.")
+        self._plan = plan
+        self._worker = worker
+        self._pending: WorkerDelivery | None = None
         self._service = service
         self._store = store
         self._started = monotonic()
         self._ended: float | None = None
+        self._terminal_state = ''
         self._active: int | None = None
         self._chunks: list[str] = []
         self._responses: list[StagedResponse] = []
@@ -72,6 +80,18 @@ class WorkerRun:
         self._message = ""
         self._discard = False
         self._success = False
+
+        reason = self._budget_stop()
+        if reason:
+            raise ValueError(reason)
+
+    @property
+    def plan(self) -> WorkerPlan:
+        return self._plan
+
+    @property
+    def worker(self) -> WorkerSession:
+        return self._worker
 
     def snapshot(self) -> WorkerSnapshot:
         state = self.worker.state
@@ -82,11 +102,11 @@ class WorkerRun:
         if self._discard and not terminal and not self._error:
             message = "Cancellation requested. Waiting for the active request and its usage."
         return WorkerSnapshot(
-            state.value, message, terminal, "".join(self._chunks),
+            self._terminal_state or state.value, message, terminal, "".join(self._chunks),
             int((self._ended or monotonic()) - self._started),
             tuple(self._responses), tuple(self._instructions),
             bool(ready and state == SessionState.RUNNING), bool(paused), bool(paused),
-            bool((paused or self._success) and self._responses), bool(ready),
+            bool((paused or self._success) and self._responses), bool(ready), self._pending is not None,
         )
 
     def pause(self) -> None:
@@ -99,7 +119,8 @@ class WorkerRun:
         if parent is None:
             raise PersistenceError("The original worker parent no longer exists.")
         if self.plan.max_spend_usd is not None:
-            unpriced = self._store.has_unpriced_auto_turns(self.plan.parent_id)
+            unpriced = (self.plan.provider != ProviderName.OLLAMA
+                        and self._store.has_unpriced_auto_turns(self.plan.parent_id))
             try:
                 validate_session_budget(parent, self.plan.max_spend_usd, unpriced)
             except ValueError as exc:
@@ -125,35 +146,24 @@ class WorkerRun:
             self._discard = True
             self.worker.cancel_and_discard()
 
-    def _handoff(self, text: str, key: str, internal: bool) -> bool:
-        label = f"Worker {self.worker.session_id} · {self.plan.provider.value}/{self.plan.model_id}"
+    def _handoff(self, delivery: WorkerDelivery) -> bool:
+        key, text = delivery.render()
         return self._service.handoff_worker_output(
-            self.plan.parent_id, run_id=self.worker.session_id, handoff_id=key,
-            text=f"{label}\nObjective: {self.plan.objective}\n\n{text}", internal=internal,
+            self._identity.parent_id, run_id=self._identity.run_id, handoff_id=key,
+            text=text, internal=delivery.internal, delivery=delivery,
         )
 
     def export(self, turn_number: int | None = None, *, selection: tuple[int, int] | None = None) -> bool:
         """Export a finalized response or its half-open Unicode code point range."""
+        if turn_number is not None and type(turn_number) is not int:
+            raise ValueError('Select a valid Worker turn number.')
         if not self.snapshot().can_export:
             raise ValueError("Only finalized worker output at a stable boundary can be sent.")
         selected = next((r for r in reversed(self._responses)
                          if r.complete and r.usage_saved and (turn_number is None or r.number == turn_number)), None)
         if selected is None:
             raise ValueError("Select a finalized worker response.")
-        key = f"response-{selected.number}"
-        heading = f"Turn {selected.number}"
-        text = selected.text
-        if selection is not None:
-            start, end = selection
-            if type(start) is not int or type(end) is not int or not 0 <= start < end <= len(text):
-                raise ValueError("Select a valid range within the finalized response.")
-            if (start, end) != (0, len(text)):
-                text = text[start:end]
-                if not text.strip():
-                    raise ValueError("Select nonblank finalized text.")
-                key += f":range:{start}:{end}"
-                heading += f" (excerpt, characters {start + 1} to {end})"
-        return self._handoff(f"{heading}\n{text}", key, False)
+        return self._handoff(WorkerDelivery(self._identity, (selected.text,), selected.number, selection))
 
     def poll(self) -> None:
         if self._ended is not None:
@@ -187,13 +197,16 @@ class WorkerRun:
                     )
 
     def _consume(self, event: SessionEvent) -> None:
-        if event.session_id != self.worker.session_id or event.event_type not in (
+        if event.session_id != self._identity.run_id or event.event_type not in (
             TURN_STARTED, TURN_COMPLETED, OUTPUT_CHUNK,
         ):
             return
         p = event.payload
         if event.event_type == OUTPUT_CHUNK and not p.get("streaming"):
             return
+        if (self.worker.session_id != self._identity.run_id or p.get("parent_id") != self._identity.parent_id
+                or p.get("chunk_id") != self._identity.chunk_id):
+            raise ValueError("Worker event belongs to a different execution or parent.")
         n = p.get("turn_number")
         if type(n) is not int or n < 1:
             raise ValueError("Missing worker turn identity.")
@@ -238,7 +251,8 @@ class WorkerRun:
             self._service.record_worker_usage(
                 self.plan.parent_id, run_id=self.worker.session_id, turn_number=number,
                 provider=self.plan.provider, model_id=self.plan.model_id, input_tokens=ins,
-                output_tokens=outs, cost_usd=cost, complete=accepted,
+                output_tokens=outs, cost_usd=cost, complete=accepted, owner=self._identity,
+                source=text if accepted else None,
             )
             self._responses[-1] = replace(response, usage_saved=True)
             stop = self._budget_stop()
@@ -248,24 +262,39 @@ class WorkerRun:
             raise
         if not self.worker.acknowledge_worker_turn(self.worker.session_id, number, self.plan.provider.value,
                                                    usage_saved=True, stop_reason=stop):
-            raise ValueError("Worker completion acknowledgement was no longer pending.")
+            raise ValueError("Usage recorded after the acknowledgement window closed. No result was imported.")
 
     def _reconcile(self, result: MissionResult) -> None:
         self._ended = monotonic()
-        if result.session_id != self.worker.session_id:
+        self._terminal_state = result.final_state
+        if (result.session_id != self._identity.run_id or result.chunk_id != self._identity.chunk_id
+                or result.goal != self._identity.objective):
             self._error = "Terminal worker identity mismatch."
             return
         self._message = "; ".join(result.errors) or result.report or result.final_state
+        if self._responses and not self._responses[-1].usage_saved:
+            try:
+                self._store.retry_worker_usage(self._identity.parent_id)
+            except (PersistenceError, sqlite3.Error, ValueError):
+                self._error += " Worker usage is unresolved. Paid requests under a finite limit are blocked."
         if self._discard or result.discarded or not result.success or self._error:
             return
         if self._active or not self._responses or not all(r.complete and r.usage_saved for r in self._responses):
             self._error = "Worker ended without a complete, accounted sequence of responses."
             return
+        self._pending = WorkerDelivery(self._identity, tuple(r.text for r in self._responses), result=result)
+        self.retry_handoff()
+
+    def retry_handoff(self) -> None:
+        """Retry only a successful terminal batch. The store checks the receipt under the write lock."""
+        if self._pending is None:
+            raise ValueError("There is no completed Worker result awaiting storage.")
         try:
-            text = "\n\n".join(f"Turn {r.number}\n{r.text}" for r in self._responses)
-            self._handoff(text, "complete", True)
+            self._handoff(self._pending)
         except (PersistenceError, sqlite3.Error) as exc:
             self._error = f"Worker output remains staged. Handoff to the original parent failed: {exc}"
             return
+        self._pending = None
+        self._error = ""
         self._success = True
         self._message += " Finalized responses saved to the parent as an internal worker result."

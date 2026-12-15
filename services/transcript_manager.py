@@ -23,6 +23,7 @@ from core.types import (
     speaker_for_provider,
 )
 from services.conversation_service import ConversationService
+from services.provider_history import eligible_history
 
 log = logging.getLogger(__name__)
 
@@ -156,7 +157,7 @@ class TranscriptManager:
         return turns
 
     def get_committed_typed_turns(self) -> tuple[Turn, ...]:
-        """Read-only snapshot of committed turns as typed Turn records.
+        """Read-only snapshot of committed turns eligible for provider input.
 
         Excludes any pending/streaming turn.  Preserves per-turn speaker
         identity.  Used by the manual-send continuity seam to seed a new
@@ -164,7 +165,7 @@ class TranscriptManager:
 
         Returns an immutable tuple — callers must not attempt to mutate.
         """
-        return tuple(self._svc.get_transcript())
+        return eligible_history(self._svc.get_transcript())
 
     @property
     def is_streaming(self) -> bool:

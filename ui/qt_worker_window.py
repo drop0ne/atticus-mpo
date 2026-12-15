@@ -101,6 +101,7 @@ class WorkerWindow(QWidget):
     pause_requested = Signal()
     resume_requested = Signal(str)
     finish_requested = Signal()
+    retry_requested = Signal()
     export_requested = Signal(int, object)
     discard_requested = Signal()
     closed = Signal()
@@ -114,11 +115,12 @@ class WorkerWindow(QWidget):
         self._snapshot: WorkerSnapshot | None = None
         self._close_pending = False
         self._may_close = False
+        self._confirmation: QMessageBox | None = None
         layout = QVBoxLayout(self)
-        identity = _plain_label()
-        identity.setText(f"Parent: {plan.parent_name} ({plan.parent_id})\n"
-                         f"Objective: {plan.objective}\nProvider: {plan.provider.value} · Model: {plan.model_id}")
-        layout.addWidget(identity)
+        self._identity = _plain_label()
+        self._identity.setText(f"Parent: {plan.parent_name} ({plan.parent_id})\n"
+                               f"Objective: {plan.objective}\nProvider: {plan.provider.value} · Model: {plan.model_id}")
+        layout.addWidget(self._identity)
         self.status = _plain_label()
         layout.addWidget(self.status)
         self.progress = _plain_label()
@@ -153,16 +155,22 @@ class WorkerWindow(QWidget):
         self.export.setToolTip("Send the highlighted passage from a finalized response. Without a highlight, "
                                "send the selected response or the latest complete response to the original parent.")
         self.discard = QPushButton("Cancel && Discard")
+        self.discard.setToolTip("Close after usage is recorded. Earlier explicit imports remain in the parent.")
         for btn in (self.pause, self.resume, self.finish, self.export, self.discard):
             row.addWidget(btn)
         layout.addLayout(row)
+        self.retry = QPushButton("Retry saving the completed result")
+        self.retry.setToolTip("Check the original parent receipt and retry the save without another provider call.")
+        self.retry.hide()
+        layout.addWidget(self.retry)
         self.notice = _plain_label()
         layout.addWidget(self.notice)
         self.pause.clicked.connect(self.pause_requested.emit)
         self.resume.clicked.connect(lambda: self.resume_requested.emit(self.instruction.toPlainText()))
         self.finish.clicked.connect(self.finish_requested.emit)
+        self.retry.clicked.connect(self.retry_requested.emit)
         self.export.clicked.connect(self._request_export)
-        self.discard.clicked.connect(self.discard_requested.emit)
+        self.discard.clicked.connect(self._request_discard)
 
     def show_snapshot(self, snapshot: WorkerSnapshot) -> None:
         previous = self._snapshot
@@ -237,6 +245,8 @@ class WorkerWindow(QWidget):
         self.instruction.setEnabled(s.can_resume)
         self.resume.setEnabled(s.can_resume and bool(self.instruction.toPlainText().strip()))
         self.finish.setEnabled(s.can_finish)
+        self.retry.setEnabled(s.can_retry)
+        self.retry.setVisible(s.can_retry)
         response = self._displayed_response()
         self.export.setEnabled(bool(s.can_export and response and response.complete and response.usage_saved))
         self.discard.setEnabled(s.can_discard)
@@ -244,7 +254,16 @@ class WorkerWindow(QWidget):
     def release(self) -> None:
         """Allow the owner to close after reconciliation or failed startup."""
         self._may_close = True
-        self.close()
+        if self._confirmation is not None:
+            # Unwind the nested dialog so the pending closeEvent can retire the view.
+            self._confirmation.reject()
+        else:
+            self.close()
+
+    def _request_discard(self) -> None:
+        if not self._close_pending and self._snapshot and not self._snapshot.terminal:
+            self._close_pending = True
+            self.discard_requested.emit()
 
     def confirm_discard(self) -> bool:
         box = QMessageBox(self)
@@ -254,24 +273,37 @@ class WorkerWindow(QWidget):
         back = box.addButton("Return to worker", QMessageBox.ButtonRole.RejectRole)
         discard = box.addButton("Cancel && Discard", QMessageBox.ButtonRole.DestructiveRole)
         box.setDefaultButton(back)
-        box.exec()
-        return box.clickedButton() is discard
+        self._confirmation = box
+        try:
+            box.exec()
+            return box.clickedButton() is discard
+        finally:
+            self._confirmation = None
+            box.deleteLater()
 
     def closeEvent(self, event: QCloseEvent) -> None:
-        if self._may_close or (self._snapshot and self._snapshot.terminal):
-            event.accept()
-            self.closed.emit()
-            return
-        event.ignore()
-        if not self._close_pending and self.confirm_discard():
-            # The native confirmation dialog runs a nested Qt event loop. A
-            # provider can finish (and its usage can be saved) while it is open.
-            if self._snapshot is not None and self._snapshot.terminal:
-                event.accept()
-                self.closed.emit()
-            else:
-                self._close_pending = True
-                self.discard_requested.emit()
+        if not self._may_close and self._snapshot and not self._snapshot.terminal:
+            event.ignore()
+            if self._close_pending or self._confirmation is not None:
+                return
+            confirmed = self.confirm_discard()
+            # Completion or owner shutdown may have occurred in the nested loop.
+            if not self._may_close:
+                if not confirmed:
+                    return
+                if not self._snapshot.terminal:
+                    self._request_discard()
+                    return
+        # Do not keep staged text accessible until a deferred Qt deletion runs.
+        self.setEnabled(False)
+        self._snapshot = None
+        self.responses.clear()
+        for field in (self.detail, self.preview, self.instruction):
+            field.clear()
+        for label in (self._identity, self.status, self.notice):
+            label.clear()
+        event.accept()
+        self.closed.emit()
 
     @property
     def close_pending(self) -> bool:

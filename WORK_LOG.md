@@ -4,8 +4,17 @@
 
 This file is append-only (new entries at top). It is the project's institutional memory. Every completed sprint, packet, or significant change must be recorded here. See `templates/WORK_LOG_ENTRY_TEMPLATE.md` for the entry format.
 
-Updated: 2026-12-03
+Updated: 2026-12-15
 Baseline: v5.1.0b3
+
+---
+
+## 2026-12-15 — Native Worker isolation and accounting correction, PR #110
+
+- ORCH-20261203-006 / MPO-DEV-202. R3 follows `3d480340218623e87e0b04f9509183a8930cd9cc` in the same undelivered 5.1.0b3 increment. Testing outgoing requests revealed that hidden completions entered later provider context. A highlighted export could repeat its selection and expose the objective and unselected response.
+- Provider history now omits private and uncertain Worker material before context selection. A visible native export carries the selected finalized text and its Worker and turn identity. Execution, source hashes and usage stay bound to the original parent. Malformed terminal bodies cannot promote previews. Unknown Worker charges block subsequent paid requests with finite limits.
+- Schema 9 transactions verify writes and replays before memory projection. Failed usage recovery cannot authorize output. A completed run can retry a failed final save from its retained window. Both discard routes retire the view after cooperative cancellation and reconciliation.
+- On Linux x64 CPython 3.15.2, 179 new tests passed. The original 19 modules had 212 passes and 13 Tk setup errors. Full pytest had 1,946 passes, 32 skips and the same 13 errors without an X display. Ruff, mypy (104 sources), pip check and version progression passed. See PR #110 for revision-specific hosted Windows results. Independent review, physical Windows and authorized live-provider checks remain open.
 
 ---
 

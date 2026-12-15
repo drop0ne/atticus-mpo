@@ -93,6 +93,7 @@ class WorkerWindow(tk.Toplevel):
         on_complete: Callable[[str, MissionResult | None], None] | None = None,
         on_cancel: Callable[[str], None] | None = None,
         on_send_to_main: Callable[[str, str], None] | None = None,
+        can_continue: Callable[[], bool] | None = None,
     ) -> None:
         super().__init__(parent)
         self._session = session
@@ -101,6 +102,7 @@ class WorkerWindow(tk.Toplevel):
         self._on_complete = on_complete
         self._on_cancel = on_cancel
         self._on_send_to_main = on_send_to_main
+        self._can_continue = can_continue
         self._completion_fired = False
 
         self._start_time = time.monotonic()
@@ -220,7 +222,7 @@ class WorkerWindow(tk.Toplevel):
         then enqueue instruction.  MUST NOT inject mid-stream.
         """
         text = self._instruction_entry.get("1.0", tk.END).strip()
-        if not text:
+        if not text or (self._can_continue is not None and not self._can_continue()):
             return
 
         state = self._session.state

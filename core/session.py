@@ -61,6 +61,7 @@ from core.session_executor import SessionTurnExecutor, SessionTurnResult, TypedT
 from core.trace_context import current_trace, reset_trace, set_trace, trace_fields
 from core.types import ProviderName, Role, Speaker, Turn
 from core.work_chunk import WorkChunk
+from core.worker_delivery import text_hash
 
 # Type alias: given a provider name string, returns an executor for that provider
 ExecutorFactory = Callable[[str], SessionTurnExecutor]
@@ -237,6 +238,15 @@ class WorkerSession:
         return tuple(_dc_replace(turn) for turn in self._seed_turns)
 
     # ── Public API ────────────────────────────────────────────────────
+
+    def validate_interactive_owner(
+        self, chunk: WorkChunk, profile: MissionProfile, adapter: TypedTurnExecutor,
+    ) -> None:
+        """A detached plan may own only the exact mission and adapter it built."""
+        if (not self._interactive or self._chunk is not chunk or self._profile is not profile
+                or self._typed_executor_factory is None
+                or self._typed_executor_factory(profile.provider) is not adapter):
+            raise ValueError("Worker execution and launch plan do not match.")
 
     def start(self) -> None:
         """Launch the background worker thread.
@@ -850,6 +860,8 @@ class WorkerSession:
                 "turns_completed": turn_count,
                 "output_tokens": total_output_tokens if output_usage_known else None,
                 "input_tokens": input_tokens,
+                **({"worker_sources": tuple(text_hash(t.text) for t in self._accepted_turns
+                                            if t.role == Role.ASSISTANT)} if self._interactive else {}),
                 "provider": last_provider,
                 "model_id": last_model,
             },
@@ -869,12 +881,15 @@ class WorkerSession:
             "provider": provider, "model_id": model, "turn_number": number,
             "step": number, "total_steps": self._profile.max_auto_turns,
         }
+        if self._interactive:
+            identity.update(parent_id=self._chunk.parent_job_id, chunk_id=self._chunk.chunk_id)
         if not model:
             raise ValueError("Missing resolved Auto model")
         self._emit(TURN_STARTED, identity)
         preview: list[str] = []
 
         def on_chunk(chunk: str) -> None:
+            chunk.encode("utf-8")
             preview.append(chunk)
             self._emit(OUTPUT_CHUNK, {**identity, "text": chunk, "streaming": True,
                                       "chunk_number": len(preview)})
@@ -897,7 +912,12 @@ class WorkerSession:
                 error=str(exc) or type(exc).__name__, metrics={"output_tokens_known": False},
             )
         cancelled = result.cancelled or self._cancel.is_set()
-        terminal_text = result.text if result.text.strip() else ""
+        # An invalid body must still reach the owner for usage reconciliation.
+        terminal_text = result.text if isinstance(result.text, str) and result.text.strip() else ""
+        try:
+            terminal_text.encode("utf-8")
+        except UnicodeEncodeError:
+            terminal_text = ""
         text = terminal_text or "".join(preview)
         error = result.error or ("Provider turn failed" if not result.success and not cancelled else "")
         if not terminal_text and not cancelled and not error:

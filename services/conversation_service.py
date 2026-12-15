@@ -36,11 +36,13 @@ from core.types import (
     now_iso,
     speaker_for_provider,
 )
+from core.worker_delivery import WorkerDelivery, WorkerIdentity, text_hash
 from persistence.sqlite_store import SqliteStore, TurnUsageReceipt
 from plugins.registry import get_plugin
 from providers.model_catalog import ModelCatalogService
 from providers.registry import create_provider
 from services.orchestrator import OrchestratorConfig, TurnPolicy
+from services.provider_history import eligible_history
 
 log = get_logger("conversation_service")
 
@@ -254,25 +256,30 @@ class ConversationService:
             run_id, turn_number, provider.value, model_id, input_tokens, output_tokens, cost_usd, complete,
         )
 
+    def owns_store(self, store: SqliteStore) -> bool:
+        return self._store is store
+
     def record_worker_usage(
         self, parent_id: str, *, run_id: str, turn_number: int, provider: ProviderName,
         model_id: str, input_tokens: int | None, output_tokens: int | None,
         cost_usd: float | None, complete: bool,
+        owner: WorkerIdentity | None = None, source: str | None = None,
     ) -> bool:
         receipt = self._usage_receipt(run_id, turn_number, provider, model_id, input_tokens,
                                       output_tokens, cost_usd, complete)
-        return self._store.record_worker_usage(parent_id, receipt)
+        return self._store.record_worker_usage(parent_id, receipt, owner=owner, source=source)
 
     def handoff_worker_output(
         self, parent_id: str, *, run_id: str, handoff_id: str, text: str, internal: bool,
+        delivery: WorkerDelivery | None = None,
     ) -> bool:
         """Commit against the captured parent even when the operator is reading another session."""
         if not run_id.strip() or not handoff_id.strip() or not text.strip():
             raise PersistenceError("Worker handoff requires a run, a handoff identity and finalized text.")
         turn = Turn(speaker=Speaker.SYSTEM, role=Role.SYSTEM, text=text, session_id=parent_id,
-                    visibility="internal" if internal else "user")
+                    visibility="internal" if internal else "user", worker_origin="private" if internal else text_hash(text))
         with self._lock:
-            inserted = self._store.append_worker_handoff(parent_id, run_id, handoff_id, turn)
+            inserted = self._store.append_worker_handoff(parent_id, run_id, handoff_id, turn, delivery=delivery)
             if self._session_id == parent_id:
                 if inserted:
                     self._remember_turn(turn)
@@ -293,8 +300,9 @@ class ConversationService:
 
     def _commit_turn(self, turn: Turn) -> None:
         with self._lock:
-            self._remember_turn(turn)
             sid = self._session_id
+            turn.session_id = sid
+            self._remember_turn(turn)
         if sid:
             try:
                 self._store.append_turn(sid, turn)
@@ -352,9 +360,12 @@ class ConversationService:
             if self._busy:
                 log.warning("request_turn called while busy — ignored")
                 return
+            if (cfg.max_spend_usd is not None and provider != ProviderName.OLLAMA and self._session_id
+                    and self._store.has_unpriced_worker_turns(self._session_id)):
+                raise ValueError("Cannot evaluate this session's spend limit after unpriced Worker usage.")
             self._busy = True
             self._stop_event.clear()
-            transcript_snapshot = list(self._transcript)
+            transcript_snapshot = list(eligible_history(self._transcript))
 
         self._worker = threading.Thread(
             target=self._run_turn,
@@ -486,7 +497,7 @@ class ConversationService:
         log.debug("run_plugins: plugins=%s  %s", list(plugin_names), trace_fields())
         last_text = ""
         with self._lock:
-            snapshot = list(self._transcript)
+            snapshot = list(eligible_history(self._transcript))
         for turn in reversed(snapshot):
             if turn.speaker in (Speaker.OPENAI, Speaker.ANTHROPIC, Speaker.GEMINI, Speaker.OLLAMA):
                 last_text = turn.text

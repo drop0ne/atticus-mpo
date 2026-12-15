@@ -7,6 +7,7 @@ from core.profiles import MissionProfile
 from core.session import WorkerSession
 from core.types import ProgramSettings, ProviderName, SessionInfo, Turn
 from core.work_chunk import WorkChunk
+from core.worker_delivery import WorkerIdentity
 from providers.base import MAX_CONTEXT_TURNS
 from services.bridge_run import (
     MAX_AUTO_TURNS,
@@ -15,6 +16,7 @@ from services.bridge_run import (
     validate_session_budget,
 )
 from services.manual_turn import build_turn_adapter, manual_turn_mission
+from services.provider_history import eligible_history
 from services.session_turn_adapter import ProviderTurnAdapter
 
 
@@ -32,6 +34,17 @@ class WorkerPlan:
     _profile: MissionProfile = field(repr=False)
     _adapter: ProviderTurnAdapter = field(repr=False)
     _seed: tuple[Turn, ...] = field(repr=False)
+
+    def bind(self, worker: WorkerSession) -> WorkerIdentity:
+        worker.validate_interactive_owner(self._chunk, self._profile, self._adapter)
+        if (self._chunk.parent_job_id != self.parent_id or self._chunk.objective != self.objective
+                or self._profile.goal != self.objective or self._profile.provider != self.provider.value
+                or self._profile.model != self.model_id or self._adapter.dispatch_model_id != self.model_id
+                or self._profile.max_auto_turns != self.turn_limit or self._profile.max_spend_usd != self.max_spend_usd
+                or self._seed != worker.seed_turns):
+            raise ValueError("Worker identity differs from the frozen plan.")
+        return WorkerIdentity(self.parent_id, worker.session_id, self._chunk.chunk_id,
+                              self.provider.value, self.model_id, self.objective)
 
     def build_worker(self) -> WorkerSession:
         """Construct an idle worker. Its owner registers the run before calling start."""
@@ -66,6 +79,7 @@ def plan_worker(
         raise ValueError("Set positive output and context limits.")
     seed: tuple[Turn, ...] = ()
     if include_parent_history:
+        history = eligible_history(history)
         if any(turn.session_id not in (None, parent.id) for turn in history):
             raise ValueError("Selected history belongs to a different parent.")
         seed = tuple(replace(turn) for turn in history[-config.context_turns:])
@@ -77,7 +91,7 @@ def plan_worker(
     if not adapter.dispatch_model_id.strip():
         raise ValueError("Select a valid runtime model for the worker.")
     if config.max_spend_usd is not None:
-        validate_session_budget(parent, config.max_spend_usd, has_unpriced_turns)
+        validate_session_budget(parent, config.max_spend_usd, has_unpriced_turns and selected != ProviderName.OLLAMA)
         validate_provider_price(selected, adapter.dispatch_model_id)
 
     chunk, profile = manual_turn_mission(selected, config)

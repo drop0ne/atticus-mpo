@@ -146,11 +146,11 @@ class GeminiBaseProvider(BaseProvider):
         except Exception as exc:  # pragma: no cover — DEBT-02: provider SDK boundary — classified via _classify()
             raise _classify(exc) from exc
 
-        text = (getattr(response, "text", "") or "").strip()
         usage = getattr(response, "usage_metadata", None)
         self._last_output_tokens = getattr(usage, "candidates_token_count", None)
-        tokens = getattr(usage, "candidates_token_count", 0) or max(1, len(text) // 4)
         self._last_input_tokens = getattr(usage, "prompt_token_count", None)
+        text = (getattr(response, "text", "") or "").strip()
+        tokens = getattr(usage, "candidates_token_count", 0) or max(1, len(text) // 4)
         # Gemini finish_reason lives on candidates[0].finish_reason (an enum).
         candidates = getattr(response, "candidates", None)
         raw_reason = getattr(candidates[0], "finish_reason", None) if candidates else None
@@ -186,10 +186,17 @@ class GeminiBaseProvider(BaseProvider):
             raise _classify(exc) from exc
 
         full: list[str] = []
-        last_usage: Any = None
+        self._last_input_tokens = None
+        self._last_output_tokens = None
         finish_reason: str | None = None
         try:
             for chunk in stream:
+                chunk_usage = getattr(chunk, "usage_metadata", None)
+                if chunk_usage is not None:
+                    if (inputs := getattr(chunk_usage, "prompt_token_count", None)) is not None:
+                        self._last_input_tokens = inputs
+                    if (outputs := getattr(chunk_usage, "candidates_token_count", None)) is not None:
+                        self._last_output_tokens = outputs
                 if stop_event.is_set():
                     log.info("Gemini stream cancelled by stop_event")
                     break
@@ -197,24 +204,19 @@ class GeminiBaseProvider(BaseProvider):
                 raw_reason = getattr(candidates[0], "finish_reason", None) if candidates else None
                 if raw_reason is not None:
                     finish_reason = str(raw_reason)
-                chunk_text = (getattr(chunk, "text", "") or "")
+                chunk_text = getattr(chunk, "text", None)
+                if chunk_text is not None and not isinstance(chunk_text, str):
+                    raise ProviderError("Gemini returned invalid stream content")
                 if chunk_text:
                     full.append(chunk_text)
                     on_token(chunk_text)
-                chunk_usage = getattr(chunk, "usage_metadata", None)
-                if chunk_usage is not None:
-                    last_usage = chunk_usage
         except Exception as exc:  # pragma: no cover — DEBT-02: provider SDK boundary — classified via _classify()
             raise _classify(exc) from exc
 
         full_text = "".join(full).strip()
         token_count = max(1, len(full_text) // 4) if full_text else 0
-        self._last_input_tokens = getattr(last_usage, "prompt_token_count", None)
-        self._last_output_tokens = getattr(last_usage, "candidates_token_count", None)
-        if last_usage is not None:
-            out_tok = getattr(last_usage, "candidates_token_count", 0)
-            if out_tok:
-                token_count = out_tok
+        if self._last_output_tokens:
+            token_count = self._last_output_tokens
         # A trailing usage-only chunk can follow the terminal candidate.
         self._last_finish_reason = finish_reason
         on_done(full_text, token_count)

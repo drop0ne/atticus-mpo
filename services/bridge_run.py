@@ -14,6 +14,7 @@ from services.command_dispatch import is_command
 from services.cost_service import estimate_turn_cost
 from services.manual_turn import build_turn_adapter, manual_turn_mission
 from services.orchestrator import TurnPolicy
+from services.provider_history import eligible_history
 from services.session_turn_adapter import ProviderTurnAdapter
 
 MAX_AUTO_TURNS = 50
@@ -100,6 +101,7 @@ class BridgeRunPlan:
 
     def build_worker(self, seed: tuple[Turn, ...]) -> WorkerSession:
         """Freeze the selected context once, including any accepted ordinary draft."""
+        seed = eligible_history(seed)
         if not seed or any(turn.session_id not in (None, self.session_id) for turn in seed):
             raise ValueError("Bridge Auto requires committed context from the selected session.")
         context = tuple(replace(turn) for turn in seed[-self._context_turns:])
@@ -126,6 +128,7 @@ def plan_bridge_auto(
         raise ValueError("The committed history belongs to a different session.")
     if is_command(draft):
         raise ValueError("Run this command locally.")
+    history = eligible_history(history)
     if not history and not draft.strip():
         raise ValueError("Enter a message to begin a new conversation.")
     if config.turn_policy != TurnPolicy.BRIDGE:
@@ -147,7 +150,8 @@ def plan_bridge_auto(
             raise ValueError(f"Select a valid runtime model for {provider.value} in Settings.")
     limit = config.max_spend_usd
     if limit is not None:
-        validate_session_budget(session, limit, has_unpriced_turns)
+        paid = any(provider != ProviderName.OLLAMA for provider in participants)
+        validate_session_budget(session, limit, has_unpriced_turns and paid)
         for provider, adapter in zip(participants, adapters, strict=True):
             validate_provider_price(provider, adapter.dispatch_model_id)
 

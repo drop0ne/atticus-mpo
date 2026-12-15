@@ -234,6 +234,12 @@ The launch plan captures the parent database ID, bounded context choice, provide
 
 SQLite records usage against the captured parent even when a run is discarded. An explicit handoff writes a visible system turn. Successful completion groups finalized responses into one internal system turn. For a highlighted passage, the lifecycle service validates the selection against the finalized response, then derives the exported text from that response. Visible handoff receipts identify the run, turn and excerpt range. A full-range selection shares its receipt with the whole response. Internal completion uses a separate receipt. The workbench permits one provider-producing run at a time.
 
+The native launch owner verifies the exact execution instance, mission and adapter before dispatch. The terminal result commits to the ordered assistant responses. The owner checks parent, run, chunk, provider, model and turn at the event boundary. Schema 9 audit rows bind each finalized source by digest. Within one write transaction SQLite verifies the counter delta and receipt, or the handoff row and receipt. Replays reconcile the original parent without billing twice.
+
+`services/provider_history.py` separates provider input from display and storage. It excludes private Worker completions and unverified legacy Worker labels before slicing context. Unrelated internal context and ordinary user quotations remain available. Explicit native exports carry the exact finalized selection and minimal provenance. Reopening a session checks the visible turn and source receipt again. A full response and a full-range selection share a receipt.
+
+After a failed final save, the retained result window can retry the same delivery without invoking a provider. A separate accounting failure can leave a measurement-only pending entry. `SqliteStore.retry_worker_usage(parent_id)` retries only the counters and usage receipt. A pending or unpriced Worker charge blocks paid requests under a finite session limit. This is a guard on estimated spend.
+
 ## Transcript Management
 
 `services/transcript_manager.py` is the **authoritative in-memory source of truth** for conversation state. The UI is a pure projection layer that renders from `TranscriptManager` state.

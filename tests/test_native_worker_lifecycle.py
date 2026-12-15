@@ -9,6 +9,7 @@ from core.events import OUTPUT_CHUNK, TURN_COMPLETED, TURN_STARTED, SessionEvent
 from core.results import MissionResult
 from core.session import SessionState
 from core.types import ProviderName
+from core.worker_delivery import WorkerIdentity, text_hash
 from persistence.sqlite_store import SqliteStore
 from services.conversation_service import ConversationService
 from services.worker_run import WorkerRun
@@ -26,10 +27,14 @@ def lifecycle(tmp_path):
         def drain():
             events = list(queued)
             queued.clear()
+            for e in events:
+                e.payload.setdefault('parent_id', parent)
+                e.payload.setdefault('chunk_id', 'chunk')
             return events
         worker.drain_events.side_effect = drain
         plan = NS(parent_id=parent, provider=ProviderName.OPENAI, model_id="gpt-5.4",
                   turn_limit=3, max_spend_usd=None, objective="Audit")
+        plan.bind = Mock(return_value=WorkerIdentity(parent, "test-run", "chunk", "openai", "gpt-5.4", "Audit"))
         run = WorkerRun(plan, worker, svc, store)
         yield run, worker, queued, svc, store, parent, other
         svc.close()
@@ -46,9 +51,11 @@ def turn(n=1, text="final", complete=True):
             event(TURN_COMPLETED, n, text=text, input_tokens=3, output_tokens=2, complete=complete)]
 
 
-def completed(success=True, discarded=False):
-    return MissionResult("test-run", "chunk", "goal", "COMPLETED" if success else "FAILED",
-                         success, discarded, transcript=("seed that must not be imported",))
+def completed(success=True, discarded=False, turns=1):
+    return MissionResult("test-run", "chunk", "Audit", "COMPLETED" if success else "FAILED",
+                         success, discarded, transcript=("seed that must not be imported",),
+                         metrics={"turns_completed": turns, "provider": "openai", "model_id": "gpt-5.4",
+                                  "worker_sources": tuple(map(text_hash, ("final", "second")[:turns]))})
 
 
 def test_parent_handoff_finalized_only_no_replays(lifecycle):
@@ -64,7 +71,7 @@ def test_parent_handoff_finalized_only_no_replays(lifecycle):
     run.resume("another turn")
     assert run.snapshot().instructions == ("another turn",)
     q.extend(turn(2, "second"))
-    worker.get_result.return_value = completed()
+    worker.get_result.return_value = completed(turns=2)
     run.poll()
     run.poll()
     assert run.snapshot().terminal

@@ -100,6 +100,7 @@ class WorkerWindows(QObject):
             window.pause_requested.connect(lambda: self._action(entry, run.pause))
             window.resume_requested.connect(lambda text: self._resume(entry, text))
             window.finish_requested.connect(lambda: self._action(entry, run.finish))
+            window.retry_requested.connect(lambda: self._retry(entry))
             window.export_requested.connect(lambda number, selection: self._export(entry, number, selection))
             window.discard_requested.connect(lambda: self._action(entry, run.discard))
             window.closed.connect(lambda: self._closed(entry))
@@ -121,6 +122,8 @@ class WorkerWindows(QObject):
             del self._windows[run_id]
 
     def _action(self, entry: DetachedWorker, callback: Callable[[], None]) -> bool:
+        if self._shutting_down or self._windows.get(entry.run.worker.session_id) is not entry:
+            return False
         try:
             callback()
         except (ValueError, RuntimeError, WorkbenchError, sqlite3.Error) as exc:
@@ -134,7 +137,15 @@ class WorkerWindows(QObject):
         if self._action(entry, lambda: entry.run.resume(text)):
             entry.window.instruction.clear()
 
+    def _retry(self, entry: DetachedWorker) -> None:
+        if self._action(entry, entry.run.retry_handoff):
+            self.status.emit(entry.run.snapshot().message)
+            if entry.run.plan.parent_id == self._workspace.conversation.session_id:
+                self.changed.emit()
+
     def _export(self, entry: DetachedWorker, number: int, selection: tuple[int, int] | None) -> None:
+        if self._shutting_down or self._windows.get(entry.run.worker.session_id) is not entry:
+            return
         try:
             inserted = entry.run.export(number, selection=selection)
         except (ValueError, WorkbenchError, sqlite3.Error) as exc:
@@ -142,7 +153,7 @@ class WorkerWindows(QObject):
             return
         entry.window.notice.setText("Selection saved to the original parent." if inserted
                                     else "This selection was already saved to the original parent.")
-        if inserted and entry.run.plan.parent_id == self._workspace.conversation.session_id:
+        if entry.run.plan.parent_id == self._workspace.conversation.session_id:
             self.changed.emit()
 
     def _poll(self) -> None:

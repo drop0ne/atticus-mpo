@@ -5,20 +5,34 @@ import json
 import pytest
 
 from core.errors import PersistenceError
+from core.results import MissionResult
 from core.types import ProviderName, Speaker
+from core.worker_delivery import WorkerDelivery, WorkerIdentity, text_hash
 from persistence.sqlite_store import SqliteStore
 from services.conversation_service import ConversationService
+
+
+def owner(parent):
+    return WorkerIdentity(parent, "worker-id", "chunk-id", "openai", "dispatched", "private")
 
 
 def account(svc, parent, *, number=1, inputs=7, outputs=3, cost=0.25, complete=True):
     return svc.record_worker_usage(
         parent, run_id="worker-id", turn_number=number, provider=ProviderName.OPENAI,
         model_id="dispatched", input_tokens=inputs, output_tokens=outputs, cost_usd=cost, complete=complete,
+        owner=owner(parent), source="finalized" if complete else None,
     )
 
 
-def send(svc, parent, *, internal=False, text="[Worker worker-id] finalized", key="response-1"):
-    return svc.handoff_worker_output(parent, run_id="worker-id", handoff_id=key, text=text, internal=internal)
+def send(svc, parent, *, internal=False, text=None, key=None):
+    completed = MissionResult("worker-id", "chunk-id", "private", "COMPLETED", True, False,
+                              metrics={"turns_completed": 1, "provider": "openai", "model_id": "dispatched",
+                                       "worker_sources": (text_hash("finalized"),)})
+    proof = WorkerDelivery(owner(parent), ("finalized",), None if internal else 1,
+                           result=completed if internal else None)
+    expected_key, content = proof.render()
+    return svc.handoff_worker_output(parent, run_id="worker-id", handoff_id=key or expected_key,
+                                     text=text or content, internal=internal, delivery=proof)
 
 
 def test_worker_completions_replay_after_reopen_without_billing_twice(tmp_path):

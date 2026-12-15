@@ -7,6 +7,7 @@ from uuid import uuid4
 from core.profiles import MissionProfile
 from core.types import ProgramSettings, ProviderName, Turn
 from core.work_chunk import WorkChunk
+from services.provider_history import eligible_history
 from services.session_turn_adapter import ProviderTurnAdapter
 
 
@@ -35,7 +36,7 @@ def build_turn_adapter(
         stream=cfg.stream,
         cell_ids=cfg.active_memory_cells,
         ollama_timeout_seconds=cfg.ollama_timeout_seconds,
-        seed_turns=seed_turns,
+        seed_turns=eligible_history(seed_turns),
         system_prompt=cfg.system_prompt_for(provider),
         profile_ids=cfg.provider_profiles if model_override is None else (),
     )

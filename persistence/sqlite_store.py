@@ -19,7 +19,6 @@ Thread safety:
 """
 from __future__ import annotations
 
-import hashlib
 import json
 import sqlite3
 import uuid
@@ -32,7 +31,16 @@ from core.errors import PersistenceError
 from core.logging_config import get_logger
 from core.trace_context import trace_fields
 from core.types import Role, SessionInfo, Speaker, StoredMemoryCell, Turn
+from core.worker_delivery import WorkerDelivery, WorkerIdentity
 from persistence.migrations import run_migrations
+from persistence.worker_receipts import (
+    check_delivery,
+    unresolved,
+    usage_rows,
+    verify_turn,
+    worker_origins,
+    write_receipt,
+)
 from services.audit_service import AuditService
 
 log = get_logger("sqlite_store")
@@ -77,6 +85,7 @@ class SqliteStore:
         self._path = db_path
         self._conn: sqlite3.Connection | None = None
         self._audit: AuditService | None = None
+        self._unsaved: dict[tuple[str, str, str], dict[str, object]] = {}
 
     # ─────────────────────────── lifecycle ───────────────────────────────────
 
@@ -293,6 +302,7 @@ class SqliteStore:
                 " total_cost_usd=0.0, total_tts_cost_usd=0.0, total_tts_input_tokens=0,"
                 " updated_at=? WHERE id=?", (_now(), session_id)
             )
+        self._unsaved = {k: v for k, v in self._unsaved.items() if k[0] != session_id}
         log.info("Cleared turns for session %s  %s", session_id, trace_fields())
         self.audit.record(
             action="session.clear_turns",
@@ -302,8 +312,8 @@ class SqliteStore:
 
     # ─────────────────────────── turns ───────────────────────────────────────
 
-    def _insert_turn(self, session_id: str, turn: Turn) -> None:
-        self._db.execute(
+    def _insert_turn(self, session_id: str, turn: Turn) -> sqlite3.Cursor:
+        return self._db.execute(
             "INSERT INTO turns "
             "(session_id, speaker, role, text, created_at, token_count, plugin_name, visibility, cost_usd) "
             "VALUES (?,?,?,?,?,?,?,?,?)",
@@ -359,7 +369,7 @@ class SqliteStore:
         try:
             with db:
                 # The update takes the write lock before replay detection.
-                if not self._apply_usage_delta(session_id, receipt):
+                if self._apply_usage_delta(session_id, receipt) is None:
                     raise PersistenceError("The Bridge Auto session was removed.")
                 if db.execute(
                     "SELECT 1 FROM audit_log WHERE correlation_id=? "
@@ -378,7 +388,7 @@ class SqliteStore:
         except sqlite3.Error as exc:
             raise PersistenceError("Could not save the Bridge Auto response and usage.", detail=str(exc)) from exc
 
-    def _apply_usage_delta(self, session_id: str, receipt: TurnUsageReceipt) -> bool:
+    def _apply_usage_delta(self, session_id: str, receipt: TurnUsageReceipt) -> sqlite3.Row | None:
         """Within the caller's transaction, backfill legacy totals and apply known usage."""
         updated = self._db.execute(
             "UPDATE sessions SET "
@@ -387,82 +397,138 @@ class SqliteStore:
             "total_output_tokens=COALESCE(NULLIF(total_output_tokens,0), "
             "(SELECT SUM(token_count) FROM turns WHERE session_id=sessions.id),0)+?, "
             "total_input_tokens=total_input_tokens+?, total_cost_usd=total_cost_usd+?, "
-            "updated_at=? WHERE id=?",
+            "updated_at=? WHERE id=? RETURNING total_tokens,total_input_tokens,total_output_tokens,total_cost_usd",
             (receipt.output_tokens or 0, receipt.output_tokens or 0, receipt.input_tokens or 0,
              receipt.cost_usd or 0.0, _now(), session_id),
         )
-        return updated.rowcount == 1
+        row: sqlite3.Row | None = updated.fetchone()
+        return row
 
-    def _claim_worker_receipt(
-        self, parent_id: str, run_id: str, action: str, target: str, state: dict[str, object],
+    def record_worker_usage(
+        self, parent_id: str, receipt: TurnUsageReceipt, *, owner: WorkerIdentity | None = None,
+        source: str | None = None,
     ) -> bool:
-        """Inside a write transaction, bind a run to one parent and reject conflicting replay."""
-        db = self._db
-        if not db.execute("SELECT 1 FROM sessions WHERE id=?", (parent_id,)).fetchone():
-            raise PersistenceError("The worker's original parent session was removed.")
-        owner = db.execute(
-            "SELECT session_id FROM audit_log WHERE correlation_id=? AND action='worker.record_usage' LIMIT 1",
-            (run_id,),
-        ).fetchone()
-        if owner is not None and owner["session_id"] != parent_id:
-            raise PersistenceError("The worker run belongs to a different parent session.")
-        if owner is None and action != "worker.record_usage":
-            raise PersistenceError("Worker handoff requires a recorded usage receipt.")
-        previous = db.execute(
-            "SELECT after_state FROM audit_log WHERE correlation_id=? AND action=? AND target_id=?",
-            (run_id, action, target),
-        ).fetchone()
-        if previous is not None:
-            if json.loads(previous["after_state"]) != state:
-                raise PersistenceError("Conflicting worker receipt for the same operation.")
-            return False
-        db.execute(
-            "INSERT INTO audit_log (timestamp_utc, correlation_id, session_id, worker_id, actor, "
-            "action, target_type, target_id, after_state) VALUES (?,?,?,?,?,?,?,?,?)",
-            (_now(), run_id, parent_id, run_id, "worker", action, "turn", target, json.dumps(state)),
-        )
-        return True
+        """Account once. Only the owner can supply a commitment to a finalized source."""
+        state = asdict(receipt)
+        run = receipt.run_id
+        if owner is not None:
+            if ((owner.parent_id, owner.run_id, owner.provider, owner.model_id)
+                    != (parent_id, run, receipt.provider, receipt.model_id)
+                    or not owner.chunk_id or receipt.complete != bool(source and source.strip())):
+                raise PersistenceError("Worker usage does not match the dispatched source.")
+            state.update(owner.commitment(source))
+        elif source is not None:
+            raise PersistenceError("Worker response lacks an execution identity.")
+        return self._save_worker_usage(parent_id, receipt, state, remember_failure=owner is not None)
 
-    def record_worker_usage(self, parent_id: str, receipt: TurnUsageReceipt) -> bool:
-        """Account for one dispatched request, independently of transcript handoff."""
+    def _save_worker_usage(
+        self, parent_id: str, receipt: TurnUsageReceipt, state: dict[str, object], *, remember_failure: bool,
+    ) -> bool:
+        run, number = receipt.run_id, receipt.turn_number
+        attempted = False
         try:
             with self._db as db:
                 db.execute("BEGIN IMMEDIATE")
-                if not self._claim_worker_receipt(
-                    parent_id, receipt.run_id, "worker.record_usage", str(receipt.turn_number), asdict(receipt),
-                ):
+                rows = usage_rows(db, parent_id, run)
+                if 1 <= number <= len(rows):
+                    if rows[number - 1] != state:
+                        raise PersistenceError("Conflicting worker receipt for the same operation.")
                     return False
-                self._apply_usage_delta(parent_id, receipt)
-        except sqlite3.Error as exc:
+                if number != len(rows) + 1 or (rows and (
+                    rows[-1].get("complete") is not True
+                    or any(rows[-1].get(k) != state.get(k)
+                           for k in ("provider", "model_id", "chunk_id", "objective_sha256"))
+                )):
+                    raise PersistenceError("Conflicting Worker dispatch sequence.")
+                if db.execute("SELECT 1 FROM audit_log WHERE correlation_id=? AND action='worker.merge'",
+                              (run,)).fetchone():
+                    raise PersistenceError("Worker is already finalized.")
+                attempted = True
+                expected = self._apply_usage_delta(parent_id, receipt)
+                if expected is None:
+                    raise PersistenceError("Worker usage counters were not saved.")
+                write_receipt(db, _now(), parent_id, run, "worker.record_usage", str(number), state)
+                actual = db.execute(
+                    "SELECT total_tokens,total_input_tokens,total_output_tokens,total_cost_usd FROM sessions WHERE id=?",
+                    (parent_id,),
+                ).fetchone()
+                if actual != expected:
+                    raise PersistenceError("Worker usage totals could not be confirmed.")
+        except (sqlite3.Error, PersistenceError) as exc:
+            if remember_failure and (attempted or isinstance(exc, sqlite3.Error)):
+                self._retain_failed_usage(parent_id, run, str(number), state)
+            if isinstance(exc, PersistenceError):
+                raise
             raise PersistenceError("Could not record worker usage.", detail=str(exc)) from exc
         return True
 
-    def append_worker_handoff(self, parent_id: str, run_id: str, handoff_id: str, turn: Turn) -> bool:
-        """Import staged text once. Its token and billing totals were recorded at dispatch completion."""
-        state: dict[str, object] = {
-            "visibility": turn.visibility, "text_sha256": hashlib.sha256(turn.text.encode()).hexdigest(),
-        }
-        if turn.visibility == "internal":
-            handoff_id = "completion"
-        action = "worker.merge" if turn.visibility == "internal" else "worker.export"
+    def _retain_failed_usage(self, parent: str, run: str, target: str, state: dict[str, object]) -> None:
+        # Never retain the failed response, or authorize a handoff on recovery.
+        pending = dict(state, complete=False, source_sha256=None)
         try:
             with self._db as db:
                 db.execute("BEGIN IMMEDIATE")
-                if not self._claim_worker_receipt(parent_id, run_id, action, handoff_id, state):
+                write_receipt(db, _now(), parent, run, "worker.pending_usage", target, pending)
+        except (sqlite3.Error, PersistenceError):
+            self._unsaved[parent, run, target] = pending
+            log.error("Worker accounting recovery is available only in this process.")
+
+    def retry_worker_usage(self, parent: str) -> None:
+        """Retry billing only, without provider dispatch, output delivery or duplicate charges."""
+        pending = {(parent, r["correlation_id"], r["target_id"]): json.loads(r["after_state"])
+                   for r in unresolved(self._db, parent)}
+        pending.update({k: v for k, v in self._unsaved.items() if k[0] == parent})
+        for key, state in pending.items():
+            try:
+                receipt = TurnUsageReceipt(**{name: state[name] for name in TurnUsageReceipt.__annotations__})
+            except (KeyError, TypeError) as exc:
+                raise PersistenceError("Unreadable pending Worker usage.") from exc
+            if (receipt.run_id != key[1] or str(receipt.turn_number) != key[2]
+                    or receipt.complete is not False or state.get("source_sha256") is not None):
+                raise PersistenceError("Invalid pending Worker usage.")
+            self._save_worker_usage(parent, receipt, state, remember_failure=False)
+            self._unsaved.pop(key, None)
+
+    def append_worker_handoff(
+        self, parent_id: str, run_id: str, handoff_id: str, turn: Turn, *, delivery: WorkerDelivery | None = None,
+    ) -> bool:
+        """Verify the committed source and deliver once under the same write lock."""
+        try:
+            with self._db as db:
+                db.execute("BEGIN IMMEDIATE")
+                pending = check_delivery(db, parent_id, run_id, handoff_id, turn, delivery)
+                if pending is None:
                     return False
-                self._insert_turn(parent_id, turn)
-                db.execute("UPDATE sessions SET updated_at=? WHERE id=?", (_now(), parent_id))
+                action, target, state = pending
+                inserted = self._insert_turn(parent_id, turn)
+                if inserted.rowcount != 1 or inserted.lastrowid is None:
+                    raise PersistenceError("Worker output was not stored.")
+                state["turn_id"] = inserted.lastrowid
+                updated = db.execute("UPDATE sessions SET updated_at=? WHERE id=?", (_now(), parent_id))
+                if updated.rowcount != 1:
+                    raise PersistenceError("Worker parent update failed.")
+                write_receipt(db, _now(), parent_id, run_id, action, target, state)
+                verify_turn(db, inserted.lastrowid, parent_id, turn)
         except sqlite3.Error as exc:
             raise PersistenceError("Could not save the worker handoff.", detail=str(exc)) from exc
         return True
 
+    def has_unpriced_worker_turns(self, session_id: str) -> bool:
+        return self._has_unpriced_turns(session_id, include_auto=False)
+
     def has_unpriced_auto_turns(self, session_id: str) -> bool:
         """Does the current session total omit an Auto or interactive worker charge?"""
+        return self._has_unpriced_turns(session_id, include_auto=True)
+
+    def _has_unpriced_turns(self, session_id: str, *, include_auto: bool) -> bool:
+        if any(k[0] == session_id for k in self._unsaved) or unresolved(self._db, session_id):
+            return True
         return self._db.execute(
-            "SELECT 1 FROM audit_log WHERE session_id=? AND action IN ('bridge_auto.record_turn','worker.record_usage') "
+            "SELECT 1 FROM audit_log WHERE session_id=? "
+            "AND (action='worker.record_usage' OR (? AND action='bridge_auto.record_turn')) "
             "AND json_type(after_state,'$.cost_usd')='null' "
             "AND id>COALESCE((SELECT MAX(id) FROM audit_log WHERE action='session.clear_turns' "
-            "AND target_id=?),0) LIMIT 1", (session_id, session_id),
+            "AND target_id=?),0) LIMIT 1", (session_id, include_auto, session_id),
         ).fetchone() is not None
 
     def load_turns(self, session_id: str, limit: int = MAX_TURNS_IN_MEMORY) -> list[Turn]:
@@ -471,13 +537,14 @@ class SqliteStore:
         Full history is always in the DB; this bounds memory use.
         """
         rows = self._db.execute(
-            "SELECT speaker, role, text, created_at, token_count, plugin_name, visibility, cost_usd "
+            "SELECT id, speaker, role, text, created_at, token_count, plugin_name, visibility, cost_usd "
             "FROM ("
             "  SELECT id, speaker, role, text, created_at, token_count, plugin_name, visibility, cost_usd"
             "  FROM turns WHERE session_id=? ORDER BY id DESC LIMIT ?"
             ") sub ORDER BY id ASC",
             (session_id, limit),
         ).fetchall()
+        origins = worker_origins(self._db, session_id, rows)
         turns = []
         for r in rows:
             try:
@@ -490,6 +557,7 @@ class SqliteStore:
                     session_id=session_id,
                     plugin_name=r["plugin_name"],
                     visibility=r["visibility"] or "user",
+                    worker_origin=origins.get(r["id"], ""),
                     cost_usd=float(r["cost_usd"] or 0.0),
                 ))
             except (ValueError, KeyError) as exc:

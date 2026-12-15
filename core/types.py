@@ -123,6 +123,8 @@ class Turn:
     plugin_name: str | None = None
     visibility: str = "user"  # "user" = visible; "internal" = hidden unless debug
     cost_usd: float = 0.0
+    # Runtime provenance derived from a verified Worker receipt, never deserialized from input.
+    worker_origin: str = field(default="", repr=False, compare=False)
 
     def to_dict(self) -> dict[str, object]:
         return {
