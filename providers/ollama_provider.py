@@ -193,6 +193,7 @@ class OllamaProvider(BaseProvider):
         )
         stream_started = False
         self._last_input_tokens = None
+        self._last_output_tokens = None
         self._last_finish_reason = None
         try:
             with httpx.stream(
@@ -200,31 +201,41 @@ class OllamaProvider(BaseProvider):
             ) as resp:
                 resp.raise_for_status()
                 for line in resp.iter_lines():
-                    if stop_event.is_set():
-                        log.info("Ollama stream cancelled by stop_event")
-                        break
                     if not line.strip():
+                        if stop_event.is_set():
+                            break
                         continue
                     try:
                         chunk = json.loads(line)
                     except json.JSONDecodeError:
+                        if stop_event.is_set():
+                            break
                         log.warning("Ollama: malformed NDJSON line: %s", line[:100])
                         continue
 
+                    # Capture measurements before decoding the body. A malformed
+                    # terminal must never promote accumulated preview to success.
+                    done = chunk.get("done", False)
+                    if done or strict_terminal:
+                        if chunk.get("eval_count") is not None:
+                            self._last_output_tokens = chunk["eval_count"]
+                        if chunk.get("prompt_eval_count") is not None:
+                            self._last_input_tokens = chunk["prompt_eval_count"]
+                    if stop_event.is_set():
+                        log.info("Ollama stream cancelled by stop_event")
+                        break
+                    if strict_terminal and type(done) is not bool:
+                        raise ProviderError("Ollama returned an invalid stream completion flag")
                     msg = chunk.get("message", {})
-                    text = msg.get("content", "")
+                    text = msg.get("content", "") if isinstance(msg, dict) else None
+                    if not isinstance(text, str):
+                        raise ProviderError("Ollama returned invalid stream content")
                     if text:
                         stream_started = True
                         full_text += text
                         on_token(text)
-
-                    done = chunk.get("done", False)
-                    if strict_terminal and type(done) is not bool:
-                        raise ProviderError("Ollama returned an invalid stream completion flag")
                     if done:
-                        self._last_output_tokens = chunk.get("eval_count")
                         token_count = chunk.get("eval_count", 0)
-                        self._last_input_tokens = chunk.get("prompt_eval_count")
                         self._last_finish_reason = chunk.get("done_reason", None if strict_terminal else "stop")
                         break
                 else:
@@ -305,10 +316,14 @@ class OllamaProvider(BaseProvider):
         )
 
         data = self._post_sync(packet.model_id, payload)
-        content = data.get("message", {}).get("content", "")
         self._last_output_tokens = data.get("eval_count")
+        self._last_input_tokens = data.get("prompt_eval_count")
+        message = data.get("message", {})
+        content = message.get("content", "") if isinstance(message, dict) else None
+        if not isinstance(content, str):
+            raise ProviderError("Ollama returned invalid message content")
         eval_count = data.get("eval_count", 0)
-        prompt_count = data.get("prompt_eval_count")
+        prompt_count = self._last_input_tokens
         done_reason = data.get("done_reason", "stop")
         if packet.metadata.get("bridge_auto"):
             done_reason = data.get("done_reason") if data.get("done") is True else None

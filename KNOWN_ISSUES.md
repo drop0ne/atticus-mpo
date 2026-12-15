@@ -1,7 +1,7 @@
-# KNOWN_ISSUES.md — ATTICUS v5.1.0b2
+# KNOWN_ISSUES.md — ATTICUS v5.1.0b3
 
-Updated: 2026-12-03
-Build under verification: v5.1.0b2
+Updated: 2026-12-15
+Build under verification: v5.1.0b3
 
 ---
 
@@ -23,6 +23,12 @@ Build under verification: v5.1.0b2
 ---
 
 ## Desktop migration
+
+- Prior native and Tk Worker labels without verifiable source receipts remain in local history. They are excluded from automatic provider input. The legacy Tk Worker window still produces unverified labels. Inspect them locally before deliberately quoting any passage.
+- Failed native completion saves can be retried while the result window remains open. Closing the window loses unsaved staging. When a usage write fails, retry uses measurements only. If SQLite also refuses the pending entry, recovery evidence lasts only for the lifetime of that store. Resolve storage errors before closing the application.
+
+- Native detached workers share one active provider slot with manual turns and Bridge Auto. Stop and close are cooperative and may wait for a blocked provider request. Worker results stay in memory until handoff. Known usage and explicit handoffs already saved to the parent survive discard.
+
 
 - Installer acceptance on the operator’s Windows machine includes rerunning setup, opening each desktop, reopening an existing session and reading a positive process working set. PR #105 exposed the Windows RSS diagnostic failure. The corrective tests exercise both Windows APIs and retain the positive-memory assertion.
 

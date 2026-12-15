@@ -15,7 +15,7 @@ The embedded framework has its own `FRAMEWORK_VERSION`. SQLite migrations govern
 
 ## Advancing an increment
 
-1. Pin the actual `release-candidate` base. The native Bridge Auto increment advances 5.1.0b1 to 5.1.0b2. Use the live base version when assigning the next build.
+1. Pin the actual `release-candidate` base. The native Bridge Auto increment advances 5.1.0b1 to 5.1.0b2. The subsequent detached worker increment advances 5.1.0b2 to 5.1.0b3. Use the live base version when assigning the next build.
 2. Synchronize the package, root module, runtime constants and current baseline references. Historical observations and fixture versions keep the build recorded at the time.
 3. Record the class (prerelease, patch, minor or major), previous and proposed versions, reason, base and reviewed head in the PR. Record the actual merge separately. Release publication requires the operator's release decision.
 4. Run the version gate and consistency tests from the repository root using the project interpreter. Supply the full base commit SHA.

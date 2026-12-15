@@ -14,6 +14,7 @@ from services.command_dispatch import is_command
 from services.cost_service import estimate_turn_cost
 from services.manual_turn import build_turn_adapter, manual_turn_mission
 from services.orchestrator import TurnPolicy
+from services.provider_history import eligible_history
 from services.session_turn_adapter import ProviderTurnAdapter
 
 MAX_AUTO_TURNS = 50
@@ -22,6 +23,23 @@ MAX_AUTO_TURNS = 50
 def validate_auto_turn_limit(value: int) -> None:
     if type(value) is not int or not 1 <= value <= MAX_AUTO_TURNS:
         raise ValueError(f"Set the Bridge Auto turn limit to an integer from 1 to {MAX_AUTO_TURNS}.")
+
+
+def validate_provider_connection(provider: ProviderName, config: ProgramSettings, model: str) -> None:
+    if not model.strip():
+        raise ValueError(f"Select a model for {provider.value} in Settings.")
+    if not config.key_for(provider).get_secret().strip():
+        raise ValueError(f"Configure the {provider.value} connection in Settings.")
+    if provider == ProviderName.OLLAMA:
+        try:
+            endpoint = urlsplit(config.ollama_endpoint)
+            if (endpoint.scheme not in {"http", "https"} or not endpoint.hostname
+                    or endpoint.port == 0 or any(c.isspace() for c in endpoint.netloc)):
+                raise ValueError
+        except ValueError as exc:
+            raise ValueError("Set a valid HTTP or HTTPS Ollama endpoint in Settings.") from exc
+        if not math.isfinite(config.ollama_timeout_seconds) or config.ollama_timeout_seconds <= 0:
+            raise ValueError("Set a positive finite Ollama timeout in Settings.")
 
 
 def ordered_bridge_participants(config: ProgramSettings) -> tuple[ProviderName, ...]:
@@ -34,22 +52,8 @@ def ordered_bridge_participants(config: ProgramSettings) -> tuple[ProviderName, 
     if config.starter_provider not in enabled:
         raise ValueError("Choose an enabled Bridge starter in Settings.")
     for provider in ProviderName:
-        if provider not in enabled:
-            continue
-        if not config.model_for(provider).strip():
-            raise ValueError(f"Select a model for {provider.value} in Settings.")
-        if not config.key_for(provider).get_secret().strip():
-            raise ValueError(f"Configure the {provider.value} connection in Settings.")
-        if provider == ProviderName.OLLAMA:
-            try:
-                endpoint = urlsplit(config.ollama_endpoint)
-                if (endpoint.scheme not in {"http", "https"} or not endpoint.hostname
-                        or endpoint.port == 0 or any(c.isspace() for c in endpoint.netloc)):
-                    raise ValueError
-            except ValueError as exc:
-                raise ValueError("Set a valid HTTP or HTTPS Ollama endpoint in Settings.") from exc
-            if not math.isfinite(config.ollama_timeout_seconds) or config.ollama_timeout_seconds <= 0:
-                raise ValueError("Set a positive finite Ollama timeout in Settings.")
+        if provider in enabled:
+            validate_provider_connection(provider, config, config.model_for(provider))
 
     names = dict.fromkeys((*config.participant_order, *ProviderName))
     sequence = tuple(ProviderName(name) for name in names if name in enabled)
@@ -70,6 +74,19 @@ def auto_turn_cost(
     return estimate_turn_cost(provider.value, model, input_tokens, output_tokens)
 
 
+def validate_session_budget(session: SessionInfo, limit: float, has_unpriced_turns: bool) -> None:
+    if (not math.isfinite(limit) or limit < 0 or not math.isfinite(session.total_cost_usd)
+            or session.total_cost_usd < 0 or has_unpriced_turns):
+        raise ValueError("Cannot evaluate this session's spend limit.")
+    if session.total_cost_usd >= limit:
+        raise ValueError("This session has reached its estimated spend limit.")
+
+
+def validate_provider_price(provider: ProviderName, model: str) -> None:
+    if auto_turn_cost(provider, model, 1, 1) is None:
+        raise ValueError(f"No pricing estimate for {provider.value}/{model}.")
+
+
 @dataclass(frozen=True, slots=True)
 class BridgeRunPlan:
     session_id: str
@@ -84,6 +101,7 @@ class BridgeRunPlan:
 
     def build_worker(self, seed: tuple[Turn, ...]) -> WorkerSession:
         """Freeze the selected context once, including any accepted ordinary draft."""
+        seed = eligible_history(seed)
         if not seed or any(turn.session_id not in (None, self.session_id) for turn in seed):
             raise ValueError("Bridge Auto requires committed context from the selected session.")
         context = tuple(replace(turn) for turn in seed[-self._context_turns:])
@@ -110,6 +128,7 @@ def plan_bridge_auto(
         raise ValueError("The committed history belongs to a different session.")
     if is_command(draft):
         raise ValueError("Run this command locally.")
+    history = eligible_history(history)
     if not history and not draft.strip():
         raise ValueError("Enter a message to begin a new conversation.")
     if config.turn_policy != TurnPolicy.BRIDGE:
@@ -131,14 +150,10 @@ def plan_bridge_auto(
             raise ValueError(f"Select a valid runtime model for {provider.value} in Settings.")
     limit = config.max_spend_usd
     if limit is not None:
-        if (not math.isfinite(limit) or limit < 0 or not math.isfinite(session.total_cost_usd)
-                or session.total_cost_usd < 0 or has_unpriced_turns):
-            raise ValueError("Cannot evaluate this session's spend limit.")
-        if session.total_cost_usd >= limit:
-            raise ValueError("This session has reached its estimated spend limit.")
+        paid = any(provider != ProviderName.OLLAMA for provider in participants)
+        validate_session_budget(session, limit, has_unpriced_turns and paid)
         for provider, adapter in zip(participants, adapters, strict=True):
-            if auto_turn_cost(provider, adapter.dispatch_model_id, 1, 1) is None:
-                raise ValueError(f"No pricing estimate for {provider.value}/{adapter.dispatch_model_id}.")
+            validate_provider_price(provider, adapter.dispatch_model_id)
 
     chunk, profile = manual_turn_mission(participants[0], config)
     chunk = replace(chunk, parent_job_id="bridge-auto", title="Bridge Auto", objective=session.objective)

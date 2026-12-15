@@ -91,6 +91,7 @@ from services.formatting import format_turn_header
 from services.loop_engine import TurnMetrics
 from services.manual_turn import build_turn_adapter, manual_turn_mission
 from services.orchestrator import TURN_POLICY_DESCRIPTIONS, TurnPolicy
+from services.provider_history import eligible_history
 from services.session_turn_adapter import ProviderTurnAdapter
 from services.transcript_export import TranscriptExportService
 from services.transcript_manager import TranscriptManager
@@ -163,6 +164,7 @@ class TranscriptTurnRange:
     speaker: Speaker
     tag_name: str
     speak_text: str
+    provider_eligible: bool = True
 
 
 class DualLLMWorkbench(tk.Tk):
@@ -271,6 +273,7 @@ class DualLLMWorkbench(tk.Tk):
             else:
                 tts_backend = DummyTTSBackend()
                 log.info("TTS: no OpenAI key, using dummy backend")
+            self._paid_tts = isinstance(tts_backend, OpenAITTSBackend)
             self._tts_service = TTSService(tts_backend)
             self._tts_service.set_callback(self._queue_tts_event)
             if ctrl:
@@ -1168,6 +1171,7 @@ class DualLLMWorkbench(tk.Tk):
             and already <= len(visible_turns)
             and all(
                 visible_turns[i].text == self._transcript_turn_ranges[i].speak_text
+                and bool(eligible_history((visible_turns[i],))) == self._transcript_turn_ranges[i].provider_eligible
                 for i in range(already)
             )
         ):
@@ -1223,6 +1227,7 @@ class DualLLMWorkbench(tk.Tk):
                 speaker=turn.speaker,
                 tag_name=turn_tag,
                 speak_text=turn.text.strip(),
+                provider_eligible=bool(eligible_history((turn,))),
             )
         )
 
@@ -1350,7 +1355,7 @@ class DualLLMWorkbench(tk.Tk):
 
     def _is_idle(self) -> bool:
         """Check if the app is idle (no execution in progress)."""
-        return self._run_state == AppRunState.IDLE
+        return self._run_state == AppRunState.IDLE and not self._worker_registry
 
     # ── R1B: Debounced config save (D126) ────────────────────────────────
 
@@ -1808,7 +1813,7 @@ class DualLLMWorkbench(tk.Tk):
         """Dispatch a /command and render the result into the transcript."""
         cfg = self._gather_config()
         registry = get_registry()
-        transcript = tuple(self._svc.get_transcript())
+        transcript = self._transcript_mgr.get_committed_typed_turns()
         result = dispatch_command(
             text,
             config=cfg,
@@ -1829,6 +1834,10 @@ class DualLLMWorkbench(tk.Tk):
                 messagebox.showwarning("Missing endpoint", "Enter the Ollama daemon endpoint.")
                 return False
         else:
+            sid = self._svc.session_id
+            if cfg.max_spend_usd is not None and sid and self._store.has_unpriced_worker_turns(sid):
+                messagebox.showwarning("Spend limit", "Cannot evaluate this session's spend limit after unpriced Worker usage.")
+                return False
             key = cfg.key_for(provider)
             if not key:
                 messagebox.showwarning("Missing key", f"Enter the {provider.value} API key.")
@@ -2387,6 +2396,9 @@ class DualLLMWorkbench(tk.Tk):
             return
         if self._consume_input():
             return
+        if not self._transcript_mgr.get_committed_typed_turns():
+            self._set_status("Enter a message to begin.")
+            return
         participants = self._available_participants(cfg)
         if cfg.starter_provider not in participants:
             messagebox.showwarning(
@@ -2415,6 +2427,9 @@ class DualLLMWorkbench(tk.Tk):
             )
             return
         if self._consume_input():
+            return
+        if not self._transcript_mgr.get_committed_typed_turns():
+            self._set_status("Enter a message to begin.")
             return
         participants = self._available_participants(cfg)
         if cfg.starter_provider not in participants:
@@ -2538,6 +2553,8 @@ class DualLLMWorkbench(tk.Tk):
         owns the provider turn entirely.  The session is tracked in the
         worker registry and cleaned up via explicit on_complete callback.
         """
+        if not self._require_idle():
+            return
         cfg = self._gather_config()
 
         # Determine the provider to use — starter provider from config
@@ -2594,12 +2611,21 @@ class DualLLMWorkbench(tk.Tk):
         session = WorkerSession(chunk, profile, executor=adapter)
         session.start()
 
+        parent_id = self._svc.session_id
+
+        def can_continue() -> bool:
+            if self._svc.session_id != parent_id:
+                self._set_status("Select the original parent to resume the worker.")
+                return False
+            return self._validate_provider(provider, self._gather_config())
+
         # Explicit callbacks — no master introspection (D126/D128)
         window = WorkerWindow(
             self, session, chunk, profile,
             on_complete=self._on_worker_complete,
             on_cancel=self._on_worker_cancel,
             on_send_to_main=self._on_worker_send_to_main,
+            can_continue=can_continue,
         )
         self._register_worker(session, window=window)
         log.info(
@@ -3046,6 +3072,9 @@ class DualLLMWorkbench(tk.Tk):
     def _select_all_transcript_text(self) -> str:
         if not self._transcript_turn_ranges:
             return ""
+        allowed = [r for r in self._transcript_turn_ranges if r.provider_eligible]
+        if len(allowed) != len(self._transcript_turn_ranges):
+            return self._set_transcript_highlight(allowed)
         self.transcript_text.config(state=tk.NORMAL)
         self.transcript_text.tag_remove("tts_highlight", "1.0", tk.END)
         self.transcript_text.tag_add("tts_highlight", "1.0", "end-1c")
@@ -3102,14 +3131,18 @@ class DualLLMWorkbench(tk.Tk):
     def _dispatch_tts_text(self, text: str) -> None:
         """Send text to the TTS service for background playback.
 
-        All Tk widget reads must happen before calling this method.
-        This method only touches the TTS service (which is internally threaded).
+        Check the effective spending policy on the owner thread before starting playback.
         """
         if not text or not text.strip():
             return
         if self._tts_service is None or not self._tts_service.is_available:
             self._set_status("TTS service not available.")
             return
+        if getattr(self, "_paid_tts", False):
+            sid = self._svc.session_id
+            if sid and self._gather_config().max_spend_usd is not None and self._store.has_unpriced_worker_turns(sid):
+                self._set_status("Cannot evaluate this session's spend limit after unpriced Worker usage.")
+                return
         self._tts_service.speak_text(text)
 
     def export_md(self) -> None:

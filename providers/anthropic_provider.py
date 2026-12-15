@@ -104,17 +104,17 @@ class AnthropicBaseProvider(BaseProvider):
         except Exception as exc:  # DEBT-02: provider SDK boundary — classified via _classify()
             raise _classify(exc) from exc
 
+        self._last_output_tokens = getattr(getattr(message, "usage", None), "output_tokens", None)
+        self._last_input_tokens = getattr(getattr(message, "usage", None), "input_tokens", None)
         text = "".join(
             getattr(block, "text", "")
             for block in (message.content or [])
             if getattr(block, "type", "") == "text"
         ).strip()
-        self._last_output_tokens = getattr(getattr(message, "usage", None), "output_tokens", None)
         tokens = (
             getattr(getattr(message, "usage", None), "output_tokens", 0)
             or max(1, len(text) // 4)
         )
-        self._last_input_tokens = getattr(getattr(message, "usage", None), "input_tokens", None)
         self._last_finish_reason = getattr(message, "stop_reason", None)
         log.debug("Anthropic generate: %d tokens, model=%s, finish_reason=%s", tokens, model, self._last_finish_reason)
         if not text:
@@ -160,7 +160,6 @@ class AnthropicBaseProvider(BaseProvider):
                         break
                     full.append(chunk)
                     on_token(chunk)
-                full_text = "".join(full).strip()
                 try:
                     final_msg = stream.get_final_message()
                     self._last_output_tokens = getattr(getattr(final_msg, "usage", None), "output_tokens", None)
@@ -171,6 +170,7 @@ class AnthropicBaseProvider(BaseProvider):
                     tokens = 0
                     self._last_input_tokens = None
                     self._last_finish_reason = None
+                full_text = "".join(full).strip()
                 token_count = tokens or max(1, len(full_text) // 4)
         except Exception as exc:  # DEBT-02: provider SDK boundary — classified via _classify()
             raise _classify(exc) from exc

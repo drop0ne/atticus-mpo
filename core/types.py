@@ -19,7 +19,7 @@ from enum import StrEnum
 from typing import Any, Final, Literal, NotRequired, TypedDict
 
 SCHEMA_VERSION: Final[int] = 9
-APP_VERSION: Final[str] = "v5.1.0b2"
+APP_VERSION: Final[str] = "v5.1.0b3"
 FRAMEWORK_VERSION: Final[str] = "ATTICUS v6.4.1-HCII"
 
 
@@ -123,6 +123,8 @@ class Turn:
     plugin_name: str | None = None
     visibility: str = "user"  # "user" = visible; "internal" = hidden unless debug
     cost_usd: float = 0.0
+    # Runtime provenance derived from a verified Worker receipt, never deserialized from input.
+    worker_origin: str = field(default="", repr=False, compare=False)
 
     def to_dict(self) -> dict[str, object]:
         return {

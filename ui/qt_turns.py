@@ -2,7 +2,6 @@
 
 from __future__ import annotations
 
-import math
 import sqlite3
 
 from PySide6.QtCore import QObject, QTimer, Signal, Slot
@@ -14,7 +13,7 @@ from core.session import SessionState, WorkerSession
 from core.trace_context import bind_trace
 from core.types import ProgramSettings, ProviderName, SessionInfo
 from persistence.sqlite_store import SqliteStore
-from services.bridge_run import plan_bridge_auto
+from services.bridge_run import plan_bridge_auto, validate_session_budget
 from services.command_dispatch import dispatch, is_command
 from services.conversation_service import ConversationService
 from services.cost_service import estimate_turn_cost
@@ -127,7 +126,7 @@ class ManualTurns(QObject):
         info = self._store.get_session(sid) if sid else None
         if info is None:
             raise ValueError("Select or create a session first.")
-        if not text and (provider is not None or not self._svc.get_transcript()):
+        if not text and (provider is not None or not self._transcript.get_committed_typed_turns()):
             raise ValueError("Enter a message to begin.")
 
         if self._command(config, text, info.id):
@@ -174,8 +173,7 @@ class ManualTurns(QObject):
         self.status.emit("Command completed locally.")
         return True
 
-    @staticmethod
-    def _validate(provider: ProviderName, config: ProgramSettings, session: SessionInfo) -> None:
+    def _validate(self, provider: ProviderName, config: ProgramSettings, session: SessionInfo) -> None:
         if provider.value not in config.enabled_providers:
             raise ValueError(f"Enable {provider.value} in Settings first.")
         if not config.key_for(provider).get_secret().strip():
@@ -186,10 +184,9 @@ class ManualTurns(QObject):
         if not model.strip():
             raise ValueError(f"Select a {provider.value} model in Settings first.")
         if config.max_spend_usd is not None and provider != ProviderName.OLLAMA:
-            if not (math.isfinite(config.max_spend_usd) and math.isfinite(session.total_cost_usd)):
-                raise ValueError("Cannot evaluate the session spend limit.")
-            if session.total_cost_usd >= config.max_spend_usd:
-                raise ValueError("This session has reached its estimated spend limit.")
+            validate_session_budget(
+                session, config.max_spend_usd, self._store.has_unpriced_worker_turns(session.id),
+            )
             if estimate_turn_cost(provider.value, model, 1, 1) == 0.0:
                 raise ValueError(f"Cannot check the spend limit: {model} has no pricing estimate.")
 

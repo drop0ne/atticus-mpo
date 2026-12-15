@@ -7,6 +7,7 @@ from uuid import uuid4
 from core.profiles import MissionProfile
 from core.types import ProgramSettings, ProviderName, Turn
 from core.work_chunk import WorkChunk
+from services.provider_history import eligible_history
 from services.session_turn_adapter import ProviderTurnAdapter
 
 
@@ -21,21 +22,23 @@ def eligible_bridge_providers(config: ProgramSettings) -> list[ProviderName]:
 
 
 def build_turn_adapter(
-    provider: ProviderName, cfg: ProgramSettings, seed_turns: tuple[Turn, ...],
+    provider: ProviderName, cfg: ProgramSettings, seed_turns: tuple[Turn, ...], *, model_override: str | None = None,
 ) -> ProviderTurnAdapter:
+    # A detached worker's explicit wire model supersedes the configured model profile.
+    model = cfg.model_for(provider) if model_override is None else model_override
     return ProviderTurnAdapter(
         provider_name=provider,
         api_key=cfg.key_for(provider),
-        model_id=cfg.model_for(provider),
+        model_id=model,
         provider_config=cfg.pcfg_for(provider),
         max_output_tokens=cfg.max_output_tokens,
         context_turns=cfg.context_turns,
         stream=cfg.stream,
         cell_ids=cfg.active_memory_cells,
         ollama_timeout_seconds=cfg.ollama_timeout_seconds,
-        seed_turns=seed_turns,
+        seed_turns=eligible_history(seed_turns),
         system_prompt=cfg.system_prompt_for(provider),
-        profile_ids=cfg.provider_profiles,
+        profile_ids=cfg.provider_profiles if model_override is None else (),
     )
 
 

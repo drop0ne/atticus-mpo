@@ -43,6 +43,7 @@ from core.types import (
 from providers.base import MAX_CONTEXT_TURNS, BaseProvider
 from providers.model_catalog import ModelCatalogService, ModelOption
 from providers.registry import create_provider, get_profile_registry
+from services.provider_history import eligible_history
 from services.sampling_resolver import resolve_sampling
 
 log = get_logger("session_turn_adapter")
@@ -163,7 +164,7 @@ class ProviderTurnAdapter:
         stop_event: threading.Event | None = None,
     ) -> SessionTurnResult:
         """Execute one provider turn synchronously."""
-        transcript = list(self._seed_turns) + _context_to_turns(transcript_context, allow_lossy=True)
+        transcript = list(eligible_history(self._seed_turns)) + _context_to_turns(transcript_context, allow_lossy=True)
         return self._dispatch(system_prompt, transcript, objective, on_chunk, stop_event, typed=False)
 
     def execute_typed(
@@ -175,6 +176,7 @@ class ProviderTurnAdapter:
         stop_event: threading.Event | None = None,
     ) -> SessionTurnResult:
         """Execute with the worker-owned seed and accepted responses, without role inference."""
+        history = eligible_history(history)
         if len(history) > MAX_CONTEXT_TURNS:
             return SessionTurnResult(
                 success=False, provider=self._provider_name.value, model_id=self.dispatch_model_id,
@@ -256,7 +258,10 @@ class ProviderTurnAdapter:
                 # Provider SDKs expose different natural-stop values. A fallback
                 # token estimate or an absent terminal signal cannot authorize
                 # another paid turn.
-                reason = (result.finish_reason or "").lower().removeprefix("finishreason.")
+                if not isinstance(result.text, str):
+                    result = replace(result, success=False, text="", error="Malformed terminal content")
+                reason = result.finish_reason if isinstance(result.finish_reason, str) else ""
+                reason = reason.lower().removeprefix("finishreason.")
                 measured = _measured_tokens(client._last_output_tokens)
                 result = replace(
                     result, input_tokens=_measured_tokens(
@@ -307,7 +312,7 @@ class ProviderTurnAdapter:
         effective_stop = stop_event or threading.Event()
 
         def _on_token(chunk: str) -> None:
-            if on_chunk is not None:
+            if on_chunk is not None and isinstance(chunk, str):
                 on_chunk(chunk)
 
         def _on_done(text: str, tokens: int) -> None:

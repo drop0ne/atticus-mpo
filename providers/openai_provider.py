@@ -156,10 +156,11 @@ class OpenAIBaseProvider(BaseProvider):
         except Exception as exc:  # DEBT-02: provider SDK boundary — classified via _classify()
             raise _classify(exc) from exc
 
+        # A malformed answer can still carry billed usage.
+        self._last_output_tokens = getattr(response.usage, "completion_tokens", None)
+        self._last_input_tokens = getattr(response.usage, "prompt_tokens", None)
         text = (response.choices[0].message.content or "").strip()
-        self._last_output_tokens = response.usage.completion_tokens if response.usage else None
-        tokens = response.usage.completion_tokens if response.usage else max(1, len(text) // 4)
-        self._last_input_tokens = response.usage.prompt_tokens if response.usage else None
+        tokens = self._last_output_tokens if self._last_output_tokens is not None else max(1, len(text) // 4)
         self._last_finish_reason = response.choices[0].finish_reason if response.choices else None
         log.debug("OpenAI generate: %d tokens, model=%s, finish_reason=%s", tokens, model, self._last_finish_reason)
         return text, tokens
@@ -200,11 +201,17 @@ class OpenAIBaseProvider(BaseProvider):
 
         full: list[str] = []
         final_tokens = 0
-        final_input_tokens: int | None = None
+        self._last_input_tokens = None
+        self._last_output_tokens = None
         finish_reason: str | None = None
         cancelled = False
         try:
             for chunk in stream:
+                if chunk.usage:
+                    if (outputs := getattr(chunk.usage, "completion_tokens", None)) is not None:
+                        self._last_output_tokens = final_tokens = outputs
+                    if (inputs := getattr(chunk.usage, "prompt_tokens", None)) is not None:
+                        self._last_input_tokens = inputs
                 if stop_event.is_set():
                     log.info("OpenAI stream cancelled by stop_event")
                     cancelled = True
@@ -215,6 +222,8 @@ class OpenAIBaseProvider(BaseProvider):
                     if choice.finish_reason:
                         finish_reason = choice.finish_reason
                     delta = choice.delta.content if choice.delta else None
+                    if delta is not None and not isinstance(delta, str):
+                        raise ProviderError("OpenAI returned invalid stream content")
                     if delta:
                         # P0-2: Validate chunk content is not binary/corrupted
                         if _is_corrupted_content(delta):
@@ -229,16 +238,11 @@ class OpenAIBaseProvider(BaseProvider):
                                 continue  # skip entirely corrupted chunks
                         full.append(delta)
                         on_token(delta)
-                if chunk.usage:
-                    self._last_output_tokens = chunk.usage.completion_tokens
-                    final_tokens = chunk.usage.completion_tokens or 0
-                    final_input_tokens = chunk.usage.prompt_tokens
         except Exception as exc:  # DEBT-02: provider SDK boundary — classified via _classify()
             raise _classify(exc) from exc
 
         full_text = "".join(full).strip()
         token_count = final_tokens or max(1, len(full_text) // 4)
-        self._last_input_tokens = final_input_tokens
         self._last_finish_reason = finish_reason
 
         # B4 Hotfix (P2/P3): Log stream completion with full diagnostic detail
@@ -266,7 +270,7 @@ class OpenAIBaseProvider(BaseProvider):
             log.warning(
                 "OpenAI stream ended with finish_reason=None: model=%s, tokens=%d, "
                 "text_len=%d, input_tokens=%s — may indicate incomplete terminal signal",
-                model, token_count, len(full_text), final_input_tokens,
+                model, token_count, len(full_text), self._last_input_tokens,
             )
         else:
             log.info(

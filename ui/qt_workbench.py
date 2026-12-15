@@ -35,6 +35,7 @@ from ui.qt_actions import WorkbenchActions
 from ui.qt_conversation import ConversationPane
 from ui.qt_provider_settings import ProviderSettingsDialog
 from ui.qt_turns import ManualTurns
+from ui.qt_worker_windows import WorkerWindows
 
 
 class QtWorkbench(QMainWindow):
@@ -53,6 +54,7 @@ class QtWorkbench(QMainWindow):
         self.service = self.workspace.conversation
         self.transcript = self.workspace.transcript
         self.turns = ManualTurns(self.service, self.transcript, self.store, self)
+        self.workers = WorkerWindows(self.workspace, self)
         self._closed = False
         self._close_pending = False
         self.setWindowTitle(f"ATTICUS {APP_VERSION} — Multi-Provider Orchestrator")
@@ -63,6 +65,7 @@ class QtWorkbench(QMainWindow):
             "turn.send": self._send,
             "turn.step": lambda: self._run_bridge(self.turns.bridge_step),
             "turn.auto": lambda: self._run_bridge(self.turns.bridge_auto),
+            "worker.launch": self._launch_worker,
             "turn.stop": self.turns.stop, "settings.edit": self._edit_providers,
             "help.about": self._about,
         })
@@ -74,6 +77,9 @@ class QtWorkbench(QMainWindow):
         self.turns.changed.connect(self._render)
         self.turns.status.connect(self.statusBar().showMessage)
         self.turns.busy_changed.connect(self._sync_controls)
+        self.workers.busy_changed.connect(self._sync_controls)
+        self.workers.status.connect(self.statusBar().showMessage)
+        self.workers.changed.connect(self._render)
 
         self._reload_sessions()
         if self.pane.sessions.count():
@@ -92,7 +98,7 @@ class QtWorkbench(QMainWindow):
 
     @property
     def _execution_locked(self) -> bool:
-        return self._close_pending or self.turns.busy
+        return self._close_pending or self.turns.busy or self.workers.busy
 
     def _about(self) -> None:
         QMessageBox.about(self, "About ATTICUS",
@@ -215,19 +221,21 @@ class QtWorkbench(QMainWindow):
 
     def _sync_controls(self) -> None:
         if self._close_pending:
-            if not self.turns.busy:
+            if not self.turns.busy and not self.workers.busy:
                 QTimer.singleShot(0, self.close)
             return
         active = self.service.session_id is not None
-        busy = self.turns.busy
+        busy = self._execution_locked
         self.pane.sessions.setEnabled(not busy)
         self.pane.filter.setEnabled(active)
         self.pane.provider.setEnabled(active and not busy)
         self.pane.composer.setEnabled(active and not busy)
         bridge = self.session_config.turn_policy != TurnPolicy.SINGLE
         auto = self.session_config.turn_policy == TurnPolicy.BRIDGE
-        self.commands.refresh(active=active, busy=busy, provider=self.pane.provider.count() > 0,
-                              bridge=bridge, auto=auto)
+        self.commands.refresh(
+            active=active, main_busy=self.turns.busy, worker_busy=self.workers.busy,
+            provider=self.pane.provider.count() > 0, bridge=bridge, auto=auto,
+        )
         auto_hint = ""
         if active and auto:
             try:
@@ -262,6 +270,14 @@ class QtWorkbench(QMainWindow):
             self.statusBar().showMessage(str(exc))
             return
         self.pane.composer.clear()
+
+    def _launch_worker(self) -> None:
+        if not self.service.session_id or self._execution_locked:
+            return
+        try:
+            self.workers.launch(self.session_config)
+        except (ValueError, RuntimeError, WorkbenchError, sqlite3.Error) as exc:
+            self.statusBar().showMessage(f"Could not launch worker: {exc}")
 
     def _send(self) -> None:
         provider = self.pane.provider.currentData()
@@ -306,7 +322,7 @@ class QtWorkbench(QMainWindow):
             )
 
     def closeEvent(self, event: QCloseEvent) -> None:
-        if self.turns.auto_active:
+        if self.turns.auto_active or self.workers.busy:
             # Keep the store and Qt event loop alive to record the last partial
             # or terminal response before closing the selected session.
             event.ignore()
@@ -314,10 +330,13 @@ class QtWorkbench(QMainWindow):
                 self._close_pending = True
                 self.menuBar().setEnabled(False)
                 self.pane.setEnabled(False)
-                self.turns.stop()
+                if self.turns.auto_active:
+                    self.turns.stop()
+                self.workers.request_shutdown()
             return
         if not self._closed:
             self._closed = True
+            self.workers.request_shutdown()
             self.turns.close()
             self.service.close()
         super().closeEvent(event)
