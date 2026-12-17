@@ -11,16 +11,37 @@ from weakref import WeakValueDictionary
 from core.errors import PersistenceError
 from core.measurements import measured_tokens, valid_cost
 from core.types import ProviderName, Role, Speaker, Turn
-from core.worker_delivery import WorkerDelivery, text_hash
+from core.worker_delivery import WorkerDelivery, WorkerIdentity, text_hash
 
 
 class PendingCharges:
-    """Share the fallback ledger only between live stores for the same local file."""
+    """Keep billing evidence per local file, without retaining jobs or their text."""
 
-    def __init__(self) -> None:
+    def __init__(self, *, file_backed: bool = True) -> None:
+        self._file_backed = file_backed
         self.entries: dict[tuple[str, str, str], dict[str, object]] = {}
+        self.executions: WeakValueDictionary[str, WorkerIdentity] = WeakValueDictionary()
+        self.attempts: dict[tuple[str, str, str], str] = {}
         self.lock = threading.RLock()
         self._retired: set[str] = set()
+
+    def remember(self, key: tuple[str, str, str], state: dict[str, object]) -> None:
+        # No source commitment can be delivered from this ledger. A digest
+        # lets recovery recognize an exact previous commit with a lost reply.
+        billing = dict(state, complete=False, source_sha256=None)
+        if self.entries.setdefault(key, billing) != billing:
+            raise PersistenceError("Conflicting unresolved Worker measurement.")
+        self.attempts.setdefault(key, usage_digest(state))
+        if self._file_backed:
+            with _ledger_lock:
+                _unsettled.add(self)
+
+    def settled(self, key: tuple[str, str, str]) -> None:
+        self.entries.pop(key, None)
+        self.attempts.pop(key, None)
+        if self._file_backed and not self.entries:
+            with _ledger_lock:
+                _unsettled.discard(self)
 
     def clear(self, parent: str) -> None:
         # A history reset forgives an outstanding balance, never the source binding.
@@ -28,7 +49,7 @@ class PendingCharges:
             for key in tuple(self.entries):
                 if key[0] == parent:
                     self._retired.add(key[1])
-                    del self.entries[key]
+                    self.settled(key)
 
     def check_parent(self, parent: str, run: str) -> None:
         if run in self._retired:
@@ -39,11 +60,13 @@ class PendingCharges:
 
 _ledgers: WeakValueDictionary[Path, PendingCharges] = WeakValueDictionary()
 _ledger_lock = threading.Lock()
+# An outstanding bill must survive replacement of the last store in this process.
+_unsettled: set[PendingCharges] = set()
 
 
 def pending_charges(path: Path) -> PendingCharges:
     if str(path) == ":memory:":
-        return PendingCharges()
+        return PendingCharges(file_backed=False)
     with _ledger_lock:
         return _ledgers.setdefault(path.resolve(), PendingCharges())
 
@@ -283,12 +306,15 @@ def pending_states(
     return pending
 
 
-def has_unpriced_history(db: sqlite3.Connection, parent: str) -> bool:
+def has_unpriced_history(
+    db: sqlite3.Connection, parent: str, expected_auto: dict[str, object] | None = None,
+) -> bool:
     """Compare all current confirmed charges with their total in one SQLite read snapshot."""
     floor = 0.0
     total = 0.0
     pending: dict[tuple[str, str], dict[str, object]] = {}
     posted: set[tuple[str, str]] = set()
+    auto: set[str] = set()
     for row in db.execute(
         "SELECT a.action,a.correlation_id,a.worker_id,a.target_id,a.after_state,s.total_cost_usd "
         "FROM audit_log a JOIN sessions s ON s.id=a.session_id "
@@ -305,6 +331,14 @@ def has_unpriced_history(db: sqlite3.Connection, parent: str) -> bool:
             if row["action"] != "worker.pending_usage":
                 floor += cost
             if row["action"] == "bridge_auto.record_turn":
+                validate_usage(state)
+                target = f"{state['run_id']}:{state['turn_number']}"
+                if (target in auto or row["target_id"] != target or row["worker_id"] != state["run_id"]
+                        or row["correlation_id"] != state["run_id"]):
+                    return True
+                auto.add(target)
+                if state == expected_auto:
+                    expected_auto = None
                 continue
             key = (row["correlation_id"], row["target_id"])
             if row["worker_id"] != key[0] or key in posted:
@@ -321,4 +355,5 @@ def has_unpriced_history(db: sqlite3.Connection, parent: str) -> bool:
             return True
     # Other activities can add cost. Allow floating-point roundoff without
     # an absolute allowance that could hide a small charge at a zero balance.
-    return bool(pending) or (total < floor and not math.isclose(total, floor, rel_tol=1e-12))
+    return (expected_auto is not None or bool(pending)
+            or (total < floor and not math.isclose(total, floor, rel_tol=1e-12)))

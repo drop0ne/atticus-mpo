@@ -77,6 +77,9 @@ class WorkerRun:
         reason = self._budget_stop()
         if reason:
             raise ValueError(reason)
+        # Bind before start. A failed ownership read after dispatch cannot
+        # establish which caller actually incurred the measurement.
+        store.bind_worker_execution(self._identity)
 
     @property
     def plan(self) -> WorkerPlan:

@@ -9,6 +9,45 @@ Baseline: v5.1.0b5
 
 ---
 
+## 2026-12-17 — Worker integrity R5, delivery revision 4
+
+MPO-DEV-202 / ORCH-20261203-006, MPO 1.3. The designated coding workspace received direct operator approval for B and C. The packet validated. The review hold applies to [PR #112](https://github.com/drop0ne/atticus-mpo/pull/112). Its prior head `bac1d9e41097705e28262e85142f7e66126d80ee` and the clean worktree matched. Default `release-candidate` remained at `0d83f0b50ed904765c6e582b35889a083fb54261`. PR #111 stays closed. This continues the same 5.1.0b5 candidate.
+
+### Reproduction and correction
+
+The same additional tests ran against the original R5 head and this revision using disposable SQLite files and synthetic responses. The original 127 cases remain unchanged.
+
+| Boundary | Earlier failures | Earlier passes | Corrected passes |
+|---|---:|---:|---:|
+| Worker accounting and ownership | 12 | 6 | 18 |
+| Finite spending and Auto continuation | 13 | 5 | 18 |
+
+**B.** Denying SQLite reads before or after the ownership query, or interrupting owner polling, lost the 20,000 input and zero output token measurement. A fresh finite request passed preflight. A separate direct call could reassign the run and export substitute text. A second writer and denied inserts served as controls.
+
+The headless owner now registers its frozen execution identity before dispatch. Registration refuses existing durable and live run IDs. When reads fail, the original execution can retain billing evidence without granting delivery rights. File-backed unresolved charges survive replacement of stores in the same process. Locked recovery checks durable ownership, sequence, pending records and exact prior commitments. In ten additional polling trials, two retries resulted in one 0.10 charge to the original parent, zero to the other parent, one mocked dispatch and no output. Complete memory loss without a durable write remains unrecoverable.
+
+**C.** After a 0.10 receipt, a temporary trigger reset the stored total to zero. A finite 0.05 limit previously allowed a second mocked call. The owner now checks the expected receipt and aggregate spending before acknowledgement. Missing or conflicting evidence and failed reads stop paid continuation while acknowledging the committed response once. Tests include a mixed local-to-paid rotation, the five finite entry points, clean and reset sessions, local operation and unlimited spending.
+
+### Qualification and limits
+
+Standard x64 CPython 3.15.2, SQLite 3.54.1, Qt offscreen. The 36 new checks and 180 related checks passed together. Unfiltered Linux pytest returned 2,328 passes, 32 skips and 13 Tk setup errors without a display. Ruff and mypy passed. The PR records the final revision, exact commands, exclusions, earlier suites, lifecycle replays, wheel checks and hosted jobs.
+
+```bash
+python -m pytest -q -ra --tb=line tests/test_worker_read_recovery.py tests/test_auto_spending.py
+python -m pytest -q -ra tests/test_worker_read_recovery.py tests/test_auto_spending.py tests/test_auto_persistence.py tests/test_qt_auto_turns.py tests/test_r4_budget.py tests/test_r5_budget.py tests/test_worker_integrity.py
+python -m pytest -q -ra
+python -m ruff check .
+python -m mypy .
+python -m pip check
+python scripts/check_build_version.py 0d83f0b50ed904765c6e582b35889a083fb54261
+```
+
+**Separate Tcl observation.** Forced collection of a synthetic Tcl cycle on a stub Worker thread reproduced the interpreter warning in 5/5 trials. Owner-thread collection produced 0/5. This establishes a mechanism only. The standalone Windows probe compares direct destruction, repeated polling, joined destruction, terminal close and cancellation. It reports thread identities, pending timers, termination and warnings with `-W always`. No production Tk teardown or warning filters changed.
+
+Changed surfaces include the identity and owner binding, store and receipt checks, Qt Auto acknowledgement, tests, Windows diagnostics and these records. The WorkerSession contract, schema 9, version metadata, Tk default, optional Qt path and single native execution slot are unchanged. No live-provider or physical desktop acceptance. Independent review is pending. Withholding merge keeps the protected branch intact. A revert would restore both defects. Preserve receipts and avoid redispatch during reconciliation. Keep MPO-DEV-206 separate.
+
+---
+
 ## 2026-12-17 — Worker integrity R5, corrective prerelease 5.1.0b5
 
 MPO-DEV-202 / ORCH-20261203-006, delivery revision 3, MPO 1.3. The approved packet validated. PR #111 merged as `0d83f0b50ed904765c6e582b35889a083fb54261` on the default `release-candidate`. The tree `568794eec158576a0c23403022673a11b7a69b8c` matched R4. Technical acceptance was withheld. The clean checkout, 71 remote branches and open PR list showed no duplicate R5. The new branch `bugfix/2026-12-15-worker-integrity-r5` advances the application from 5.1.0b4 to 5.1.0b5. The embedded framework, SQLite schema 9, headless WorkerSession, single native slot, Tk default and Qt opt-in remain unchanged.

@@ -38,6 +38,7 @@ from persistence.worker_receipts import (
     has_unpriced_history,
     pending_charges,
     pending_states,
+    usage_digest,
     usage_rows,
     validate_totals,
     validate_usage,
@@ -414,6 +415,21 @@ class SqliteStore:
         row: sqlite3.Row | None = updated.fetchone()
         return row
 
+    def bind_worker_execution(self, owner: WorkerIdentity) -> None:
+        """Register the frozen plan before dispatch, without retaining the Worker."""
+        with self._pending.lock:
+            self._pending.check_parent(owner.parent_id, owner.run_id)
+            if owner.run_id in self._pending.executions or any(k[1] == owner.run_id for k in self._unsaved):
+                raise PersistenceError("Worker execution already owned or awaiting recovery.")
+            # A newly constructed plan must not displace an earlier run, even
+            # if a subsequent read outage would temporarily hide its receipts.
+            if self._db.execute(
+                "SELECT 1 FROM audit_log WHERE correlation_id=? "
+                "AND action IN ('worker.record_usage','worker.pending_usage') LIMIT 1", (owner.run_id,),
+            ).fetchone():
+                raise PersistenceError("Worker execution already has durable accounting evidence.")
+            self._pending.executions[owner.run_id] = owner
+
     def record_worker_usage(
         self, parent_id: str, receipt: TurnUsageReceipt, *, owner: WorkerIdentity | None = None,
         source: str | None = None,
@@ -431,10 +447,15 @@ class SqliteStore:
         elif source is not None:
             raise PersistenceError("Worker response lacks an execution identity.")
         with self._pending.lock:
-            return self._save_worker_usage(parent_id, receipt, state, remember_failure=owner is not None)
+            bound = self._pending.executions.get(run)
+            if bound is not None and owner is not bound:
+                raise PersistenceError("Worker charge does not belong to the active execution.")
+            return self._save_worker_usage(parent_id, receipt, state, remember_failure=owner is not None,
+                                           bound=bound is not None)
 
     def _save_worker_usage(
         self, parent_id: str, receipt: TurnUsageReceipt, state: dict[str, object], *, remember_failure: bool,
+        bound: bool = False,
     ) -> bool:
         run, number = receipt.run_id, receipt.turn_number
         key = (parent_id, run, str(number))
@@ -446,7 +467,10 @@ class SqliteStore:
                 self._pending.check_parent(parent_id, run)
                 rows = usage_rows(db, parent_id, run)
                 if 1 <= number <= len(rows):
-                    if rows[number - 1] != state:
+                    posted = rows[number - 1]
+                    matched_retry = (not remember_failure and self._unsaved.get(key) == state
+                                     and self._pending.attempts.get(key) == usage_digest(posted))
+                    if posted != state and not matched_retry:
                         raise PersistenceError("Conflicting worker receipt for the same operation.")
                     return False
                 if number != len(rows) + 1 or (rows and (
@@ -480,11 +504,9 @@ class SqliteStore:
         except (sqlite3.Error, PersistenceError) as exc:
             if remember_failure and (failure is not None or isinstance(exc, sqlite3.Error)):
                 self._pending.check_parent(parent_id, run)
-                # BEGIN can fail before the ownership check. A busy writer must
-                # never let a competing parent mask a recoverable charge.
-                # A failure during posting already passed the locked checks.
-                # Keep that evidence even if subsequent reads are unavailable.
-                retain = failure is not None
+                # A failed post already passed the locked checks. Earlier faults
+                # require either the pre-dispatch binding or a readable ledger.
+                retain = failure is not None or bound
                 if not retain:
                     try:
                         existing = usage_rows(self._db, parent_id, run)
@@ -493,14 +515,14 @@ class SqliteStore:
                         raise PersistenceError("Could not establish Worker ownership.") from read_error
                     retain = number == len(existing) + 1 and key not in outstanding
                 if retain:
-                    self._unsaved[key] = pending
+                    self._pending.remember(key, state)
                     log.error("Worker accounting recovery is available only in this process.")
             if isinstance(exc, PersistenceError):
                 raise
             raise PersistenceError("Could not record worker usage.", detail=str(exc)) from exc
         if failure is not None:
             raise PersistenceError("Worker charge remains pending.") from failure
-        self._unsaved.pop(key, None)
+        self._pending.settled(key)
         return True
 
     def _post_worker_usage(
@@ -538,7 +560,7 @@ class SqliteStore:
                     cast(float | None, state["cost_usd"]), False,
                 )
                 self._save_worker_usage(parent, receipt, state, remember_failure=False)
-                self._unsaved.pop(key, None)
+                self._pending.settled(key)
 
     def append_worker_handoff(
         self, parent_id: str, run_id: str, handoff_id: str, turn: Turn, *, delivery: WorkerDelivery | None = None,
@@ -548,6 +570,8 @@ class SqliteStore:
             with self._pending.lock, self._db as db:
                 db.execute("BEGIN IMMEDIATE")
                 self._pending.check_parent(parent_id, run_id)
+                if any(k[1] == run_id for k in self._unsaved):
+                    raise PersistenceError("Worker accounting remains unresolved.")
                 pending = check_delivery(db, parent_id, run_id, handoff_id, turn, delivery)
                 if pending is None:
                     return False
@@ -566,13 +590,17 @@ class SqliteStore:
         return True
 
     def has_unpriced_worker_turns(self, session_id: str) -> bool:
+        return self.has_unpriced_auto_turns(session_id)
+
+    def has_unpriced_auto_turns(self, session_id: str, *, expected: AutoTurnReceipt | None = None) -> bool:
         # All paid paths draw from one balance, including posted Auto charges.
         with self._pending.lock:
-            return (any(k[0] == session_id for k in self._unsaved)
-                    or has_unpriced_history(self._db, session_id))
-
-    def has_unpriced_auto_turns(self, session_id: str) -> bool:
-        return self.has_unpriced_worker_turns(session_id)
+            try:
+                return (any(k[0] == session_id for k in self._unsaved)
+                        or has_unpriced_history(self._db, session_id, asdict(expected) if expected else None))
+            except sqlite3.Error:
+                # Denied or interrupted receipt reads cannot clear a spending guard.
+                return True
 
     def load_turns(self, session_id: str, limit: int = MAX_TURNS_IN_MEMORY) -> list[Turn]:
         """

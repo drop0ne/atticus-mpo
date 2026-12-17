@@ -10,7 +10,7 @@ Application build **v5.1.0b5** · SQLite schema **9** · Embedded framework **AT
 
 ## R5 Worker integrity
 
-The local session and its receipts determine Worker ownership and spending. HTTPX byte streams are framed by LF before strict UTF-8 decoding. A failed record cannot authorize a final response. Usage remains independent of output eligibility. A SQLite savepoint preserves the writer lock during failure recovery. The same current-period charge check applies to finite paid dispatch and continuation. Shared in-process evidence is scoped to the resolved database path and lasts only while a store retains it.
+The local session and its receipts determine Worker ownership and spending. HTTPX byte streams are framed by LF before strict UTF-8 decoding. A failed record cannot authorize a final response. Usage remains independent of output eligibility. A SQLite savepoint preserves the writer lock during failure recovery. The same current-period charge check applies to finite paid dispatch and continuation. The original owner binds the execution before dispatch. An unresolved measurement keeps a billing-only record for its resolved database path until settlement or explicit reset, even across store replacement in the same process. It cannot restore output or survive process loss without durable storage. Qt Auto acknowledges a committed response once and checks the expected receipt and current spending before permitting further finite paid work.
 
 The [roadmap](ROADMAP.md) sets a local-first direction. The R4 assessment below describes its original baseline. R5 changes only the five corrective boundaries.
 

@@ -9,8 +9,8 @@ from core.errors import PersistenceError
 from core.events import OUTPUT_CHUNK, TURN_COMPLETED, TURN_STARTED, SessionEvent
 from core.session import WorkerSession
 from core.types import ProviderName
-from persistence.sqlite_store import SqliteStore
-from services.bridge_run import BridgeRunPlan, auto_turn_cost
+from persistence.sqlite_store import AutoTurnReceipt, SqliteStore
+from services.bridge_run import BridgeRunPlan, auto_turn_cost, validate_session_budget
 from services.conversation_service import ConversationService
 from services.transcript_manager import TranscriptManager
 
@@ -126,13 +126,21 @@ class AutoRun:
             )
             raise
         if self.plan.max_spend_usd is not None:
-            session = self.store.get_session(self.plan.session_id)
-            if session is None:
-                raise PersistenceError("Session disappeared after storing Auto response.")
-            if cost is None:
-                stop_reason = "Cannot evaluate session spend after this turn."
-            elif session.total_cost_usd >= self.plan.max_spend_usd:
-                stop_reason = "Session estimated spend limit reached."
+            # The response is committed. A failed check must stop continuation
+            # with a positive save acknowledgement, never replay the write.
+            try:
+                session = self.store.get_session(self.plan.session_id)
+                if session is None:
+                    raise PersistenceError("Session disappeared after storing Auto response.")
+                paid = any(p != ProviderName.OLLAMA for p in self.plan.participants)
+                expected = AutoTurnReceipt(self.worker.session_id, turn.number, turn.provider.value,
+                                           turn.model, in_tokens, out_tokens, cost, complete)
+                unpriced = paid and self.store.has_unpriced_auto_turns(self.plan.session_id, expected=expected)
+                validate_session_budget(session, self.plan.max_spend_usd, cost is None or unpriced)
+            except (PersistenceError, sqlite3.Error):
+                stop_reason = "Cannot verify session spending after saving this turn."
+            except ValueError as exc:
+                stop_reason = str(exc)
         self.worker.acknowledge_turn(
             self.worker.session_id, turn.number, turn.provider.value, saved=True, stop_reason=stop_reason,
         )
