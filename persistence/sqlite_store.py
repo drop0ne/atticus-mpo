@@ -36,6 +36,7 @@ from persistence.migrations import run_migrations
 from persistence.worker_receipts import (
     check_delivery,
     has_unpriced_history,
+    pending_charges,
     pending_states,
     usage_rows,
     validate_totals,
@@ -89,7 +90,8 @@ class SqliteStore:
         self._path = db_path
         self._conn: sqlite3.Connection | None = None
         self._audit: AuditService | None = None
-        self._unsaved: dict[tuple[str, str, str], dict[str, object]] = {}
+        self._pending = pending_charges(db_path)
+        self._unsaved = self._pending.entries
 
     # ─────────────────────────── lifecycle ───────────────────────────────────
 
@@ -306,7 +308,7 @@ class SqliteStore:
                 " total_cost_usd=0.0, total_tts_cost_usd=0.0, total_tts_input_tokens=0,"
                 " updated_at=? WHERE id=?", (_now(), session_id)
             )
-        self._unsaved = {k: v for k, v in self._unsaved.items() if k[0] != session_id}
+        self._pending.clear(session_id)
         log.info("Cleared turns for session %s  %s", session_id, trace_fields())
         self.audit.record(
             action="session.clear_turns",
@@ -428,16 +430,20 @@ class SqliteStore:
             state.update(owner.commitment(source))
         elif source is not None:
             raise PersistenceError("Worker response lacks an execution identity.")
-        return self._save_worker_usage(parent_id, receipt, state, remember_failure=owner is not None)
+        with self._pending.lock:
+            return self._save_worker_usage(parent_id, receipt, state, remember_failure=owner is not None)
 
     def _save_worker_usage(
         self, parent_id: str, receipt: TurnUsageReceipt, state: dict[str, object], *, remember_failure: bool,
     ) -> bool:
         run, number = receipt.run_id, receipt.turn_number
-        attempted = False
+        key = (parent_id, run, str(number))
+        pending = dict(state, complete=False, source_sha256=None)
+        failure: Exception | None = None
         try:
             with self._db as db:
                 db.execute("BEGIN IMMEDIATE")
+                self._pending.check_parent(parent_id, run)
                 rows = usage_rows(db, parent_id, run)
                 if 1 <= number <= len(rows):
                     if rows[number - 1] != state:
@@ -453,73 +459,95 @@ class SqliteStore:
                               (run,)).fetchone():
                     raise PersistenceError("Worker is already finalized.")
                 # An outstanding measurement may be settled only with the same evidence.
-                key = (parent_id, run, str(number))
                 queued = pending_states(db, parent_id, self._unsaved, run=run)
                 if key in queued:
                     # A direct retry of the original completed call is billing-only too.
                     if queued[key] != dict(state, complete=False, source_sha256=None):
                         raise PersistenceError("Conflicting pending Worker charge.")
                     state = queued[key]
-                attempted = True
-                # Reject damage before SQLite can coerce text to zero or offset a negative balance.
-                validate_totals(db.execute(
-                    "SELECT total_tokens,total_input_tokens,total_output_tokens,total_cost_usd FROM sessions WHERE id=?",
-                    (parent_id,),
-                ).fetchone())
-                expected = self._apply_usage_delta(parent_id, receipt)
-                if expected is None:
-                    raise PersistenceError("Worker usage counters were not saved.")
-                validate_totals(expected)
-                write_receipt(db, _now(), parent_id, run, "worker.record_usage", str(number), state)
-                actual = db.execute(
-                    "SELECT total_tokens,total_input_tokens,total_output_tokens,total_cost_usd FROM sessions WHERE id=?",
-                    (parent_id,),
-                ).fetchone()
-                if actual is None:
-                    raise PersistenceError("Worker parent no longer exists.")
-                validate_totals(actual)
-                if actual != expected:
-                    raise PersistenceError("Worker usage totals could not be confirmed.")
+                    remember_failure = False  # Existing evidence already protects this operation.
+                db.execute("SAVEPOINT worker_post")
+                try:
+                    self._post_worker_usage(db, parent_id, receipt, state)
+                except (sqlite3.Error, PersistenceError) as exc:
+                    if not remember_failure:
+                        raise
+                    # Keep the write lock between a failed post and the pending
+                    # record so a second connection cannot claim the run in between.
+                    failure = exc
+                    db.execute("ROLLBACK TO worker_post")
+                    write_receipt(db, _now(), parent_id, run, "worker.pending_usage", key[2], pending)
         except (sqlite3.Error, PersistenceError) as exc:
-            if remember_failure and (attempted or isinstance(exc, sqlite3.Error)):
-                self._retain_failed_usage(parent_id, run, str(number), state)
+            if remember_failure and (failure is not None or isinstance(exc, sqlite3.Error)):
+                self._pending.check_parent(parent_id, run)
+                # BEGIN can fail before the ownership check. A busy writer must
+                # never let a competing parent mask a recoverable charge.
+                # A failure during posting already passed the locked checks.
+                # Keep that evidence even if subsequent reads are unavailable.
+                retain = failure is not None
+                if not retain:
+                    try:
+                        existing = usage_rows(self._db, parent_id, run)
+                        outstanding = pending_states(self._db, parent_id, self._unsaved, run=run)
+                    except sqlite3.Error as read_error:
+                        raise PersistenceError("Could not establish Worker ownership.") from read_error
+                    retain = number == len(existing) + 1 and key not in outstanding
+                if retain:
+                    self._unsaved[key] = pending
+                    log.error("Worker accounting recovery is available only in this process.")
             if isinstance(exc, PersistenceError):
                 raise
             raise PersistenceError("Could not record worker usage.", detail=str(exc)) from exc
+        if failure is not None:
+            raise PersistenceError("Worker charge remains pending.") from failure
         self._unsaved.pop(key, None)
         return True
 
-    def _retain_failed_usage(self, parent: str, run: str, target: str, state: dict[str, object]) -> None:
-        # Never retain the failed response, or authorize a handoff on recovery.
-        pending = dict(state, complete=False, source_sha256=None)
-        try:
-            with self._db as db:
-                db.execute("BEGIN IMMEDIATE")
-                write_receipt(db, _now(), parent, run, "worker.pending_usage", target, pending)
-        except (sqlite3.Error, PersistenceError):
-            self._unsaved[parent, run, target] = pending
-            log.error("Worker accounting recovery is available only in this process.")
+    def _post_worker_usage(
+        self, db: sqlite3.Connection, parent_id: str, receipt: TurnUsageReceipt, state: dict[str, object],
+    ) -> None:
+        # Reject damage before SQLite can coerce text to zero or offset a negative balance.
+        validate_totals(db.execute(
+            "SELECT total_tokens,total_input_tokens,total_output_tokens,total_cost_usd FROM sessions WHERE id=?",
+            (parent_id,),
+        ).fetchone())
+        expected = self._apply_usage_delta(parent_id, receipt)
+        if expected is None:
+            raise PersistenceError("Worker usage counters were not saved.")
+        validate_totals(expected)
+        write_receipt(db, _now(), parent_id, receipt.run_id, "worker.record_usage", str(receipt.turn_number), state)
+        actual = db.execute(
+            "SELECT total_tokens,total_input_tokens,total_output_tokens,total_cost_usd FROM sessions WHERE id=?",
+            (parent_id,),
+        ).fetchone()
+        if actual is None:
+            raise PersistenceError("Worker parent no longer exists.")
+        validate_totals(actual)
+        if actual != expected:
+            raise PersistenceError("Worker usage totals could not be confirmed.")
 
     def retry_worker_usage(self, parent: str) -> None:
         """Retry billing only, without provider dispatch, output delivery or duplicate charges."""
-        pending = pending_states(self._db, parent, self._unsaved)
-        for key, state in pending.items():
-            # pending_states has checked the exact JSON types, binding and delivery prohibition.
-            receipt = TurnUsageReceipt(
-                key[1], cast(int, state["turn_number"]), cast(str, state["provider"]), cast(str, state["model_id"]),
-                cast(int | None, state["input_tokens"]), cast(int | None, state["output_tokens"]),
-                cast(float | None, state["cost_usd"]), False,
-            )
-            self._save_worker_usage(parent, receipt, state, remember_failure=False)
-            self._unsaved.pop(key, None)
+        with self._pending.lock:
+            pending = pending_states(self._db, parent, self._unsaved)
+            for key, state in pending.items():
+                # pending_states has checked the exact JSON types, binding and delivery prohibition.
+                receipt = TurnUsageReceipt(
+                    key[1], cast(int, state["turn_number"]), cast(str, state["provider"]), cast(str, state["model_id"]),
+                    cast(int | None, state["input_tokens"]), cast(int | None, state["output_tokens"]),
+                    cast(float | None, state["cost_usd"]), False,
+                )
+                self._save_worker_usage(parent, receipt, state, remember_failure=False)
+                self._unsaved.pop(key, None)
 
     def append_worker_handoff(
         self, parent_id: str, run_id: str, handoff_id: str, turn: Turn, *, delivery: WorkerDelivery | None = None,
     ) -> bool:
         """Verify the committed source and deliver once under the same write lock."""
         try:
-            with self._db as db:
+            with self._pending.lock, self._db as db:
                 db.execute("BEGIN IMMEDIATE")
+                self._pending.check_parent(parent_id, run_id)
                 pending = check_delivery(db, parent_id, run_id, handoff_id, turn, delivery)
                 if pending is None:
                     return False
@@ -538,15 +566,13 @@ class SqliteStore:
         return True
 
     def has_unpriced_worker_turns(self, session_id: str) -> bool:
-        return self._has_unpriced_turns(session_id, include_auto=False)
+        # All paid paths draw from one balance, including posted Auto charges.
+        with self._pending.lock:
+            return (any(k[0] == session_id for k in self._unsaved)
+                    or has_unpriced_history(self._db, session_id))
 
     def has_unpriced_auto_turns(self, session_id: str) -> bool:
-        """Does the current session total omit an Auto or interactive worker charge?"""
-        return self._has_unpriced_turns(session_id, include_auto=True)
-
-    def _has_unpriced_turns(self, session_id: str, *, include_auto: bool) -> bool:
-        return (any(k[0] == session_id for k in self._unsaved)
-                or has_unpriced_history(self._db, session_id, include_auto=include_auto))
+        return self.has_unpriced_worker_turns(session_id)
 
     def load_turns(self, session_id: str, limit: int = MAX_TURNS_IN_MEMORY) -> list[Turn]:
         """

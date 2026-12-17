@@ -16,6 +16,7 @@ from typing import Any
 
 from core.errors import ProviderAuthError, ProviderError, ProviderRateLimitError
 from core.logging_config import get_logger
+from core.measurements import measured_tokens
 from core.trace_context import trace_fields
 from core.types import ProviderConfig, Turn
 from providers.base import BaseProvider, build_provider_prompt
@@ -200,18 +201,18 @@ class OpenAIBaseProvider(BaseProvider):
             raise _classify(exc) from exc
 
         full: list[str] = []
-        final_tokens = 0
         self._last_input_tokens = None
         self._last_output_tokens = None
         finish_reason: str | None = None
         cancelled = False
         try:
             for chunk in stream:
-                if chunk.usage:
-                    if (outputs := getattr(chunk.usage, "completion_tokens", None)) is not None:
-                        self._last_output_tokens = final_tokens = outputs
-                    if (inputs := getattr(chunk.usage, "prompt_tokens", None)) is not None:
-                        self._last_input_tokens = inputs
+                # Retain each last reliable count, even on a cancellation trailer.
+                usage = getattr(chunk, "usage", None)
+                if (inputs := measured_tokens(getattr(usage, "prompt_tokens", None))) is not None:
+                    self._last_input_tokens = inputs
+                if (outputs := measured_tokens(getattr(usage, "completion_tokens", None))) is not None:
+                    self._last_output_tokens = outputs
                 if stop_event.is_set():
                     log.info("OpenAI stream cancelled by stop_event")
                     cancelled = True
@@ -242,7 +243,7 @@ class OpenAIBaseProvider(BaseProvider):
             raise _classify(exc) from exc
 
         full_text = "".join(full).strip()
-        token_count = final_tokens or max(1, len(full_text) // 4)
+        token_count = self._last_output_tokens if self._last_output_tokens is not None else max(1, len(full_text) // 4)
         self._last_finish_reason = finish_reason
 
         # B4 Hotfix (P2/P3): Log stream completion with full diagnostic detail

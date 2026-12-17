@@ -2,12 +2,50 @@
 from __future__ import annotations
 
 import json
+import math
 import sqlite3
+import threading
+from pathlib import Path
+from weakref import WeakValueDictionary
 
 from core.errors import PersistenceError
 from core.measurements import measured_tokens, valid_cost
 from core.types import ProviderName, Role, Speaker, Turn
 from core.worker_delivery import WorkerDelivery, text_hash
+
+
+class PendingCharges:
+    """Share the fallback ledger only between live stores for the same local file."""
+
+    def __init__(self) -> None:
+        self.entries: dict[tuple[str, str, str], dict[str, object]] = {}
+        self.lock = threading.RLock()
+        self._retired: set[str] = set()
+
+    def clear(self, parent: str) -> None:
+        # A history reset forgives an outstanding balance, never the source binding.
+        with self.lock:
+            for key in tuple(self.entries):
+                if key[0] == parent:
+                    self._retired.add(key[1])
+                    del self.entries[key]
+
+    def check_parent(self, parent: str, run: str) -> None:
+        if run in self._retired:
+            raise PersistenceError("Worker run predates the session reset.")
+        if any(key[1] == run and key[0] != parent for key in self.entries):
+            raise PersistenceError("The pending Worker run belongs to a different parent session.")
+
+
+_ledgers: WeakValueDictionary[Path, PendingCharges] = WeakValueDictionary()
+_ledger_lock = threading.Lock()
+
+
+def pending_charges(path: Path) -> PendingCharges:
+    if str(path) == ":memory:":
+        return PendingCharges()
+    with _ledger_lock:
+        return _ledgers.setdefault(path.resolve(), PendingCharges())
 
 
 def _unique(pairs: list[tuple[str, object]]) -> dict[str, object]:
@@ -71,13 +109,21 @@ def usage_rows(db: sqlite3.Connection, parent: str, run: str) -> list[dict[str, 
     if not db.execute("SELECT 1 FROM sessions WHERE id=?", (parent,)).fetchone():
         raise PersistenceError("The worker's original parent session was removed.")
     rows = db.execute(
-        "SELECT session_id, worker_id, target_id, after_state FROM audit_log "
-        "WHERE correlation_id=? AND action='worker.record_usage' ORDER BY id", (run,),
+        "SELECT action, session_id, worker_id, target_id, after_state, "
+        "id <= COALESCE((SELECT MAX(id) FROM audit_log WHERE action='session.clear_turns' AND target_id=?),0) "
+        "AS retired FROM audit_log WHERE correlation_id=? "
+        "AND action IN ('worker.record_usage','worker.pending_usage') ORDER BY id", (parent, run),
     )
-    result = []
-    for n, row in enumerate(rows, 1):
+    result: list[dict[str, object]] = []
+    for row in rows:
+        # A reset starts a spending period, but never transfers a run identity.
         if row["session_id"] != parent:
             raise PersistenceError("The worker run belongs to a different parent session.")
+        if row["retired"]:
+            raise PersistenceError("Worker run predates the session reset.")
+        if row["action"] == "worker.pending_usage":
+            continue  # A pending charge reserves ownership without authorizing delivery.
+        n = len(result) + 1
         if row["worker_id"] != run or row["target_id"] != str(n):
             raise PersistenceError("Conflicting Worker usage sequence.")
         state = _state(row["after_state"])
@@ -237,21 +283,27 @@ def pending_states(
     return pending
 
 
-def has_unpriced_history(db: sqlite3.Connection, parent: str, *, include_auto: bool) -> bool:
-    """Inspect the current accounting epoch without invoking SQL JSON on damaged evidence."""
+def has_unpriced_history(db: sqlite3.Connection, parent: str) -> bool:
+    """Compare all current confirmed charges with their total in one SQLite read snapshot."""
+    floor = 0.0
+    total = 0.0
     pending: dict[tuple[str, str], dict[str, object]] = {}
     posted: set[tuple[str, str]] = set()
     for row in db.execute(
-        "SELECT action,correlation_id,worker_id,target_id,after_state FROM audit_log "
-        "WHERE session_id=? AND (action IN ('worker.record_usage','worker.pending_usage') "
-        "OR (? AND action='bridge_auto.record_turn')) "
-        "AND id>COALESCE((SELECT MAX(id) FROM audit_log WHERE action='session.clear_turns' AND target_id=?),0) "
-        "ORDER BY id", (parent, include_auto, parent),
+        "SELECT a.action,a.correlation_id,a.worker_id,a.target_id,a.after_state,s.total_cost_usd "
+        "FROM audit_log a JOIN sessions s ON s.id=a.session_id "
+        "WHERE a.session_id=? AND a.action IN ('worker.record_usage','worker.pending_usage','bridge_auto.record_turn') "
+        "AND a.id>COALESCE((SELECT MAX(id) FROM audit_log WHERE action='session.clear_turns' AND target_id=?),0) "
+        "ORDER BY a.id", (parent, parent),
     ):
         try:
             state = _state(row["after_state"])
-            if not valid_cost(state.get("cost_usd")):
+            cost = state.get("cost_usd")
+            total = row["total_cost_usd"]
+            if not valid_cost(total) or not isinstance(cost, (float, int)) or not valid_cost(cost):
                 return True
+            if row["action"] != "worker.pending_usage":
+                floor += cost
             if row["action"] == "bridge_auto.record_turn":
                 continue
             key = (row["correlation_id"], row["target_id"])
@@ -267,4 +319,6 @@ def has_unpriced_history(db: sqlite3.Connection, parent: str, *, include_auto: b
                 posted.add(key)
         except PersistenceError:
             return True
-    return bool(pending)
+    # Other activities can add cost. Allow floating-point roundoff without
+    # an absolute allowance that could hide a small charge at a zero balance.
+    return bool(pending) or (total < floor and not math.isclose(total, floor, rel_tol=1e-12))

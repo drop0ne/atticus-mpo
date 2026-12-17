@@ -1,7 +1,7 @@
-# KNOWN_ISSUES.md — ATTICUS v5.1.0b4
+# KNOWN_ISSUES.md — ATTICUS v5.1.0b5
 
-Updated: 2026-12-15
-Build under verification: v5.1.0b4
+Updated: 2026-12-17
+Build under verification: v5.1.0b5
 
 ---
 
@@ -40,7 +40,10 @@ Build under verification: v5.1.0b4
 
 ## Under Active Verification
 
-- R4 replaces the R3 candidate for review after PR #110 merged. Malformed or contradictory Worker charges and unrepresentable totals block further finite paid use. Recovery never rewrites damaged history. A failed charge can be retried only from trustworthy measurements. Preserve evidence for review if retry fails.
+- **MPO-DEV-206 remains open.** A simulated assistant append failure in ordinary Send and Step left a response visible in memory with usage recorded, but only the draft survived reopening. R5 does not change ordinary response persistence.
+- **MPO-DEV-202 R5 awaits independent review.** PR #111 merged R4 before the additional byte framing, pending ownership, spending, measurement and history findings were resolved. R5 checks these cases against the merged tree. In-memory recovery is limited to live stores in one process when durable writes fail.
+- **Local operation remains a goal.** Check the actual endpoint before sending. A configured Ollama connection can point to another machine.
+- Malformed or contradictory Worker charges and unrepresentable totals block further finite paid use. Recovery never rewrites damaged history. A failed charge can be retried only from trustworthy measurements. Preserve evidence for review if retry fails.
 - R4 limits ordinary exports to eligible content. Visible legacy Tk passages can remain in local exports. Old system labels still need conservative interpretation where receipts are absent. Physical OS clipboard and real provider fidelity remain operator checks.
 
 - **Observability completeness:** Wave 1-3 debug finger expansion covers 24 service/provider/persistence classes. Remaining uncovered: `core/types.py`, `core/session_executor.py`, `providers/base.py`.

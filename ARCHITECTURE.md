@@ -4,9 +4,15 @@
 
 ATTICUS is a governed multi-provider AI orchestrator with two desktop entry paths during the PySide6 migration. The architecture is intentionally layered and flat to keep imports predictable, testing practical, and provider logic separate from UI code.
 
-Application build **v5.1.0b4** · SQLite schema **9** · Embedded framework **ATTICUS v6.4.1-HCII**. The MPO development packet specification remains 1.3.
+Application build **v5.1.0b5** · SQLite schema **9** · Embedded framework **ATTICUS v6.4.1-HCII**. The MPO development packet specification remains 1.3.
 
 ---
+
+## R5 Worker integrity
+
+The local session and its receipts determine Worker ownership and spending. HTTPX byte streams are framed by LF before strict UTF-8 decoding. A failed record cannot authorize a final response. Usage remains independent of output eligibility. A SQLite savepoint preserves the writer lock during failure recovery. The same current-period charge check applies to finite paid dispatch and continuation. Shared in-process evidence is scoped to the resolved database path and lasts only while a store retains it.
+
+The [roadmap](ROADMAP.md) sets a local-first direction. The R4 assessment below describes its original baseline. R5 changes only the five corrective boundaries.
 
 ## R4 architecture assessment
 

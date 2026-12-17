@@ -4,8 +4,56 @@
 
 This file is append-only (new entries at top). It is the project's institutional memory. Every completed sprint, packet, or significant change must be recorded here. See `templates/WORK_LOG_ENTRY_TEMPLATE.md` for the entry format.
 
-Updated: 2026-12-15
-Baseline: v5.1.0b4
+Updated: 2026-12-17
+Baseline: v5.1.0b5
+
+---
+
+## 2026-12-17 — Worker integrity R5, corrective prerelease 5.1.0b5
+
+MPO-DEV-202 / ORCH-20261203-006, delivery revision 3, MPO 1.3. The approved packet validated. PR #111 merged as `0d83f0b50ed904765c6e582b35889a083fb54261` on the default `release-candidate`. The tree `568794eec158576a0c23403022673a11b7a69b8c` matched R4. Technical acceptance was withheld. The clean checkout, 71 remote branches and open PR list showed no duplicate R5. The new branch `bugfix/2026-12-15-worker-integrity-r5` advances the application from 5.1.0b4 to 5.1.0b5. The embedded framework, SQLite schema 9, headless WorkerSession, single native slot, Tk default and Qt opt-in remain unchanged.
+
+### Reproduction matrix
+
+The comparison copy contained all 328 tracked files at the merged base and only the five new test modules. Their bytes matched the candidate tests. Synthetic data, disposable profiles and mocked transports were used. Counts include controls and parameter variations.
+
+| Module after test_r5_ | R4 failed | R4 passed | R5 passed | Evidence |
+|---|---:|---:|---:|---|
+| stream | 14 | 2 | 16 | In-memory HTTPX 0.29.0 responses distinguish corrupt bytes from literal U+FFFD. LF and CRLF frame records across byte splits. U+2028 remains content. An invalid preview followed by a valid stop leaves one incomplete 5/3 charge with no source, import or export. |
+| ownership | 13 | 5 | 18 | Durable and in-memory charges bind the original parent. The prior store accepted a replacement and exported to the second parent. Competing writers, history reset, deletion, reopen and repeat recovery now preserve the boundary. |
+| budget | 9 | 26 | 35 | A recorded 0.10 with a stored zero under a 0.05 limit previously dispatched via Send, Step, Auto, Worker and Resume. All five now refuse before transport. Local, unlimited, other charges, rounding and reset controls pass. |
+| usage | 23 | 11 | 34 | OpenAI and Gemini retain the last trustworthy count on each side. Invalid trailers, zero, missing usage and cancellation are checked after database reopen. Unknown cost stays unknown. |
+| history | 20 | 4 | 24 | Both ambiguous identifier variants were present in mocked requests. Four providers now exclude them in sync and streaming paths, before and after reopen, preserving ordinary topics, user quotations and verified text. These are synthetic compatibility cases. |
+| **Total** | **79** | **48** | **127** | |
+
+### Write and spending boundaries
+
+The protected SQLite changes keep a failed posting and its pending receipt inside one writer transaction using a savepoint. A two-connection probe previously obtained the lock between those operations. Recovery verifies the run owner again, settles only the original charge and creates no delivery authority. A busy writer cannot give another parent a competing fallback. Live stores for one resolved file share in-process pending evidence. That fallback cannot survive process loss when durable writes are unavailable. Explicit history reset starts a new spending period without granting a replacement source.
+
+All finite paid entry points check the same confirmed Worker and Auto charge floor against the current session total. Only posted amounts contribute. Other legitimate costs may increase the total. A relative rounding tolerance of 1e-12 has no absolute allowance at zero. The check neither estimates missing charges nor edits previous balances.
+
+### Local checks
+
+Use the pinned standard x64 CPython 3.15.2 interpreter, a fresh profile and an offline test environment with Qt offscreen. The first command runs against the separate comparison tree. The PR gives the earlier suite commands, exact revision, full results, exclusions, hosted checkout comparison and installation evidence.
+
+```bash
+python -m pytest -q -ra --tb=line tests/test_r5_*.py
+python -m pytest -q -ra tests/test_r5_*.py
+python -m pytest -q -ra tests/test_r4_*.py
+python -m pytest -q -ra tests/test_worker_{integrity,measurements,cloud_usage,stream_usage,discard,history,isolation}.py
+python -m pytest -q -ra tests/test_b2_ollama.py tests/test_b3_ollama_compliance.py tests/test_ollama_packet.py
+python -m pytest -q -ra
+python -m ruff check .
+python -m mypy .
+python -m pip check
+python scripts/check_build_version.py 0d83f0b50ed904765c6e582b35889a083fb54261
+python main.py --version
+git diff --check 0d83f0b50ed904765c6e582b35889a083fb54261 HEAD
+```
+
+On Linux x64, CPython 3.15.2 with SQLite 3.54.1 and Qt bindings 6.12.1, all 127 new cases passed. Full pytest returned 2,292 passes, 32 skips and 13 Tk setup errors without a display. Ruff, mypy (105 sources) and version progression passed. See the PR for the separate offscreen run, preceding suites, lifecycle probes and final hosted results.
+
+R5 remains subject to independent review. The [critical local-first objective](ROADMAP.md#critical-priority--local-first-operation) guides subsequent work. The ordinary Send and Step save defect remains in MPO-DEV-206. No runtime expansion, migration, release or cutover is included. Withholding merge leaves the target unchanged. A later revert would restore the demonstrated R4 failures. Preserve receipts and suspend affected workflows pending correction, without rewriting evidence or repeating requests.
 
 ---
 

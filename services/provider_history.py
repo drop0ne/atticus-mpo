@@ -13,7 +13,10 @@ _WORKER_LABEL = re.compile(
     # Tk uses "[worker:id]" and "[from worker:id]". Quarantine bare and
     # ID-like variants too, but leave ordinary topics such as "[Worker safety]".
     r"^\s*(?:\[from\s+worker\b"
-    r"|\[worker(?:\s*[:\]]|\s[^\]\r\n]*[\d:#=]|\s+[a-f]{8,}\b)"
+    r"|\[worker(?:\s*[:\]]|\s[^\]\r\n]*[\d:#=]|\s+[a-f]{8,}\b"
+    # Alphabetic identifiers can lack digits and a colon. Require a distinct
+    # identifier field or a hyphenated/underscored key, preserving ordinary topics.
+    r"|\s+(?:id[\s_-]|(?:run|task|session)(?:[-_]|\s+id[\s_-])))"
     r"|worker\s+\S+\s*(?:·|\n\s*turn\s+\d+))",
     re.IGNORECASE,
 )

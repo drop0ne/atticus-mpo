@@ -12,7 +12,7 @@ from __future__ import annotations
 
 import json
 import threading
-from collections.abc import Callable
+from collections.abc import Callable, Iterator
 
 import httpx
 
@@ -31,6 +31,30 @@ log = get_logger("ollama_provider")
 # Mid-stream chunk stall should fail faster.
 _DEFAULT_TIMEOUT = 360.0   # seconds — default for connection/model-load + sync
 _STREAM_READ_TIMEOUT = 120.0  # seconds — max wait between stream chunks (hardcoded)
+
+
+def _ndjson_records(response: httpx.Response, stop_event: threading.Event) -> Iterator[bytes]:
+    """Frame decompressed bytes on LF only. UTF-8 characters can span chunks."""
+    if not isinstance(response, httpx.Response) and not hasattr(type(response), "iter_bytes"):
+        # Legacy text-only transports supply one already-framed record per item.
+        # A real HTTPX response always uses bytes, even on decoding failure.
+        for line in response.iter_lines():
+            yield line.encode("utf-8")
+        return
+
+    pending = bytearray()
+    for block in response.iter_bytes():
+        start = 0
+        while (end := block.find(b"\n", start)) >= 0:
+            pending.extend(block[start:end])
+            yield bytes(pending).removesuffix(b"\r")
+            pending.clear()
+            start = end + 1
+        if stop_event.is_set():
+            return
+        pending.extend(block[start:])
+    if pending:
+        yield bytes(pending)
 
 
 def _stream_object(pairs: list[tuple[str, object]]) -> dict[str, object]:
@@ -213,12 +237,15 @@ class OllamaProvider(BaseProvider):
                 "POST", url, json=payload, timeout=timeout,
             ) as resp:
                 resp.raise_for_status()
-                for line in resp.iter_lines():
-                    if not line.strip():
+                for record in _ndjson_records(resp, stop_event):
+                    if not record.strip(b" \t\r"):
                         if stop_event.is_set():
                             break
                         continue
                     try:
+                        # Decode strictly per record. A bad frame poisons completion
+                        # but must not lose a later, independently valid usage frame.
+                        line = record.decode("utf-8")
                         chunk = json.loads(line, object_pairs_hook=_stream_object, parse_constant=_invalid_constant)
                     except (ValueError, RecursionError):
                         chunk = None
