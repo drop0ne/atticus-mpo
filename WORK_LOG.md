@@ -9,6 +9,58 @@ Baseline: v5.1.0b5
 
 ---
 
+## 2026-12-19 — Worker integrity R5, delivery revision 6
+
+MPO-DEV-202 / ORCH-20261203-006 / MPO-TEST-20261215-001. Jake’s direct handoff authorized the designated ChatGPT coding workspace to address M5–M8. The same-platform Manager placed revision 5 on hold. The complete MPO 1.3 packet validated. The workspace verified clean parent `de79e449d59fe826ac98e095fa9fcb3f8ed32e7b` (tree `f5285f6981f89c070e645856a0cdc1bea3505682`) on `bugfix/2026-12-15-worker-integrity-r5` and default `release-candidate` at `0d83f0b50ed904765c6e582b35889a083fb54261`. Continue build 5.1.0b5 on [PR #112](https://github.com/drop0ne/atticus-mpo/pull/112). PR #111 stays closed.
+
+### Reproduction and correction
+
+The workspace reproduced all four findings on unchanged production before editing. The eight diagnostic groups agreed with the Manager observations. Four identical new modules ran on a test-only overlay and the corrected product. All providers were simulated in isolated profiles and disposable stores.
+
+| New test module | Prior failures | Prior passes | Corrected passes |
+|---|---:|---:|---:|
+| test_worker_reset_lifecycle | 16 | 7 | 23 |
+| test_interrupted_reset | 27 | 10 | 37 |
+| test_ordinary_settlement | 15 | 12 | 27 |
+| test_auto_hold | 33 | 24 | 57 |
+| Total | 91 | 53 | 144 |
+
+1. **M5.** Three paused and two in-flight resets lost the second measured charge. Same-parent clears now fail from admission through terminal polling. All five retain both charges and 0.20 after reopening. Coverage includes launch failure, a queued completion, frozen history, discard, same-name peers and a valid reset after terminal billing failure.
+2. **M6.** Interrupting the last SQLite instruction could commit a clear while keeping the old view and unresolved charge. A unique audit marker now proves the outcome. The corrected sweeps exercised 285 memory-only and 209 posted positions. The last in each committed cleanly. Earlier interruptions rolled back. Send, Step and Auto included the old marker only after rollback. Added peer cache, pinned cursor, failed proof, later activity, empty Step and legacy dispatch checks.
+3. **M7.** Four middle interleavings previously overwrote a Worker settlement. All twelve schedules now leave 40,000 input tokens, 0.20 and one Worker receipt. No further request went through at 0.15. The ordinary update applies a delta under local serialization. A real competing connection also demonstrated writer exclusion without waiting for a peer commit while holding a lock.
+4. **M8.** Previously all sixteen fresh finite actions proceeded after the active Auto run detected a contradiction. All sixteen now block, with eight clean over-limit blocks and twelve permitted post-reset starts. A separate digest and ordered receipt check survive reopen without counting usage twice. A failed read alone does not create a permanent hold.
+
+### Qualification and scope
+
+Linux x64 CPython 3.15.2, SQLite 3.54.1, PySide6 6.12.1 offscreen. The new comparison used `python -m pytest -q -ra -vv --tb=line` with the modules above. Unfiltered `python -m pytest -q -ra` returned 2,615 passes, 32 skips and 13 Tk setup errors because the Linux runner had no display. The 19 original modules had 212 passes and the same 13 display errors, then 212 passes with only those 13 deselected. Previous groups passed separately (143, 36, R5 A–E 127, R4 219, R3 179 and Ollama 57). Ruff, strict mypy on 105 sources, pip check, build progression, 5 metadata tests and 9 RSS tests passed. Installer checks had 31 passes and 3 Windows-only skips.
+
+All 358 measured Worker posting interruption positions retained a guard and settled once. The prior count was 354. Reconciled 12 scenarios and 205 mocked bodies in 71 cases, normalizing only the generated Worker identifiers. Headless routing, Qt presentation, double close and the delayed 30-second acknowledgement passed. All 96 fresh-history and 27 continuation decisions matched the catalog oracle. Reading the older revision 4 fixtures retained 20 equality differences in 96 decisions. No historical repair.
+
+The PR records final command lines, Linux exclusions, the exact commit, workflow links and installed-wheel checks. The workspace self-audit retains the hold pending independent Manager replay and eligible approval. Physical Windows acceptance and the separate Tcl investigation remain open. Preserve local project authority and optional external processing. No live providers, merge, release, protection changes or MPO-DEV-206 work. Withhold merge for rollback. A revert would reintroduce the findings. Preserve the database and reconcile locally without resending.
+
+Changes against revision 5 (added, deleted, path).
+
+```text
+11	1	ARCHITECTURE.md
+3	1	KNOWN_ISSUES.md
+2	2	ROADMAP.md
+52	0	WORK_LOG.md
+150	12	persistence/sqlite_store.py
+42	10	persistence/worker_receipts.py
+9	2	services/bridge_run.py
+61	16	services/conversation_service.py
+1	0	services/operator_worker_registry.py
+45	9	services/worker_run.py
+244	0	tests/test_auto_hold.py
+327	0	tests/test_interrupted_reset.py
+229	0	tests/test_ordinary_settlement.py
+273	0	tests/test_worker_reset_lifecycle.py
+59	61	ui/qt_turns.py
+6	3	ui/qt_worker_windows.py
+```
+
+---
+
 ## 2026-12-19 — Worker integrity R5, delivery revision 5
 
 MPO-DEV-202 / ORCH-20261203-006 / MPO-TEST-20261215-001. Jake authorized the designated coding workspace to correct M1–M4. The complete MPO 1.3 packet validated. The same-platform Manager withheld acceptance of revision 4. The workspace verified [PR #112](https://github.com/drop0ne/atticus-mpo/pull/112), branch `bugfix/2026-12-15-worker-integrity-r5`, clean parent `15f32447cd7a3fa2768ab0a4b1d8c448b57959cf` and default `release-candidate` at `0d83f0b50ed904765c6e582b35889a083fb54261`. Build 5.1.0b5 continues on the open PR. PR #111 stays closed.

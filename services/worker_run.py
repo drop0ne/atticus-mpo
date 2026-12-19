@@ -13,6 +13,7 @@ from core.session import SessionState, WorkerSession
 from core.types import ProviderName
 from core.worker_delivery import WorkerDelivery
 from services.bridge_run import auto_turn_cost, validate_paid_budget, validate_session_budget
+from services.provider_history import eligible_history
 
 if TYPE_CHECKING:
     from core.results import MissionResult
@@ -55,7 +56,7 @@ class WorkerRun:
     def __init__(self, plan: WorkerPlan, worker: WorkerSession,
                  service: ConversationService, store: SqliteStore) -> None:
         self._identity = plan.bind(worker)
-        if not service.owns_store(store) or store.get_session(plan.parent_id) is None:
+        if not service.owns_store(store):
             raise PersistenceError("The original Worker parent or store is unavailable.")
         self._plan = plan
         self._worker = worker
@@ -74,12 +75,31 @@ class WorkerRun:
         self._discard = False
         self._success = False
 
-        reason = self._budget_stop()
-        if reason:
-            raise ValueError(reason)
-        # Bind before start. A failed ownership read after dispatch cannot
-        # establish which caller actually incurred the measurement.
-        store.bind_worker_execution(self._identity)
+        # Refuse a reset from admission through the final poll, including
+        # pauses. Registration holds neither a transaction nor a lock open.
+        store.hold_worker(self._identity)
+        try:
+            if store.get_session(plan.parent_id) is None:
+                raise PersistenceError("The original Worker parent or store is unavailable.")
+            seed = worker.seed_turns
+            if seed and store.has_previous_reset(plan.parent_id):
+                # A launch dialog or caller can retain an older frozen plan.
+                # Permit filtered context in order, without reusing a turn.
+                current = iter(eligible_history(store.load_turns(plan.parent_id)))
+                if not all(turn in current for turn in seed):
+                    raise PersistenceError("Worker context is stale after reset. Prepare a fresh plan.")
+            reason = self._budget_stop()
+            if reason:
+                raise ValueError(reason)
+            # Keep the source binding separate from the live reset guard.
+            store.bind_worker_execution(self._identity)
+        except BaseException:
+            try:
+                if worker.state == SessionState.CREATED:
+                    worker.cancel_and_discard()
+            finally:
+                store.release_worker(self._identity)
+            raise
 
     @property
     def plan(self) -> WorkerPlan:
@@ -141,8 +161,21 @@ class WorkerRun:
 
     def discard(self) -> None:
         if self._ended is None and not self._discard:
-            self._discard = True
+            if self.worker.state == SessionState.CREATED:
+                self.abandon_launch()
+            else:
+                self._discard = True
+                self.worker.cancel_and_discard()
+
+    def abandon_launch(self) -> None:
+        """Clean up setup or thread-start failure when no polling loop will run."""
+        if self._ended is None and self.worker.state in (SessionState.CREATED, SessionState.STARTING):
+            # A caller may still hold the underlying session after a failed launch.
             self.worker.cancel_and_discard()
+            self._discard = True
+            self._terminal_state = SessionState.DISCARDED.value
+            self._ended = monotonic()
+            self._store.release_worker(self._identity)
 
     def _handoff(self, delivery: WorkerDelivery) -> bool:
         key, text = delivery.render()
@@ -172,7 +205,10 @@ class WorkerRun:
             # Final status and the event queue are published separately. A final
             # terminal may arrive between the first drain and this result read.
             self._drain()
-            self._reconcile(result)
+            try:
+                self._reconcile(result)
+            finally:
+                self._store.release_worker(self._identity)
 
     def _drain(self) -> None:
         for event in self.worker.drain_events():

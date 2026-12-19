@@ -16,7 +16,17 @@ Finite paid Send, Step, Auto and Worker decisions read the shared pending ledger
 
 Qt Auto keeps an ordered list of immutable usage measurements for the bounded run. Before authorizing another finite paid turn, it compares the entire list with the committed receipts, including global run count, session, actor, target, sequence, provider, model, tokens, cost and completion. A failed comparison stops the run while acknowledging the saved response once. It never resaves or reconstructs a missing receipt.
 
-The [roadmap](ROADMAP.md) sets a local-first direction. The R4 assessment below describes its original baseline. R5 changes only the five corrective boundaries.
+### Reset and settlement boundaries
+
+The same-process ledger for a resolved database path also coordinates active requests by session ID. A Worker acquires reset protection before admission and releases it after terminal polling reconciles the final events. A pause, a queued completion or a pending cancellation still owns the period. A failed launch releases it. A separate identity binding supports later billing and delivery checks. An old seeded plan must still match eligible history after a reset. Native Send, Step and Auto protect the period through finalization. The legacy service protects history capture through provider completion. No file lock or database transaction spans the request.
+
+The existing clear audit row carries a unique attempt ID. If SQLite interrupts COMMIT, the store checks that exact marker in a fresh transaction. A committed reset advances the shared history generation and retires outstanding identities once. A rollback preserves the old period. If the read also fails, the store blocks history use and accounting until it can resolve the original attempt. Services with an older generation reload the bounded durable transcript before using it, including for local or unlimited requests. Recovery never repeats the deletion.
+
+Ordinary native responses use a short same-file critical section for the existing append and usage update. A Worker settlement cannot count a partially posted turn during legacy token backfill. The database adds the ordinary delta to current committed counters, preserving independent charges and speech usage. Assistant append failure handling remains separate.
+
+New Auto saves include a second schema-9 audit record with the receipt row ID and a digest of the measured state. It contains no text or additional charge. Finite paid admission verifies the pair, order and run identity in the current period, including after reopen. A read failure refuses the decision without permanently marking healthy data. A successful explicit clear begins a new period. Historical receipts retain their original checks.
+
+The [roadmap](ROADMAP.md) sets the local-first direction. The R4 assessment below describes its original baseline.
 
 ## R4 architecture assessment
 

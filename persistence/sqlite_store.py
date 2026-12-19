@@ -263,6 +263,7 @@ class SqliteStore:
         total_tts_cost_usd: float = 0.0,
         total_tts_input_tokens: int = 0,
     ) -> None:
+        self.history_epoch(session_id)
         with self._db:
             self._db.execute(
                 "UPDATE sessions SET total_tokens=?, total_input_tokens=?, total_output_tokens=?,"
@@ -307,13 +308,80 @@ class SqliteStore:
             target_id=session_id,
         )
 
+    def _resolve_reset(self, parent: str) -> bool:
+        """Resolve a lost commit reply under the shared file lock, without a second clear."""
+        attempt = self._pending.uncertain.get(parent)
+        if attempt is None:
+            return False
+        try:
+            # Neither an empty transcript nor a previous reset proves this
+            # transaction. Refuse a stale cursor or an uncommitted snapshot.
+            with self._accounting_snapshot() as db:
+                committed = db.execute(
+                    "SELECT 1 FROM audit_log WHERE action='session.clear_turns' "
+                    "AND target_type='session' AND target_id=? AND detail=?",
+                    (parent, attempt),
+                ).fetchone() is not None
+        except PersistenceError as exc:
+            raise PersistenceError(
+                "Session reset outcome is unknown. Restore database access and reload before continuing.",
+            ) from exc
+        if committed:
+            self._pending.clear(parent)
+        del self._pending.uncertain[parent]
+        return committed
+
+    def history_epoch(self, parent: str) -> int:
+        """Local cache generation for this file and parent, shared across store objects."""
+        with self._pending.lock:
+            self._resolve_reset(parent)
+            return self._pending.epochs.get(parent, 0)
+
+    def load_history(self, parent: str) -> tuple[int, list[Turn]]:
+        """Never stamp an old reader's pre-reset snapshot with a new generation."""
+        with self._pending.lock:
+            epoch = self.history_epoch(parent)
+            if epoch:
+                with self._accounting_snapshot():
+                    return epoch, self.load_turns(parent)
+            return epoch, self.load_turns(parent)
+
+    def has_previous_reset(self, parent: str) -> bool:
+        """A frozen Worker plan can outlive every store for the file."""
+        with self._pending.lock, self._accounting_snapshot() as db:
+            return db.execute(
+                "SELECT 1 FROM audit_log WHERE action='session.clear_turns' AND target_id=? LIMIT 1",
+                (parent,),
+            ).fetchone() is not None
+
+    def hold_worker(self, owner: WorkerIdentity) -> None:
+        with self._pending.lock:
+            self._resolve_reset(owner.parent_id)
+            if owner.run_id in self._pending.live:
+                raise PersistenceError("Worker execution already owned.")
+            self._pending.live[owner.run_id] = owner
+
+    def release_worker(self, owner: WorkerIdentity) -> None:
+        with self._pending.lock:
+            if self._pending.live.get(owner.run_id) is owner:
+                del self._pending.live[owner.run_id]
+
     def clear_session_turns(self, session_id: str) -> None:
         # Serialize with posting and settlement. Only forgive the memory ledger
         # after the reset and every retired identity have committed together.
         with self._pending.lock:
+            if session_id in self._pending.uncertain:
+                self._resolve_reset(session_id)
+                raise PersistenceError("Previous reset reconciled. Reload and review before clearing again.")
+            if any(owner.parent_id == session_id for owner in self._pending.live.values()):
+                raise PersistenceError("Cannot reset while a Worker is active. Finish or discard it first.")
+            if session_id in self._pending.manual:
+                raise PersistenceError("Wait for the current request to finish before resetting.")
             runs = {run for parent, run, _ in self._unsaved if parent == session_id}
             if self._db.in_transaction:
                 raise PersistenceError("Cannot reset within another transaction.")
+            attempt = uuid.uuid4().hex
+            committing = False
             try:
                 with self._db as db:
                     db.execute("BEGIN IMMEDIATE")
@@ -328,7 +396,7 @@ class SqliteStore:
                         "SELECT 1 FROM sessions WHERE id=?", (session_id,),
                     ).fetchone():
                         raise PersistenceError("The session reset did not update its parent.")
-                    write_reset(db, _now(), session_id, runs)
+                    write_reset(db, _now(), session_id, runs, attempt)
                     if db.execute(
                         "SELECT 1 FROM turns WHERE session_id=? UNION ALL "
                         "SELECT 1 FROM sessions WHERE id=? AND (total_tokens!=0 OR total_input_tokens!=0 "
@@ -336,7 +404,14 @@ class SqliteStore:
                         "OR total_tts_input_tokens!=0) LIMIT 1", (session_id, session_id),
                     ).fetchone():
                         raise PersistenceError("Session history or totals could not be cleared.")
+                    committing = True
             except sqlite3.Error as exc:
+                # SQLite can report an interruption after the commit is durable.
+                # Leave the guard in place if the follow-up read also fails.
+                if committing:
+                    self._pending.uncertain[session_id] = attempt
+                    if self._resolve_reset(session_id):
+                        return
                 raise PersistenceError("Could not clear session history.", detail=str(exc)) from exc
             self._pending.clear(session_id)
         log.info("Cleared turns for session %s  %s", session_id, trace_fields())
@@ -362,6 +437,7 @@ class SqliteStore:
         )
 
     def append_turn(self, session_id: str, turn: Turn, *, verify_legacy_worker: bool = False) -> None:
+        self.history_epoch(session_id)
         try:
             with self._db:
                 inserted = self._insert_turn(session_id, turn)
@@ -399,12 +475,13 @@ class SqliteStore:
         A response with empty text can still carry billable usage. Schema 9 totals
         accumulate known contributions; the receipt distinguishes absent amounts.
         """
+        self.history_epoch(session_id)
         key = f"{receipt.run_id}:{receipt.turn_number}"
         db = self._db
         try:
             with db:
                 # The update takes the write lock before replay detection.
-                if self._apply_usage_delta(session_id, receipt) is None:
+                if self._apply_usage_delta(session_id, receipt.input_tokens, receipt.output_tokens, receipt.cost_usd) is None:
                     raise PersistenceError("The Bridge Auto session was removed.")
                 if db.execute(
                     "SELECT 1 FROM audit_log WHERE correlation_id=? "
@@ -414,27 +491,83 @@ class SqliteStore:
                     raise PersistenceError("This Bridge Auto turn was already recorded.")
                 if turn is not None:
                     self._insert_turn(session_id, turn)
-                db.execute(
+                state = asdict(receipt)
+                saved = db.execute(
                     "INSERT INTO audit_log (timestamp_utc, correlation_id, session_id, worker_id, actor, "
-                    "action, target_type, target_id, after_state) VALUES (?,?,?,?,?,?,?,?,?)",
+                    "action, target_type, target_id, after_state, detail) VALUES (?,?,?,?,?,?,?,?,?,?)",
                     (_now(), receipt.run_id, session_id, receipt.run_id, "worker",
-                     "bridge_auto.record_turn", "turn", key, json.dumps(asdict(receipt))),
+                     "bridge_auto.record_turn", "turn", key, json.dumps(state), "bridge_auto.commitment"),
                 )
+                if saved.rowcount != 1 or saved.lastrowid is None:
+                    raise PersistenceError("Bridge Auto receipt was not saved.")
+                # Keep the original expectation even if this or an earlier receipt
+                # later disagrees. This record contains no second bill or transcript.
+                write_receipt(db, _now(), session_id, receipt.run_id, "bridge_auto.commitment", key,
+                              {"receipt_id": saved.lastrowid, "sha256": usage_digest(state)})
         except sqlite3.Error as exc:
             raise PersistenceError("Could not save the Bridge Auto response and usage.", detail=str(exc)) from exc
 
-    def _apply_usage_delta(self, session_id: str, receipt: TurnUsageReceipt) -> sqlite3.Row | None:
-        """Within the caller's transaction, backfill legacy totals and apply known usage."""
+    def hold_manual(self, session_id: str) -> None:
+        """Keep the period stable from history capture until request completion."""
+        with self._pending.lock:
+            self._resolve_reset(session_id)
+            if session_id in self._pending.manual:
+                raise ValueError("Wait for the current request to finish.")
+            self._pending.manual.add(session_id)
+
+    def release_manual(self, session_id: str) -> None:
+        with self._pending.lock:
+            self._pending.manual.discard(session_id)
+
+    @contextmanager
+    def manual_usage(
+        self, session_id: str, input_tokens: int, output_tokens: int, cost_usd: float,
+        previous_tokens: int,
+    ) -> Iterator[None]:
+        """Serialize a local append and its usage against same-file Worker settlement.
+
+        Without this lock a Worker could count the just-appended response
+        during legacy token backfill and the ordinary update count it again.
+        The caller retains its existing best-effort assistant append behavior.
+        """
+        with self._pending.lock:
+            self._resolve_reset(session_id)
+            if self.get_session(session_id) is None:
+                raise PersistenceError("The active session was removed.")
+            yield
+            with self._accounting_snapshot() as db:
+                prior = db.execute(
+                    "SELECT total_tokens,total_input_tokens,total_output_tokens,total_cost_usd,"
+                    "total_tts_cost_usd FROM sessions WHERE id=?", (session_id,),
+                ).fetchone()
+                if prior is None:
+                    raise PersistenceError("The active session was removed.")
+                validate_totals(prior)
+                row = self._apply_usage_delta(session_id, input_tokens, output_tokens, cost_usd, previous_tokens)
+                if row is None:
+                    raise PersistenceError("The session usage was not recorded.")
+                validate_totals(row)
+            self.audit.record(
+                action="session.update_usage", target_type="session", target_id=session_id,
+                after_state={**dict(row), "total_cost_usd": round(row["total_cost_usd"], 6),
+                             "total_tts_cost_usd": round(prior["total_tts_cost_usd"], 6)},
+            )
+
+    def _apply_usage_delta(
+        self, session_id: str, input_tokens: int | None, output_tokens: int | None,
+        cost_usd: float | None, previous_tokens: int | None = None,
+    ) -> sqlite3.Row | None:
+        """Use pre-append tokens if the ordinary response is already in turns."""
         updated = self._db.execute(
             "UPDATE sessions SET "
-            "total_tokens=COALESCE(NULLIF(total_tokens,0), "
+            "total_tokens=COALESCE(NULLIF(total_tokens,0), ?, "
             "(SELECT SUM(token_count) FROM turns WHERE session_id=sessions.id),0)+?, "
-            "total_output_tokens=COALESCE(NULLIF(total_output_tokens,0), "
+            "total_output_tokens=COALESCE(NULLIF(total_output_tokens,0), ?, "
             "(SELECT SUM(token_count) FROM turns WHERE session_id=sessions.id),0)+?, "
             "total_input_tokens=total_input_tokens+?, total_cost_usd=add_cost_usd(total_cost_usd,?), "
             "updated_at=? WHERE id=? RETURNING total_tokens,total_input_tokens,total_output_tokens,total_cost_usd",
-            (receipt.output_tokens or 0, receipt.output_tokens or 0, receipt.input_tokens or 0,
-             receipt.cost_usd or 0.0, _now(), session_id),
+            (previous_tokens, output_tokens or 0, previous_tokens, output_tokens or 0,
+             input_tokens or 0, cost_usd or 0.0, _now(), session_id),
         )
         row: sqlite3.Row | None = updated.fetchone()
         return row
@@ -460,6 +593,7 @@ class SqliteStore:
     def bind_worker_execution(self, owner: WorkerIdentity) -> None:
         """Register the frozen plan before dispatch, without retaining the Worker."""
         with self._pending.lock:
+            self._resolve_reset(owner.parent_id)
             self._pending.check_parent(owner.parent_id, owner.run_id)
             if owner.run_id in self._pending.executions or any(k[1] == owner.run_id for k in self._unsaved):
                 raise PersistenceError("Worker execution already owned or awaiting recovery.")
@@ -490,6 +624,7 @@ class SqliteStore:
         elif source is not None:
             raise PersistenceError("Worker response lacks an execution identity.")
         with self._pending.lock:
+            self._resolve_reset(parent_id)
             bound = self._pending.executions.get(run)
             if bound is not None and owner is not bound:
                 raise PersistenceError("Worker charge does not belong to the active execution.")
@@ -576,7 +711,7 @@ class SqliteStore:
             "SELECT total_tokens,total_input_tokens,total_output_tokens,total_cost_usd FROM sessions WHERE id=?",
             (parent_id,),
         ).fetchone())
-        expected = self._apply_usage_delta(parent_id, receipt)
+        expected = self._apply_usage_delta(parent_id, receipt.input_tokens, receipt.output_tokens, receipt.cost_usd)
         if expected is None:
             raise PersistenceError("Worker usage counters were not saved.")
         validate_totals(expected)
@@ -594,6 +729,7 @@ class SqliteStore:
     def retry_worker_usage(self, parent: str) -> None:
         """Retry billing only, without provider dispatch, output delivery or duplicate charges."""
         with self._pending.lock:
+            self._resolve_reset(parent)
             pending = pending_states(self._db, parent, self._unsaved)
             for key, state in pending.items():
                 # pending_states has checked the exact JSON types, binding and delivery prohibition.
@@ -611,6 +747,7 @@ class SqliteStore:
         """Verify the committed source and deliver once under the same write lock."""
         try:
             with self._pending.lock, self._db as db:
+                self._resolve_reset(parent_id)
                 db.execute("BEGIN IMMEDIATE")
                 self._pending.check_parent(parent_id, run_id)
                 if any(k[1] == run_id for k in self._unsaved):
@@ -644,6 +781,7 @@ class SqliteStore:
         """One decision point for pending memory, confirmed charges and stored balance."""
         with self._pending.lock:
             try:
+                self._resolve_reset(session_id)
                 if any(k[0] == session_id for k in self._unsaved):
                     return None
                 with self._accounting_snapshot() as db:

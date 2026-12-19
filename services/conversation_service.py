@@ -92,7 +92,8 @@ class ConversationService:
     def __init__(self, store: SqliteStore) -> None:
         self._store = store
         self._transcript: list[Turn] = []
-        self._lock = threading.Lock()
+        self._lock = threading.RLock()
+        self._history_epoch = 0
         self._session_id: str | None = None
         self._stop_event = threading.Event()
         self._worker: threading.Thread | None = None
@@ -104,8 +105,8 @@ class ConversationService:
         # Dual-bound: DB-side LIMIT (load_turns subquery) returns the
         # newest MAX_TURNS_IN_MEMORY turns; Python-side slice below is
         # belt-and-suspenders (ATTICUS_MPO_KERNEL_STABILIZATION_SPRINT_v1).
-        turns = self._store.load_turns(session_id)
         with self._lock:
+            self._history_epoch, turns = self._store.load_history(session_id)
             self._transcript = turns[-MAX_TRANSCRIPT_MEMORY:]
             self._session_id = session_id
         log.info("Loaded session %s: %d turns  %s", session_id, len(turns), trace_fields())
@@ -115,6 +116,7 @@ class ConversationService:
         sid = self._store.new_session(name, objective, parent_session_id=parent_session_id)
         with self._lock:
             self._transcript = []
+            self._history_epoch = 0
             self._session_id = sid
         log.info("New session created: %s parent=%s  %s", sid, parent_session_id, trace_fields())
         return sid
@@ -124,11 +126,21 @@ class ConversationService:
             sid = self._session_id
             if sid:
                 self._store.clear_session_turns(sid)
+                self._history_epoch = self._store.history_epoch(sid)
             self._transcript = []
         log.info("Transcript cleared for session %s  %s", sid, trace_fields())
 
+    def _sync_history(self) -> None:
+        """Reconcile a peer clear or a previously uncertain commit before using this view."""
+        sid = self._session_id
+        if sid and self._history_epoch != self._store.history_epoch(sid):
+            epoch, turns = self._store.load_history(sid)
+            self._transcript = turns[-MAX_TRANSCRIPT_MEMORY:]
+            self._history_epoch = epoch
+
     def get_transcript(self) -> list[Turn]:
         with self._lock:
+            self._sync_history()
             return list(self._transcript)
 
     @property
@@ -199,6 +211,7 @@ class ConversationService:
         touch Tkinter.
         """
         with self._lock:
+            self._sync_history()
             total = len(self._transcript)
             prefix = min(preserve_prefix_turns, total)
             suffix = min(preserve_suffix_turns, total - prefix)
@@ -231,6 +244,20 @@ class ConversationService:
                 len(new_transcript),
             )
         return True
+
+    def commit_manual_response(
+        self, session_id: str, provider: ProviderName, text: str,
+        input_tokens: int, output_tokens: int, cost_usd: float,
+    ) -> None:
+        """Publish one ordinary completion under the usual service-to-store lock order."""
+        with self._lock:
+            if not session_id or session_id != self._session_id:
+                raise PersistenceError("The selected session changed.")
+            self._sync_history()
+            previous = sum(turn.token_count for turn in self._transcript)
+            with self._store.manual_usage(session_id, input_tokens, output_tokens, cost_usd, previous):
+                if text.strip():
+                    self.finalize_stream_turn(provider, text, output_tokens)
 
     def commit_auto_draft(self, session_id: str, text: str) -> Turn:
         """Publish the draft only after it is durable in the selected session."""
@@ -311,6 +338,7 @@ class ConversationService:
     def _require_auto_session(self, session_id: str) -> None:
         if not session_id or session_id != self._session_id:
             raise PersistenceError("The selected Bridge Auto session changed.")
+        self._sync_history()
 
     def _remember_turn(self, turn: Turn) -> None:
         self._transcript.append(turn)
@@ -319,6 +347,7 @@ class ConversationService:
 
     def _commit_turn(self, turn: Turn) -> None:
         with self._lock:
+            self._sync_history()
             sid = self._session_id
             turn.session_id = sid
             self._remember_turn(turn)
@@ -340,6 +369,7 @@ class ConversationService:
             return starter
         log.debug("next_bridge_provider: starter=%s participants=%d  %s", starter.value, len(active), trace_fields())
         with self._lock:
+            self._sync_history()
             for turn in reversed(self._transcript):
                 if turn.speaker in (Speaker.OPENAI, Speaker.ANTHROPIC, Speaker.GEMINI, Speaker.OLLAMA):
                     current = ProviderName(turn.speaker.value)
@@ -379,20 +409,31 @@ class ConversationService:
             if self._busy:
                 log.warning("request_turn called while busy — ignored")
                 return
-            if (cfg.max_spend_usd is not None and provider != ProviderName.OLLAMA and self._session_id
-                    and self._store.has_unpriced_worker_turns(self._session_id)):
-                raise ValueError("Cannot evaluate this session's spend limit after unpriced Worker usage.")
-            self._busy = True
-            self._stop_event.clear()
-            transcript_snapshot = list(eligible_history(self._transcript))
-
-        self._worker = threading.Thread(
-            target=self._run_turn,
-            args=(provider, cfg, transcript_snapshot, result_queue, orch, background_turn, purpose),
-            daemon=True,
-            name=f"provider-worker-{provider.value}",
-        )
-        self._worker.start()
+            sid = self._session_id
+            if sid:
+                self._store.hold_manual(sid)
+            started = False
+            try:
+                self._sync_history()
+                if (cfg.max_spend_usd is not None and provider != ProviderName.OLLAMA and sid
+                        and self._store.has_unpriced_worker_turns(sid)):
+                    raise ValueError("Cannot evaluate this session's spend limit after unpriced Worker usage.")
+                self._busy = True
+                self._stop_event.clear()
+                transcript_snapshot = list(eligible_history(self._transcript))
+                self._worker = threading.Thread(
+                    target=self._run_turn,
+                    args=(provider, cfg, transcript_snapshot, result_queue, orch, background_turn, purpose, sid),
+                    daemon=True,
+                    name=f"provider-worker-{provider.value}",
+                )
+                self._worker.start()
+                started = True
+            finally:
+                if not started:
+                    self._busy = False
+                    if sid:
+                        self._store.release_manual(sid)
         log.info("Started provider worker for %s (policy=%s, background=%s, purpose=%s)  %s",
                  provider.value, orch.turn_policy.value if orch else "default",
                  background_turn, purpose, trace_fields())
@@ -419,6 +460,7 @@ class ConversationService:
         orch: OrchestratorConfig | None,
         background_turn: bool = False,
         purpose: str = "normal",
+        dispatch_session: str | None = None,
     ) -> None:
         def _put(msg: WorkerMessage) -> None:
             try:
@@ -504,6 +546,8 @@ class ConversationService:
             _put(ErrorMessage(type="error", provider=provider, error=f"Unexpected error: {type(exc).__name__}"))
         finally:
             with self._lock:
+                if dispatch_session:
+                    self._store.release_manual(dispatch_session)
                 self._busy = False
 
     # ─────────────────────────── plugins ──────────────────────────────────
@@ -516,6 +560,7 @@ class ConversationService:
         log.debug("run_plugins: plugins=%s  %s", list(plugin_names), trace_fields())
         last_text = ""
         with self._lock:
+            self._sync_history()
             snapshot = list(eligible_history(self._transcript))
         for turn in reversed(snapshot):
             if turn.speaker in (Speaker.OPENAI, Speaker.ANTHROPIC, Speaker.GEMINI, Speaker.OLLAMA):

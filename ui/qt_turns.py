@@ -3,12 +3,13 @@
 from __future__ import annotations
 
 import sqlite3
+from collections.abc import Iterator
+from contextlib import contextmanager
 
 from PySide6.QtCore import QObject, QTimer, Signal, Slot
 
 from core.errors import PersistenceError
 from core.events import COMPLETED, ERROR_RAISED, OUTPUT_CHUNK, STATUS_CHANGED, TURN_COMPLETED
-from core.measurements import add_cost_usd
 from core.memory_cells import get_registry
 from core.session import SessionState, WorkerSession
 from core.trace_context import bind_trace
@@ -80,6 +81,16 @@ class ManualTurns(QObject):
         finally:
             self._dispatching = False
 
+    @contextmanager
+    def _starting(self, sid: str) -> Iterator[None]:
+        """Protect the selected spend period until startup fails or the run finishes."""
+        self._store.hold_manual(sid)
+        try:
+            yield
+        finally:
+            if self._worker is None:
+                self._store.release_manual(sid)
+
     def _start_auto(self, config: ProgramSettings, text: str) -> None:
         sid = self._svc.session_id
         if sid is None:
@@ -89,8 +100,8 @@ class ManualTurns(QObject):
             raise ValueError("The selected session no longer exists.")
         if self._command(config, text, sid):
             return
-        seed = self._transcript.get_committed_typed_turns()
-        with bind_trace(session_id=sid, actor="operator"):
+        with self._starting(sid), bind_trace(session_id=sid, actor="operator"):
+            seed = self._transcript.get_committed_typed_turns()
             plan = plan_bridge_auto(config, info, seed, text)
             if plan.max_spend_usd is not None and any(p != ProviderName.OLLAMA for p in plan.participants):
                 validate_paid_budget(self._store, sid, plan.max_spend_usd)
@@ -104,9 +115,9 @@ class ManualTurns(QObject):
                 detail = " Draft already saved." if text else ""
                 self.status.emit(f"Could not start Bridge Auto: {exc}.{detail}")
                 return
-        self._worker = worker
-        self._session_id = sid
-        self._auto = AutoRun(plan, worker, self._svc, self._transcript, self._store, self.status.emit)
+            self._worker = worker
+            self._session_id = sid
+            self._auto = AutoRun(plan, worker, self._svc, self._transcript, self._store, self.status.emit)
         self.busy_changed.emit(True)
         self.changed.emit()
         self.status.emit(self._auto.progress(f"Starting with {plan.participants[0].value}."))
@@ -126,32 +137,31 @@ class ManualTurns(QObject):
         info = self._store.get_session(sid) if sid else None
         if info is None:
             raise ValueError("Select or create a session first.")
-        if not text and (provider is not None or not self._transcript.get_committed_typed_turns()):
-            raise ValueError("Enter a message to begin.")
-
         if self._command(config, text, info.id):
             return
 
-        if provider is None:
-            provider = self.next_bridge_provider(config)
-        self._validate(provider, config, info)
-        if text:
-            self._svc.add_user_turn(text)
-        try:
-            with bind_trace(session_id=sid, actor="operator"):
-                seed = self._transcript.get_committed_typed_turns()
-                chunk, profile = manual_turn_mission(provider, config)
-                adapter = build_turn_adapter(provider, config, seed)
-                worker = WorkerSession(chunk, profile, executor=adapter, seed_turns=seed)
-                worker.start()
-        except Exception as exc:  # DEBT-02: worker initialization and thread startup boundary
-            self.changed.emit()
-            self.status.emit(f"Could not start {provider.value}: {exc}")
-            return
-
-        self._session_id = sid
-        self._worker = worker
-        self._provider = provider
+        with self._starting(info.id):
+            if not text and (provider is not None or not self._transcript.get_committed_typed_turns()):
+                raise ValueError("Enter a message to begin.")
+            if provider is None:
+                provider = self.next_bridge_provider(config)
+            self._validate(provider, config, info)
+            if text:
+                self._svc.add_user_turn(text)
+            try:
+                with bind_trace(session_id=sid, actor="operator"):
+                    seed = self._transcript.get_committed_typed_turns()
+                    chunk, profile = manual_turn_mission(provider, config)
+                    adapter = build_turn_adapter(provider, config, seed)
+                    worker = WorkerSession(chunk, profile, executor=adapter, seed_turns=seed)
+                    worker.start()
+            except Exception as exc:  # DEBT-02: worker initialization and thread startup boundary
+                self.changed.emit()
+                self.status.emit(f"Could not start {provider.value}: {exc}")
+                return
+            self._session_id = info.id
+            self._worker = worker
+            self._provider = provider
         self._outcome = "Request finished without a response."
         if config.stream:
             self._transcript.begin_stream(provider)
@@ -268,45 +278,33 @@ class ManualTurns(QObject):
         input_tokens = int(str(payload.get("input_tokens") or 0))
         output_tokens = int(str(payload.get("output_tokens") or 0))
         model = str(payload["model_id"])
-        session = self._store.get_session(sid)
-        if session is None:
-            raise PersistenceError("The active session was removed.")
-        previous_tokens = sum(turn.token_count for turn in self._svc.get_transcript())
+        self._svc.commit_manual_response(
+            sid, provider, text, input_tokens, output_tokens,
+            estimate_turn_cost(provider.value, model, input_tokens, output_tokens),
+        )
         if text.strip():
-            self._svc.finalize_stream_turn(provider, text, output_tokens)
             self._outcome = "Response received."
         if payload.get("complete") is False:
             self._outcome = f"Incomplete response ({payload.get('finish_reason') or 'unknown reason'})."
-        try:
-            balance = add_cost_usd(
-                session.total_cost_usd, estimate_turn_cost(provider.value, model, input_tokens, output_tokens),
-            )
-        except (ValueError, OverflowError) as exc:
-            raise PersistenceError("Invalid session cost.") from exc
-        self._store.update_session_usage(
-            sid,
-            total_tokens=(session.total_tokens or previous_tokens) + output_tokens,
-            total_input_tokens=session.total_input_tokens + input_tokens,
-            total_output_tokens=(session.total_output_tokens or previous_tokens) + output_tokens,
-            total_cost_usd=balance,
-            total_tts_cost_usd=session.total_tts_cost_usd,
-            total_tts_input_tokens=session.total_tts_input_tokens,
-        )
 
     def _finish(self, message: str) -> None:
         self._timer.stop()
-        if self._auto is not None:
-            try:
-                message = self._auto.finish(message)
-            except (PersistenceError, sqlite3.Error, ValueError) as exc:
-                message += f" Could not save the partial response: {exc}"
-            self._auto = None
-        elif self._transcript.is_streaming:
-            if self._transcript.pending_text.strip():
-                self._transcript.finalize_stream(token_count=0)
-                message += " Partial response retained."
-            else:
-                self._transcript.cancel_stream()
+        try:
+            if self._auto is not None:
+                try:
+                    message = self._auto.finish(message)
+                except (PersistenceError, sqlite3.Error, ValueError) as exc:
+                    message += f" Could not save the partial response: {exc}"
+                self._auto = None
+            elif self._transcript.is_streaming:
+                if self._transcript.pending_text.strip():
+                    self._transcript.finalize_stream(token_count=0)
+                    message += " Partial response retained."
+                else:
+                    self._transcript.cancel_stream()
+        finally:
+            if self._session_id is not None:
+                self._store.release_manual(self._session_id)
         self._worker = None
         self._session_id = None
         self._provider = None

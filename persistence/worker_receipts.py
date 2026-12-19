@@ -22,6 +22,12 @@ class PendingCharges:
         self._file_backed = file_backed
         self.entries: dict[tuple[str, str, str], dict[str, object]] = {}
         self.executions: WeakValueDictionary[str, WorkerIdentity] = WeakValueDictionary()
+        # Live dispatch ownership ends at terminal reconciliation. Source
+        # bindings can live longer for an explicit handoff or billing retry.
+        self.live: WeakValueDictionary[str, WorkerIdentity] = WeakValueDictionary()
+        self.manual: set[str] = set()
+        self.uncertain: dict[str, str] = {}
+        self.epochs: dict[str, int] = {}
         self.attempts: dict[tuple[str, str, str], str] = {}
         self.lock = threading.RLock()
         self._retired: set[str] = set()
@@ -47,6 +53,7 @@ class PendingCharges:
     def clear(self, parent: str) -> None:
         # A history reset forgives an outstanding balance, never the source binding.
         with self.lock:
+            self.epochs[parent] = self.epochs.get(parent, 0) + 1
             for key in tuple(self.entries):
                 if key[0] == parent:
                     self._retired.add(key[1])
@@ -72,20 +79,20 @@ def pending_charges(path: Path) -> PendingCharges:
         return _ledgers.setdefault(path.resolve(), PendingCharges())
 
 
-def write_reset(db: sqlite3.Connection, timestamp: str, parent: str, runs: set[str]) -> None:
+def write_reset(db: sqlite3.Connection, timestamp: str, parent: str, runs: set[str], attempt: str) -> None:
     """Commit only identities for memory-only runs, never their source or a new charge."""
     ctx = current_trace()
     markers: list[tuple[str | None, ...]] = [
-        (timestamp, run, parent, run, ctx.actor, "worker.retire", "worker", run)
+        (timestamp, run, parent, run, ctx.actor, "worker.retire", "worker", run, None)
         for run in sorted(runs)
     ]
     markers.append((timestamp, ctx.correlation_id, ctx.session_id, ctx.worker_id, ctx.actor,
-                    "session.clear_turns", "session", parent))
+                    "session.clear_turns", "session", parent, attempt))
     # The reset boundary controls which receipts count. Unlike best-effort
     # telemetry it must be present in the very same transaction as the reset.
     start = db.execute("SELECT COALESCE(MAX(id), 0) FROM audit_log").fetchone()[0]
-    columns = "timestamp_utc, correlation_id, session_id, worker_id, actor, action, target_type, target_id"
-    db.executemany(f"INSERT INTO audit_log ({columns}) VALUES (?,?,?,?,?,?,?,?)", markers)
+    columns = "timestamp_utc, correlation_id, session_id, worker_id, actor, action, target_type, target_id, detail"
+    db.executemany(f"INSERT INTO audit_log ({columns}) VALUES (?,?,?,?,?,?,?,?,?)", markers)
     saved = db.execute(f"SELECT {columns} FROM audit_log WHERE id>? ORDER BY id", (start,))
     if [tuple(row) for row in saved] != markers:
         raise PersistenceError("Session reset or Worker retirement could not be confirmed.")
@@ -331,7 +338,8 @@ def verified_history(
 ) -> Fraction | None:
     """Read the session and current receipts together, including a session with no receipts.
 
-    Only the active Auto run has an independent ordered record of every saved turn.
+    New Auto receipts have a separate commitment to the dispatched measurements.
+    Check both directions, preserving legacy receipts without retroactive commitments.
     Other legitimate activity can increase the balance above the confirmed floor.
     """
     floor = Fraction(0)
@@ -339,6 +347,7 @@ def verified_history(
     pending: dict[tuple[str, str], dict[str, object]] = {}
     posted: set[tuple[str, str]] = set()
     auto: set[str] = set()
+    commitments: dict[tuple[str, str], dict[str, object]] = {}
     run = expected_auto[0]["run_id"] if expected_auto else None
     seen = 0
     # Auto turn identity is global. A duplicate under a different parent
@@ -347,10 +356,19 @@ def verified_history(
         "SELECT COUNT(*) FROM audit_log WHERE correlation_id=? AND action='bridge_auto.record_turn'", (run,),
     ).fetchone()[0] != len(expected_auto):
         return None
+    # A copied receipt on another parent must still fail after the active run ends.
+    if db.execute(
+        "SELECT 1 FROM audit_log c JOIN audit_log r ON r.correlation_id=c.correlation_id "
+        "WHERE c.session_id=? AND c.action='bridge_auto.commitment' "
+        "AND c.id>COALESCE((SELECT MAX(id) FROM audit_log WHERE action='session.clear_turns' AND target_id=?),0) "
+        "AND r.action='bridge_auto.record_turn' AND r.session_id IS NOT c.session_id LIMIT 1",
+        (parent, parent),
+    ).fetchone():
+        return None
     for row in db.execute(
-        "SELECT a.actor,a.action,a.correlation_id,a.worker_id,a.target_type,a.target_id,a.after_state,s.total_cost_usd "
+        "SELECT a.id,a.detail,a.actor,a.action,a.correlation_id,a.worker_id,a.target_type,a.target_id,a.after_state,s.total_cost_usd "
         "FROM sessions s LEFT JOIN audit_log a ON a.session_id=s.id "
-        "AND a.action IN ('worker.record_usage','worker.pending_usage','bridge_auto.record_turn') "
+        "AND a.action IN ('worker.record_usage','worker.pending_usage','bridge_auto.record_turn','bridge_auto.commitment') "
         "AND a.id>COALESCE((SELECT MAX(id) FROM audit_log WHERE action='session.clear_turns' AND target_id=?),0) "
         "WHERE s.id=? ORDER BY a.id", (parent, parent),
     ):
@@ -361,6 +379,12 @@ def verified_history(
         if row["action"] is None:  # LEFT JOIN, no charges in the current period.
             continue
         state = _state(row["after_state"])
+        key = (row["correlation_id"], row["target_id"])
+        if row["action"] == "bridge_auto.commitment":
+            if (row["actor"] != "worker" or row["target_type"] != "turn" or row["worker_id"] != key[0]
+                    or commitments.pop(key, None) != state):
+                return None
+            continue  # Verify only. Never add this record to the spending floor.
         cost = state.get("cost_usd")
         if not valid_cost(cost):
             return None
@@ -375,13 +399,21 @@ def verified_history(
                     or row["correlation_id"] != state["run_id"]):
                 return None
             auto.add(target)
+            if row["detail"] == "bridge_auto.commitment":
+                # A surviving later turn also witnesses its predecessor, even
+                # when both copies of the earlier accounting evidence are gone.
+                number = state["turn_number"]
+                if (row["actor"] != "worker" or row["target_type"] != "turn"
+                        or not isinstance(number, int)
+                        or (number != 1 and f"{key[0]}:{number - 1}" not in auto)):
+                    return None
+                commitments[key] = {"receipt_id": row["id"], "sha256": usage_digest(state)}
             if state["run_id"] == run:
                 if (row["actor"] != "worker" or row["target_type"] != "turn"
                         or seen >= len(expected_auto) or state != expected_auto[seen]):
                     return None
                 seen += 1
             continue
-        key = (row["correlation_id"], row["target_id"])
         if row["worker_id"] != key[0] or key in posted:
             return None
         _check_identity(state, *key)
@@ -392,7 +424,7 @@ def verified_history(
             if key in pending and pending.pop(key) != state:
                 return None
             posted.add(key)
-    if total is None or pending or seen != len(expected_auto):
+    if total is None or pending or commitments or seen != len(expected_auto):
         return None
     # Preserve the existing relative reconciliation tolerance (1e-12).
     # It never discounts either amount when enforcing a spending limit.

@@ -34,6 +34,7 @@ class OperatorWorkerRegistry:
             if not started:
                 self._active = None
                 del self._runs[run_id]
+                run.abandon_launch()
 
     def poll(self) -> tuple[WorkerRun, WorkerSnapshot] | None:
         """Drain the active worker once; release its slot only after reconciliation."""
