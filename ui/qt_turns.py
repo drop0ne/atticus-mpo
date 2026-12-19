@@ -9,7 +9,14 @@ from contextlib import contextmanager
 from PySide6.QtCore import QObject, QTimer, Signal, Slot
 
 from core.errors import PersistenceError
-from core.events import COMPLETED, ERROR_RAISED, OUTPUT_CHUNK, STATUS_CHANGED, TURN_COMPLETED
+from core.events import (
+    COMPLETED,
+    ERROR_RAISED,
+    OUTPUT_CHUNK,
+    STATUS_CHANGED,
+    TURN_COMPLETED,
+    TURN_STARTED,
+)
 from core.memory_cells import get_registry
 from core.session import SessionState, WorkerSession
 from core.trace_context import bind_trace
@@ -23,6 +30,15 @@ from services.manual_turn import build_turn_adapter, eligible_bridge_providers, 
 from services.orchestrator import TurnPolicy
 from services.transcript_manager import TranscriptManager
 from ui.qt_auto_run import AutoRun
+
+
+def _can_still_report_usage(worker: WorkerSession) -> bool:
+    # Snapshot *before* draining. A terminal transition can race with a poll,
+    # but all measurements are enqueued before that transition.
+    return worker.state in (
+        SessionState.STARTING, SessionState.RUNNING, SessionState.INTERRUPT_REQUESTED,
+        SessionState.PAUSED_FOR_OPERATOR, SessionState.RESUMING, SessionState.COMPLETING,
+    )
 
 
 class ManualTurns(QObject):
@@ -103,12 +119,15 @@ class ManualTurns(QObject):
         with self._starting(sid), bind_trace(session_id=sid, actor="operator"):
             seed = self._transcript.get_committed_typed_turns()
             plan = plan_bridge_auto(config, info, seed, text)
-            if plan.max_spend_usd is not None and any(p != ProviderName.OLLAMA for p in plan.participants):
-                validate_paid_budget(self._store, sid, plan.max_spend_usd)
+            limit = plan.max_spend_usd if any(p != ProviderName.OLLAMA for p in plan.participants) else None
+            if limit is not None:
+                validate_paid_budget(self._store, sid, limit)
             if text:
                 seed = (*seed, self._svc.commit_auto_draft(sid, text))
             try:
                 worker = plan.build_worker(seed)
+                if limit is not None:
+                    validate_paid_budget(self._store, sid, limit)
                 worker.start()
             except (RuntimeError, ValueError) as exc:  # Worker configuration and thread startup.
                 self.changed.emit()
@@ -154,6 +173,9 @@ class ManualTurns(QObject):
                     chunk, profile = manual_turn_mission(provider, config)
                     adapter = build_turn_adapter(provider, config, seed)
                     worker = WorkerSession(chunk, profile, executor=adapter, seed_turns=seed)
+                    # A peer can settle while the draft and adapter are prepared.
+                    if config.max_spend_usd is not None and provider != ProviderName.OLLAMA:
+                        validate_paid_budget(self._store, info.id, config.max_spend_usd)
                     worker.start()
             except Exception as exc:  # DEBT-02: worker initialization and thread startup boundary
                 self.changed.emit()
@@ -212,6 +234,20 @@ class ManualTurns(QObject):
         if self._session_id != self._svc.session_id:
             worker.cancel_and_discard()
             self._transcript.cancel_stream()
+            if _can_still_report_usage(worker):
+                return
+            # Never project a stale reply into the newly selected session.
+            try:
+                for event in worker.drain_events():
+                    if event.session_id != worker.session_id:
+                        continue
+                    if self._auto is not None and event.event_type in (TURN_STARTED, TURN_COMPLETED):
+                        self._auto.consume(event)
+                    elif event.event_type == TURN_COMPLETED:
+                        self._commit_result(event.payload, usage_only=True)
+            except (PersistenceError, sqlite3.Error, ValueError) as exc:
+                self._finish(f"Session changed. Could not save the response: {exc}")
+                return
             self._finish("Session changed during the request. Response discarded.")
             return
 
@@ -267,21 +303,28 @@ class ManualTurns(QObject):
         if dirty:
             self.changed.emit()
 
-    def _commit_result(self, payload: dict[str, object]) -> None:
+    def _commit_result(self, payload: dict[str, object], *, usage_only: bool = False) -> None:
         provider, sid = self._provider, self._session_id
         if provider is None or sid is None:
             return
         # TURN_COMPLETED carries the definitive result even when the provider
         # ignored streaming or normalized text after its last delta.
-        self._transcript.cancel_stream()
-        text = str(payload["text"])
         input_tokens = int(str(payload.get("input_tokens") or 0))
         output_tokens = int(str(payload.get("output_tokens") or 0))
         model = str(payload["model_id"])
-        self._svc.commit_manual_response(
-            sid, provider, text, input_tokens, output_tokens,
-            estimate_turn_cost(provider.value, model, input_tokens, output_tokens),
-        )
+        cost = estimate_turn_cost(provider.value, model, input_tokens, output_tokens)
+        if usage_only:
+            with self._store.manual_usage(sid, input_tokens, output_tokens, cost, None):
+                pass
+            return
+        if payload.get("cancelled") or payload.get("error"):
+            # The discarded terminal is accounting evidence only. Let _finish
+            # retain the already displayed preview exactly once.
+            self._svc.commit_manual_response(sid, provider, "", input_tokens, output_tokens, cost)
+            return
+        self._transcript.cancel_stream()
+        text = str(payload["text"])
+        self._svc.commit_manual_response(sid, provider, text, input_tokens, output_tokens, cost)
         if text.strip():
             self._outcome = "Response received."
         if payload.get("complete") is False:
@@ -315,7 +358,9 @@ class ManualTurns(QObject):
     def close(self) -> None:
         if self._worker is not None:
             self._worker.cancel_and_discard()
-            # Process already queued completion and usage before releasing SQLite.
+            # A blocked provider may publish its measurement after Close.
+            # Leave the timer and history guard intact until that terminal drain.
+            pending = _can_still_report_usage(self._worker)
             self._poll()
-            if self.busy:
+            if self.busy and not pending:
                 self._finish("Request stopped while closing.")

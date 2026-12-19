@@ -124,9 +124,20 @@ class AutoRun:
         in_tokens = _tokens(payload.get("input_tokens"))
         out_tokens = None if payload.get("output_tokens_known") is False else _tokens(payload.get("output_tokens"))
         cost = auto_turn_cost(turn.provider, turn.model, in_tokens, out_tokens)
+        receipt = AutoTurnReceipt(
+            self.worker.session_id, turn.number, turn.provider.value,
+            turn.model, in_tokens, out_tokens, cost, complete,
+        )
+        if self.service.session_id != self.plan.session_id:
+            # A changed selection cannot acknowledge or display this turn.
+            # Keep its original parent's billing evidence for recovery.
+            self.store.hold_failed_auto(self.plan.session_id, receipt)
+            self.active = None
+            return
         try:
             self._save(turn, text, in_tokens, out_tokens, cost, complete)
         except (PersistenceError, sqlite3.Error) as exc:
+            self.store.hold_failed_auto(self.plan.session_id, receipt)
             self.worker.acknowledge_turn(
                 self.worker.session_id, turn.number, turn.provider.value, saved=False, stop_reason=str(exc),
             )
@@ -136,10 +147,7 @@ class AutoRun:
             # with a positive save acknowledgement, never replay the write.
             try:
                 if any(p != ProviderName.OLLAMA for p in self.plan.participants):
-                    self._receipts.append(AutoTurnReceipt(
-                        self.worker.session_id, turn.number, turn.provider.value,
-                        turn.model, in_tokens, out_tokens, cost, complete,
-                    ))
+                    self._receipts.append(receipt)
                     validate_paid_budget(self.store, self.plan.session_id, self.plan.max_spend_usd,
                                          expected=tuple(self._receipts))
                 else:

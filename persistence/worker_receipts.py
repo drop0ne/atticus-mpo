@@ -13,6 +13,7 @@ from core.measurements import measured_tokens, valid_cost
 from core.trace_context import current_trace
 from core.types import ProviderName, Role, Speaker, Turn
 from core.worker_delivery import WorkerDelivery, WorkerIdentity, text_hash
+from persistence.response_usage import ResponseCharge
 
 
 class PendingCharges:
@@ -21,6 +22,7 @@ class PendingCharges:
     def __init__(self, *, file_backed: bool = True) -> None:
         self._file_backed = file_backed
         self.entries: dict[tuple[str, str, str], dict[str, object]] = {}
+        self.responses: dict[str, dict[str, ResponseCharge]] = {}
         self.executions: WeakValueDictionary[str, WorkerIdentity] = WeakValueDictionary()
         # Live dispatch ownership ends at terminal reconciliation. Source
         # bindings can live longer for an explicit handoff or billing retry.
@@ -39,6 +41,19 @@ class PendingCharges:
         if self.entries.setdefault(key, billing) != billing:
             raise PersistenceError("Conflicting unresolved Worker measurement.")
         self.attempts.setdefault(key, usage_digest(state))
+        self._retain()
+
+    def remember_response(self, parent: str, charge: ResponseCharge) -> None:
+        self.responses.setdefault(parent, {}).setdefault(charge.key, charge)
+        self._retain()
+
+    def settled_response(self, parent: str, charge: ResponseCharge) -> None:
+        del self.responses[parent][charge.key]
+        if not self.responses[parent]:
+            del self.responses[parent]
+        self._release_if_empty()
+
+    def _retain(self) -> None:
         if self._file_backed:
             with _ledger_lock:
                 _unsettled.add(self)
@@ -46,7 +61,10 @@ class PendingCharges:
     def settled(self, key: tuple[str, str, str]) -> None:
         self.entries.pop(key, None)
         self.attempts.pop(key, None)
-        if self._file_backed and not self.entries:
+        self._release_if_empty()
+
+    def _release_if_empty(self) -> None:
+        if self._file_backed and not self.entries and not self.responses:
             with _ledger_lock:
                 _unsettled.discard(self)
 
@@ -54,6 +72,8 @@ class PendingCharges:
         # A history reset forgives an outstanding balance, never the source binding.
         with self.lock:
             self.epochs[parent] = self.epochs.get(parent, 0) + 1
+            self.responses.pop(parent, None)
+            self._release_if_empty()
             for key in tuple(self.entries):
                 if key[0] == parent:
                     self._retired.add(key[1])
@@ -333,6 +353,40 @@ def pending_states(
     return pending
 
 
+def _session_charge(
+    row: sqlite3.Row, state: dict[str, object], auto: dict[str, str], markers: set[str],
+) -> Fraction | None:
+    """Verify one committed balance update without repricing or counting output."""
+    marker = row["target_id"]
+    if not isinstance(marker, str) or marker in markers or row["target_type"] != "turn":
+        return None
+    markers.add(marker)
+    kind, _, target = marker.partition(":")
+    if not target:
+        return None
+    if kind == "auto":
+        # The balance update witnesses even the last Auto response. If
+        # its receipt pair disappears there is no later turn to do so.
+        if target not in auto or state != {"auto_target": target, "sha256": auto[target]}:
+            return None
+        return Fraction(0)  # Already counted via the Auto receipt.
+    if kind == "recovery" and target in auto:
+        return None
+    # Count ordinary, speech and billing-only deltas so a later request cannot
+    # hide an earlier deficit. Never infer charges from transcript duplicates.
+    if (kind not in ("manual", "recovery", "speech") or set(state) != {"input_tokens", "output_tokens", "cost_usd"}
+            or (kind == "speech" and state["output_tokens"] != 0)
+            or not valid_cost(state["cost_usd"])):
+        return None
+    for count in (state["input_tokens"], state["output_tokens"]):
+        # Local Auto can have known zero cost without reporting token counts.
+        if count is None and kind == "recovery" and state["cost_usd"] == 0:
+            continue
+        if measured_tokens(count) is None:
+            return None
+    return Fraction(str(state["cost_usd"]))
+
+
 def verified_history(
     db: sqlite3.Connection, parent: str, expected_auto: tuple[dict[str, object], ...],
 ) -> Fraction | None:
@@ -346,7 +400,8 @@ def verified_history(
     total: Fraction | None = None
     pending: dict[tuple[str, str], dict[str, object]] = {}
     posted: set[tuple[str, str]] = set()
-    auto: set[str] = set()
+    auto: dict[str, str] = {}
+    usage_targets: set[str] = set()
     commitments: dict[tuple[str, str], dict[str, object]] = {}
     run = expected_auto[0]["run_id"] if expected_auto else None
     seen = 0
@@ -368,7 +423,8 @@ def verified_history(
     for row in db.execute(
         "SELECT a.id,a.detail,a.actor,a.action,a.correlation_id,a.worker_id,a.target_type,a.target_id,a.after_state,s.total_cost_usd "
         "FROM sessions s LEFT JOIN audit_log a ON a.session_id=s.id "
-        "AND a.action IN ('worker.record_usage','worker.pending_usage','bridge_auto.record_turn','bridge_auto.commitment') "
+        "AND a.action IN ('worker.record_usage','worker.pending_usage','bridge_auto.record_turn',"
+        "'bridge_auto.commitment','session.record_usage') "
         "AND a.id>COALESCE((SELECT MAX(id) FROM audit_log WHERE action='session.clear_turns' AND target_id=?),0) "
         "WHERE s.id=? ORDER BY a.id", (parent, parent),
     ):
@@ -385,6 +441,12 @@ def verified_history(
                     or commitments.pop(key, None) != state):
                 return None
             continue  # Verify only. Never add this record to the spending floor.
+        if row["action"] == "session.record_usage":
+            delta = _session_charge(row, state, auto, usage_targets)
+            if delta is None:
+                return None
+            floor += delta
+            continue
         cost = state.get("cost_usd")
         if not valid_cost(cost):
             return None
@@ -395,10 +457,11 @@ def verified_history(
         if row["action"] == "bridge_auto.record_turn":
             validate_usage(state)
             target = f"{state['run_id']}:{state['turn_number']}"
-            if (target in auto or row["target_id"] != target or row["worker_id"] != state["run_id"]
+            if (target in auto or "recovery:" + target in usage_targets
+                    or row["target_id"] != target or row["worker_id"] != state["run_id"]
                     or row["correlation_id"] != state["run_id"]):
                 return None
-            auto.add(target)
+            auto[target] = usage_digest(state)
             if row["detail"] == "bridge_auto.commitment":
                 # A surviving later turn also witnesses its predecessor, even
                 # when both copies of the earlier accounting evidence are gone.
@@ -407,7 +470,7 @@ def verified_history(
                         or not isinstance(number, int)
                         or (number != 1 and f"{key[0]}:{number - 1}" not in auto)):
                     return None
-                commitments[key] = {"receipt_id": row["id"], "sha256": usage_digest(state)}
+                commitments[key] = {"receipt_id": row["id"], "sha256": auto[target]}
             if state["run_id"] == run:
                 if (row["actor"] != "worker" or row["target_type"] != "turn"
                         or seen >= len(expected_auto) or state != expected_auto[seen]):

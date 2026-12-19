@@ -28,6 +28,9 @@ class OperatorWorkerRegistry:
         started = False
         try:
             yield
+            # Setup and an earlier busy-slot refusal can both outlive a
+            # settlement. Recheck on the owner thread, after the last callback.
+            run.check_dispatch()
             run.worker.start()
             started = True
         finally:

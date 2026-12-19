@@ -2,6 +2,7 @@
 from __future__ import annotations
 
 import sqlite3
+import weakref
 from dataclasses import dataclass, replace
 from time import monotonic
 from typing import TYPE_CHECKING
@@ -50,6 +51,33 @@ class WorkerSnapshot:
     can_retry: bool = False
 
 
+class OperatorSession(WorkerSession):
+    """Check a bound plan even when a headless caller starts it directly.
+
+    The check runs on the caller's thread. The worker thread never needs a
+    reference to a store, the registry or a desktop controller.
+    """
+
+    _owner: weakref.ReferenceType[WorkerRun] | None = None
+
+    def bind_launch(self, owner: WorkerRun) -> None:
+        self._owner = weakref.ref(owner)
+
+    def start(self) -> None:
+        owner = self._owner() if self._owner is not None else None
+        if self._owner is not None and owner is None:
+            raise ValueError("Worker launch owner is no longer available.")
+        try:
+            if owner is not None and self.state == SessionState.CREATED and not self._cancel.is_set():
+                owner.check_dispatch()
+            self._owner = None
+            super().start()
+        except BaseException:
+            if owner is not None:
+                owner.abandon_launch()
+            raise
+
+
 class WorkerRun:
     """Poll only on the SQLite owner thread. The worker never owns the store."""
 
@@ -88,11 +116,11 @@ class WorkerRun:
                 current = iter(eligible_history(store.load_turns(plan.parent_id)))
                 if not all(turn in current for turn in seed):
                     raise PersistenceError("Worker context is stale after reset. Prepare a fresh plan.")
-            reason = self._budget_stop()
-            if reason:
-                raise ValueError(reason)
+            self.check_dispatch()
             # Keep the source binding separate from the live reset guard.
             store.bind_worker_execution(self._identity)
+            if isinstance(worker, OperatorSession):
+                worker.bind_launch(self)
         except BaseException:
             try:
                 if worker.state == SessionState.CREATED:
@@ -145,12 +173,18 @@ class WorkerRun:
             return str(exc)
         return ""
 
-    def resume(self, instruction: str) -> None:
-        if not self.snapshot().can_resume or not instruction.strip():
-            raise ValueError("Enter an instruction while the worker is paused.")
+    def check_dispatch(self) -> None:
+        """A prepared plan holds the period open, never a spending allowance."""
+        if self._ended is not None:
+            raise ValueError("This Worker has already ended.")
         reason = self._budget_stop()
         if reason:
             raise ValueError(reason)
+
+    def resume(self, instruction: str) -> None:
+        if not self.snapshot().can_resume or not instruction.strip():
+            raise ValueError("Enter an instruction while the worker is paused.")
+        self.check_dispatch()
         self.worker.send_instruction(instruction.strip())
         self._instructions.append(instruction.strip())
 
@@ -310,7 +344,9 @@ class WorkerRun:
             try:
                 self._store.retry_worker_usage(self._identity.parent_id)
             except (PersistenceError, sqlite3.Error, ValueError):
-                self._error += " Worker usage is unresolved. Paid requests under a finite limit are blocked."
+                # A peer can already have settled the bill while our store
+                # remains unavailable. Report only what this owner verified.
+                self._error += " Could not confirm Worker billing here. Finite paid requests require verified usage."
         if self._discard or result.discarded or not result.success or self._error:
             return
         if self._active or not self._responses or not all(r.complete and r.usage_saved for r in self._responses):

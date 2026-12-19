@@ -30,6 +30,7 @@ from __future__ import annotations
 import contextlib
 import json
 import logging
+import sqlite3
 import threading
 import tkinter as tk
 import uuid as _uuid
@@ -84,12 +85,12 @@ from persistence.path_migration import ensure_atticus_dir
 from persistence.sqlite_store import SqliteStore
 from plugins.registry import list_plugin_infos
 from providers.model_catalog import CatalogResult, ModelCatalogService, ModelOption
+from services.bridge_run import validate_paid_budget
 from services.command_dispatch import dispatch as dispatch_command
 from services.command_dispatch import is_command
 from services.conversation_service import ConversationService
-from services.cost_service import CostService
+from services.cost_service import CostService, estimate_turn_cost
 from services.formatting import exportable_turns, format_turn_header
-from services.loop_engine import TurnMetrics
 from services.manual_turn import build_turn_adapter, manual_turn_mission
 from services.orchestrator import TURN_POLICY_DESCRIPTIONS, TurnPolicy
 from services.provider_history import eligible_history
@@ -220,6 +221,9 @@ class DualLLMWorkbench(tk.Tk):
         # R2D: Worker registry (replaces singular _worker_window)
         self._worker_registry: dict[str, _WorkerEntry] = {}
         self._active_session: WorkerSession | None = None  # headless session for manual sends
+        self._request_guard: contextlib.ExitStack | None = None
+        self._request_parent: str | None = None
+        self._shutdown_pending = False
         self._session_poll_job: str | None = None
         # R1B: Debounced config save
         self._save_debounce_job: str | None = None
@@ -318,14 +322,20 @@ class DualLLMWorkbench(tk.Tk):
         log.exception("Tkinter callback exception", exc_info=(exc, val, tb))  # type: ignore[arg-type]
 
     def _shutdown(self) -> None:
+        active = getattr(self, "_active_session", None)
+        if active is not None:
+            # Keep Tk polling and SQLite alive without waiting on the provider
+            # from the event loop. A second Close has no additional effect.
+            if not getattr(self, "_shutdown_pending", False):
+                self._shutdown_pending = True
+                active.cancel_and_discard()
+                self._set_status("Stopping the current request before closing…")
+            return
         log.info("Shutdown initiated")
         self._shutdown_flag = True
         # R1B: Flush any pending debounced config save
         with contextlib.suppress(Exception):  # shutdown safety-net
             self._flush_pending_save()
-        # Persist session cost state
-        with contextlib.suppress(Exception):  # shutdown safety-net — must not prevent window close
-            self._persist_session_usage()
         # Log window cleanup
         log_refresh_job = getattr(self, "_log_refresh_job", None)
         if log_refresh_job is not None:
@@ -345,11 +355,6 @@ class DualLLMWorkbench(tk.Tk):
                 self._tts_service.shutdown()
             except Exception as exc:  # TTS backend teardown — can raise arbitrary SDK errors
                 log.warning("TTS shutdown error: %s", exc)
-        # Cancel active manual-send session
-        if self._active_session is not None:
-            with contextlib.suppress(Exception):  # shutdown safety-net — daemon thread may already be dead
-                self._active_session.cancel_and_discard()
-            self._active_session = None
         # Cancel all worker-registry sessions
         for _entry in list(self._worker_registry.values()):
             with contextlib.suppress(Exception):  # shutdown safety-net
@@ -1275,7 +1280,7 @@ class DualLLMWorkbench(tk.Tk):
     def _update_token_label(self) -> None:
         self.token_label.config(text=f"tokens: {self._vm.total_tokens:,}")
 
-    def _restore_cost_state(self) -> None:
+    def _restore_cost_state(self, *, clear_last: bool = True) -> None:
         self._cost_service.restore(
             total_input_tokens=self._vm.total_input_tokens,
             total_output_tokens=self._vm.total_output_tokens,
@@ -1283,20 +1288,30 @@ class DualLLMWorkbench(tk.Tk):
         )
         self._cost_service.total_tts_cost_usd = self._vm.total_tts_cost_usd
         self._cost_service.total_tts_input_tokens = self._vm.total_tts_input_tokens
-        self._last_turn_cost_usd = 0.0
+        if clear_last:
+            self._last_turn_cost_usd = 0.0
 
-    def _persist_session_usage(self) -> None:
-        if not self._svc.session_id:
-            return
-        self._store.update_session_usage(
-            self._svc.session_id,
-            total_tokens=self._vm.total_tokens,
-            total_input_tokens=self._vm.total_input_tokens,
-            total_output_tokens=self._vm.total_output_tokens,
-            total_cost_usd=self._cost_service.grand_total_cost_usd,
-            total_tts_cost_usd=self._cost_service.total_tts_cost_usd,
-            total_tts_input_tokens=self._cost_service.total_tts_input_tokens,
-        )
+    def _persist_session_usage(
+        self, inputs: int, outputs: int, cost: float,
+    ) -> contextlib.AbstractContextManager[None]:
+        """Post one delta. Never flush a stale view-model total on Stop or Close."""
+        sid = self._request_parent
+        if not sid:
+            raise PersistenceError("Missing request owner.")
+        if sid != self._svc.session_id:
+            return self._store.manual_usage(sid, inputs, outputs, cost, None)
+        return self._svc.ordinary_usage(sid, inputs, outputs, cost)
+
+    def _refresh_stored_usage(self, info: SessionInfo) -> None:
+        """Display the latest committed counters, including independent settlements."""
+        self._vm.total_tokens = info.total_tokens
+        self._vm.total_input_tokens = info.total_input_tokens
+        self._vm.total_output_tokens = info.total_output_tokens
+        self._vm.total_cost_usd = info.total_cost_usd
+        self._vm.total_tts_cost_usd = info.total_tts_cost_usd
+        self._vm.total_tts_input_tokens = info.total_tts_input_tokens
+        self._restore_cost_state(clear_last=False)
+        self._refresh_cost_dashboard()
 
     def _refresh_cost_dashboard(self) -> None:
         tts_cost = self._cost_service.total_tts_cost_usd
@@ -1306,16 +1321,6 @@ class DualLLMWorkbench(tk.Tk):
         self.cost_last_turn_var.set(f"Last: ${self._last_turn_cost_usd:,.4f}")
         self.cost_input_var.set(f"in: {self._vm.total_input_tokens:,}")
         self.cost_output_var.set(f"out: {self._vm.total_output_tokens:,}")
-
-    def _apply_cost_metrics(self, provider: ProviderName, model_id: str, metrics: TurnMetrics) -> float:
-        turn_cost = self._cost_service.add_turn_metrics(provider.value, model_id, metrics)
-        self._last_turn_cost_usd = turn_cost
-        self._vm.total_input_tokens = self._cost_service.total_input_tokens
-        self._vm.total_output_tokens = self._cost_service.total_output_tokens
-        self._vm.total_cost_usd = self._cost_service.grand_total_cost_usd
-        self._persist_session_usage()
-        self._refresh_cost_dashboard()
-        return turn_cost
 
     def _sync_stop_button(self) -> None:
         state = tk.NORMAL if self._vm.request_in_flight else tk.DISABLED
@@ -1472,6 +1477,8 @@ class DualLLMWorkbench(tk.Tk):
         self,
         session: WorkerSession,
         *,
+        guard: contextlib.ExitStack,
+        parent_id: str,
         run_state: AppRunState,
         run_mode: str,
         status_text: str,
@@ -1485,14 +1492,22 @@ class DualLLMWorkbench(tk.Tk):
         begins the poll loop.
         """
         self._set_run_state(run_state)
-        self._active_session = session
         self._last_run_mode = run_mode
-
-        if stream_provider is not None:
-            self._transcript_mgr.begin_stream(stream_provider)
-            self._render_active_tail()
-
-        session.start()
+        try:
+            if stream_provider is not None:
+                self._transcript_mgr.begin_stream(stream_provider)
+                self._render_active_tail()
+            if parent_id != self._svc.session_id:
+                raise PersistenceError("The selected session changed during startup.")
+            session.start()
+        except (PersistenceError, ValueError, RuntimeError, tk.TclError):
+            self._transcript_mgr.cancel_stream()
+            self._vm.mark_idle()
+            self._set_run_state(AppRunState.IDLE)
+            raise
+        self._request_parent = parent_id
+        self._request_guard = guard.pop_all()
+        self._active_session = session
         self._poll_active_session()
 
     def _start_session_send(self, provider: ProviderName, cfg: ProgramSettings) -> None:
@@ -1511,7 +1526,8 @@ class DualLLMWorkbench(tk.Tk):
         """
         # Trace context for this send — captured by WorkerSession.start()
         # and propagated to the daemon thread.
-        with bind_trace(session_id=self._svc.session_id, actor="operator"):
+        with contextlib.ExitStack() as guard, bind_trace(session_id=self._svc.session_id, actor="operator"):
+            parent_id = guard.enter_context(self._svc.hold_request())
             chunk, profile = manual_turn_mission(provider, cfg)
 
             # Typed seed from committed history — preserves speaker
@@ -1528,7 +1544,7 @@ class DualLLMWorkbench(tk.Tk):
             self._set_status(f"Sending to {provider.value}…")
 
             self._launch_headless_session(
-                session,
+                session, guard=guard, parent_id=parent_id,
                 run_state=AppRunState.WORKER_RUNNING,
                 run_mode="manual_provider",
                 status_text=f"Sending to {provider.value}…",
@@ -1546,8 +1562,14 @@ class DualLLMWorkbench(tk.Tk):
             return
 
         session = self._active_session
+        # Read readiness before draining. A completion published concurrently
+        # with this drain must get another poll before we release its history.
+        terminal = session.state in _TERMINAL_STATES and session.get_result() is not None
         events = session.drain_events()
         terminal_handled = False
+        if self._request_parent != self._svc.session_id:
+            session.cancel_and_discard()
+            self._transcript_mgr.cancel_stream()
         # Epoch snapshot: detect if another handler already finalized the
         # stream during this poll cycle (prevents double-commit).
         _epoch_at_poll_start = self._transcript_mgr.stream_epoch
@@ -1569,66 +1591,35 @@ class DualLLMWorkbench(tk.Tk):
                 provider_str = str(event.payload.get("provider", ""))
                 model_id = str(event.payload.get("model_id", ""))
                 _raw_out = event.payload.get("output_tokens", 0)
-                output_tokens = int(str(_raw_out))
+                output_tokens = int(str(_raw_out or 0))
                 _raw_in = event.payload.get("input_tokens")
                 input_tok_val = int(str(_raw_in)) if _raw_in is not None else None
                 turn_num = int(str(event.payload.get("turn_number", 0)))
 
-                if text.strip():
-                    try:
-                        provider_name = ProviderName(provider_str)
-                    except ValueError:
-                        provider_name = ProviderName.OPENAI
-
-                    # Commit the turn — route through TranscriptManager
-                    # if a pending stream is active, otherwise fall through
-                    # to ConversationService directly (non-streamed turns).
-                    _epoch_now = self._transcript_mgr.stream_epoch
-                    if self._transcript_mgr.is_streaming:
-                        self._transcript_mgr.finalize_stream(output_tokens)
-                    elif _epoch_now == _epoch_at_poll_start:
-                        # No stream state change this cycle — safe direct commit
-                        self._svc.finalize_stream_turn(provider_name, text, output_tokens)
-                    else:
-                        # Stream already finalized by another handler (e.g.
-                        # COMPLETED/_finish_session_send) — skip to prevent
-                        # double-commit duplication artifact.
-                        log.info(
-                            "TURN_COMPLETED: skipping commit — stream already "
-                            "finalized (epoch %d→%d, provider=%s, turn=%d)",
-                            _epoch_at_poll_start, _epoch_now,
-                            provider_str, turn_num,
-                        )
-
-                    # Cost tracking
-                    turn_cost = self._apply_cost_metrics(
-                        provider_name,
-                        model_id,
-                        TurnMetrics(
-                            provider=provider_name.value,
-                            turn_number=turn_num,
-                            success=True,
-                            latency_ms=0,
-                            token_count=output_tokens,
-                            estimated_cost_usd=None,
-                            input_tokens=input_tok_val,
-                            output_tokens=output_tokens,
-                            model_id=model_id,
-                        ),
-                    )
-
-                    # D132 Part 2: Flush cost to DB after each turn
-                    self._persist_session_usage()
-
+                provider_name = ProviderName(provider_str)
+                turn_cost = estimate_turn_cost(provider_str, model_id, input_tok_val or 0, output_tokens)
+                publish = (self._request_parent == self._svc.session_id and text.strip()
+                           and not event.payload.get("cancelled") and not event.payload.get("error"))
+                try:
+                    with self._persist_session_usage(input_tok_val or 0, output_tokens, turn_cost):
+                        if publish:
+                            if self._transcript_mgr.is_streaming:
+                                self._transcript_mgr.finalize_stream(output_tokens)
+                            elif self._transcript_mgr.stream_epoch == _epoch_at_poll_start:
+                                self._svc.finalize_stream_turn(provider_name, text, output_tokens)
+                    # Re-read the ledger, including independent Worker posts.
+                    info = self._store.get_session(self._svc.session_id) if self._svc.session_id else None
+                    if info is not None:
+                        self._last_turn_cost_usd = turn_cost
+                        self._refresh_stored_usage(info)
                     self.last_metrics_var.set(
                         f"turn {turn_num} {provider_name.value} · {output_tokens} tok · ${turn_cost:.4f}",
                     )
                     self._render_transcript()
-
-                    log.info(
-                        "TURN_COMMITTED: session_id=%s provider=%s turn=%d tokens=%d",
-                        self._svc.session_id, provider_name.value, turn_num, output_tokens,
-                    )
+                except (PersistenceError, sqlite3.Error) as exc:
+                    session.cancel_and_discard()
+                    log.warning("Request usage could not be verified: %s", exc)
+                    self._set_status(f"Could not verify request usage: {exc}")
 
             elif etype == COMPLETED:
                 terminal_handled = True
@@ -1655,19 +1646,17 @@ class DualLLMWorkbench(tk.Tk):
                         self._svc.session_id, turns_completed, total_out,
                     )
 
-                self._persist_session_usage()
                 self._finish_session_send()
 
             elif etype == ERROR_RAISED:
                 terminal_handled = True
                 error = str(event.payload.get("error", "Unknown error"))
-                self._persist_session_usage()
                 self._finish_session_send()
-                messagebox.showerror("Provider error", error)
+                if not self._shutdown_flag:
+                    messagebox.showerror("Provider error", error)
 
         # Terminal state without explicit event (defensive)
-        if session.state in _TERMINAL_STATES and not terminal_handled:
-            self._persist_session_usage()
+        if terminal and not terminal_handled:
             # P2 fallback: session reached a terminal state without an
             # explicit COMPLETED/ERROR_RAISED event.  This is a lifecycle
             # anomaly — log at WARNING so it is visible in diagnostics.
@@ -1731,8 +1720,18 @@ class DualLLMWorkbench(tk.Tk):
             self.after_cancel(self._session_poll_job)
             self._session_poll_job = None
         self._active_session = None
-        self._set_run_state(AppRunState.IDLE)
+        guard, self._request_guard = self._request_guard, None
+        self._request_parent = None
+        try:
+            self._finish_session_view()
+        finally:
+            if guard is not None:
+                guard.close()
+            if getattr(self, "_shutdown_pending", False):
+                self._shutdown()
 
+    def _finish_session_view(self) -> None:
+        self._set_run_state(AppRunState.IDLE)
         # A1.4 + B4 Hotfix (P0/P1): Clean up pending stream state.
         # If a pending stream has non-empty text, finalize it so partial
         # content is preserved.  If empty, cancel to prevent ghost entries.
@@ -1750,18 +1749,8 @@ class DualLLMWorkbench(tk.Tk):
 
         self._render_transcript()
         self._update_token_label()
-        # ORCH-20260409-004 (Phase 4): clear stale "Requesting {provider}…"
-        # state unconditionally before status restoration.  mark_idle()
-        # clears request_in_flight / stop_requested and resets the
-        # "Requesting …" status string to "Idle" if still present.  This
-        # ensures the no-loaded-session path lands on "Idle" instead of
-        # retaining the stale request string, and the loaded-session path
-        # below still wins because on_session_loaded() overwrites status
-        # with "Loaded: {name} …" after mark_idle() runs.
+        # Clear request status before displaying the loaded-session status.
         self._vm.mark_idle()
-        # BUG-001 fix: re-sync VM status from persisted session state so
-        # the final status string reflects the actual committed turn count
-        # rather than stale on_provider_success() output.
         sid = self._svc.session_id
         if sid:
             session = self._store.get_session(sid)
@@ -1811,9 +1800,12 @@ class DualLLMWorkbench(tk.Tk):
                 return False
         else:
             sid = self._svc.session_id
-            if cfg.max_spend_usd is not None and sid and self._store.has_unpriced_worker_turns(sid):
-                messagebox.showwarning("Spend limit", "Cannot evaluate this session's spend limit after unpriced Worker usage.")
-                return False
+            if cfg.max_spend_usd is not None and sid:
+                try:
+                    validate_paid_budget(self._store, sid, cfg.max_spend_usd)
+                except (ValueError, PersistenceError, sqlite3.Error) as exc:
+                    messagebox.showwarning("Spend limit", str(exc))
+                    return False
             key = cfg.key_for(provider)
             if not key:
                 messagebox.showwarning("Missing key", f"Enter the {provider.value} API key.")
@@ -2473,34 +2465,36 @@ class DualLLMWorkbench(tk.Tk):
             },
         )
 
-        # Typed seed from committed history — preserves per-turn speaker
-        # identity across providers on the Bridge Auto continuity seam
-        # (ORCH-20260410-008, extends ORCH-20260409-001).
-        seed_turns = self._transcript_mgr.get_committed_typed_turns()
+        with contextlib.ExitStack() as guard:
+            parent_id = guard.enter_context(self._svc.hold_request())
+            # Typed seed from committed history — preserves per-turn speaker
+            # identity across providers on the Bridge Auto continuity seam
+            # (ORCH-20260410-008, extends ORCH-20260409-001).
+            seed_turns = self._transcript_mgr.get_committed_typed_turns()
 
-        # Executor factory delegates to _build_adapter (ORCH-20260411-012).
-        cfg_snapshot = cfg
+            # Executor factory delegates to _build_adapter (ORCH-20260411-012).
+            cfg_snapshot = cfg
 
-        def _make_executor(provider_name_str: str) -> ProviderTurnAdapter:
-            pn = ProviderName(provider_name_str)
-            return self._build_adapter(pn, cfg_snapshot, seed_turns)
+            def _make_executor(provider_name_str: str) -> ProviderTurnAdapter:
+                pn = ProviderName(provider_name_str)
+                return self._build_adapter(pn, cfg_snapshot, seed_turns)
 
-        session = WorkerSession(
-            chunk, profile,
-            executor_factory=_make_executor,
-            seed_turns=seed_turns,
-        )
+            session = WorkerSession(
+                chunk, profile,
+                executor_factory=_make_executor,
+                seed_turns=seed_turns,
+            )
 
-        self._vm.start_auto_bridge(max_turns)
-        self._set_status("Bridge Auto running…")
-        self.last_metrics_var.set("turn: —")
+            self._vm.start_auto_bridge(max_turns)
+            self._set_status("Bridge Auto running…")
+            self.last_metrics_var.set("turn: —")
 
-        self._launch_headless_session(
-            session,
-            run_state=AppRunState.BRIDGE_RUNNING,
-            run_mode="bridge_auto",
-            status_text="Bridge Auto running…",
-        )
+            self._launch_headless_session(
+                session, guard=guard, parent_id=parent_id,
+                run_state=AppRunState.BRIDGE_RUNNING,
+                run_mode="bridge_auto",
+                status_text="Bridge Auto running…",
+            )
 
         log.info(
             "Bridge Auto started: session_id=%s participants=%s max_turns=%d",
@@ -2632,13 +2626,12 @@ class DualLLMWorkbench(tk.Tk):
     # All send/bridge paths use WorkerSession exclusively.
 
     def clear_transcript(self) -> None:
-        if self._svc.busy:
+        if self._svc.busy or self._active_session is not None:
             messagebox.showinfo("Busy", "Wait for current request to finish.")
             return
         self._svc.clear_transcript()
         self._vm.on_transcript_cleared()
         self._restore_cost_state()
-        self._persist_session_usage()
         self._update_token_label()
         self._refresh_cost_dashboard()
         self._render_transcript(full_rebuild=True)
@@ -3105,11 +3098,15 @@ class DualLLMWorkbench(tk.Tk):
         self._set_status(status_map.get(event.status, "TTS update"))
 
     def _apply_tts_spend_estimate(self, estimate: TTSSpendEstimate) -> None:
+        sid = self._svc.session_id
+        if sid:
+            info = self._store.add_tts_usage(sid, estimate.input_tokens_est, estimate.cost_usd_est)
+            self._refresh_stored_usage(info)
+            return
         self._cost_service.add_tts_estimate(estimate)
         self._vm.total_tts_cost_usd = self._cost_service.total_tts_cost_usd
         self._vm.total_tts_input_tokens = self._cost_service.total_tts_input_tokens
         self._vm.total_cost_usd = self._cost_service.grand_total_cost_usd
-        self._persist_session_usage()
         self._refresh_cost_dashboard()
 
     def _stop_tts(self) -> None:

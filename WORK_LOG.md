@@ -9,6 +9,71 @@ Baseline: v5.1.0b5
 
 ---
 
+## 2026-12-19 — Worker integrity R5, delivery revision 7
+
+MPO-DEV-202 / ORCH-20261203-006 / MPO-TEST-20261215-001 · CRITICAL. The Operator's direct handoff authorized this coding workspace to correct M9–M14 on [PR #112](https://github.com/drop0ne/atticus-mpo/pull/112). The Manager confirmed M1–M8 and withheld revision 6 acceptance. The complete MPO 1.3 packet validated. Verified clean parent `f76f87dd1eabf6e092ac797aaea04433282eb270`, tree `f1ddd2480c775064ff8793a6c2bba691cb74418a`, on `bugfix/2026-12-15-worker-integrity-r5`. Default `release-candidate` was `0d83f0b50ed904765c6e582b35889a083fb54261`. The 43-file starting PR matched the assigned target. PR #111 stays closed.
+
+### Reproduction and correction
+
+Before production edits the workspace reproduced all six findings in disposable profiles using mocked transports. All 13 diagnostic groups matched the Manager observations. Identical test files ran first against an overlay of revision 6 and then against the combined changes. No prior test was edited.
+
+| New test module | Prior failures | Prior passes | Corrected passes |
+|---|---:|---:|---:|
+| test_worker_launch_accounting | 25 | 26 | 51 |
+| test_request_lifecycle | 41 | 13 | 54 |
+| test_unsettled_responses | 41 | 12 | 53 |
+| test_auto_continuity | 20 | 8 | 28 |
+| test_terminal_handoff | 11 | 2 | 13 |
+| Total | 138 | 61 | 199 |
+
+1. **M9.** A prepared launch could outlive its spending decision. All eight stale launches now stop at or above the cap. All six permitted 0.15 controls start. Also checked a delayed direct start and a peer settlement during native draft preparation. The owner checks the current ledger before thread startup.
+2. **M10.** Four closed-owner schedules lost usage. Four identity substitutions then charged and exported replacement text. All 16 queued-result schedules now retain the original 0.10 or 0.20 after retry and reopening. All 12 substitution attempts fail. A changed source cannot claim a pending bill.
+3. **M11.** Two Qt and nine Tk requests carried cleared history. Eight more Qt cancellations lost a measurement. Ownership now spans capture through terminal drain, including Stop, repeated Close, session changes and errors. All 24 Qt cases retain one measured charge. A peer deletion can no longer remove an active ordinary parent. Replayed all 18 Tk schedules, including verified refusal before the reset reached SQLite. All 12 interrupted-reset replacement controls passed.
+4. **M12.** Twelve ordinary write failures, two contending writers and eight failed Auto saves permitted another paid call. Every affected follow-up now blocks, including the separate 10-second default busy timeout. A failed Auto save still gets a negative acknowledgement. Billing-only recovery checks the original marker. Two extra sweeps exercised 186 ordinary and 430 Auto interruption positions, with 614 rollbacks and two verified commits. Each reconciled exactly once.
+5. **M13.** Later usage could conceal a balance deficit or an absent final pair. All 12 affected finite actions now refuse. The balance update records a separate witness. A new ordinary or speech charge adds to the confirmed floor. A stale speech estimate also no longer overwrites a Worker settlement. Restoration, failed and successful reset, other-parent, local, unlimited and transient-read controls exercised.
+6. **M14.** Six eligible continuations were lost. Terminal publication now follows synchronous completion, guard release and readiness. All 12 original schedules and 200 additional streaming and ordinary trials produced one call per provider and one terminal per admitted turn. The previous producer cannot clear the next owner's busy state.
+
+### Qualification and self-audit
+
+Linux x64 CPython 3.15.2, isolated homes, offscreen Qt, synthetic local data. The five modules above ran with `python -m pytest -q -ra -vv --tb=line`. Unfiltered `python -m pytest -q -ra` recorded 2,814 passes, 32 skips and 13 setup errors in test_worker_window without a display. The 19 original modules had 212 passes and the same 13 setup errors, then 212 passes with only those cases deselected. The PR records the full repeat, exact exclusions and hosted job evidence. The three integration tests passed three isolated repeats.
+
+Previous selections passed separately on both trees (144, 143, 36, R5 A–E 127, R4 219, R3 179, Ollama 57). All 30 historical comparison groups matched. Three earlier probes now stopped safely at launch. Moving the fault to a witnessed queued result before polling reproduced all 60 settlement observations on both trees. Dynamic sweeps protected all 358 posting positions. Interrupting 285 memory-only and 209 posted reset positions yielded 492 rollbacks and two proven commits. Reconciled 12 replays, 71 cases with 205 mocked bodies, 96 fresh and 27 continuation decisions. Kept the 20 historical equality differences separate.
+
+Ruff, strict mypy (106 sources), pip check, build progression, five metadata tests and nine RSS tests passed. Installer tests had 31 passes and three Windows-only skips. Offline wheel installation matched all 103 packaged sources. Both launchers reported 5.1.0b5. The installed Qt smoke covered About, mocked Worker completion, idempotent export and Close. Both revision and full-PR diff checks passed.
+
+Preserve schema 9, embedded ATTICUS v6.4.1-HCII, the headless model, source bindings, trace, audit and migration contracts. Tk remains the default, Qt opt-in and the native slot singular. Local project state remains authoritative and external processing optional. Same-process guards require polling through settlement. Process loss can destroy unwritten measurements. The separate Tcl investigation remains open after five synthetic off-thread warnings and zero owner-thread warnings. No physical Windows or live-provider acceptance. MPO-DEV-206 remains separate and next.
+
+Workspace self-audit only. Require independent Manager replay and eligible GitHub approval. The merge hold continues until separate Operator authorization. No merge, release, self-approval or protection change. Withhold merge for rollback. Reverse the delta only in isolation for verification. A revert would restore the defects. Preserve evidence and reconcile without resending.
+
+Changes against revision 6 (added, deleted, path).
+
+```text
+16	0	ARCHITECTURE.md
+3	1	KNOWN_ISSUES.md
+2	2	ROADMAP.md
+65	0	WORK_LOG.md
+15	2	core/session.py
+69	0	persistence/response_usage.py
+175	47	persistence/sqlite_store.py
+69	6	persistence/worker_receipts.py
+65	34	services/conversation_service.py
+3	0	services/operator_worker_registry.py
+16	4	services/session_turn_adapter.py
+3	2	services/worker_plan.py
+43	7	services/worker_run.py
+250	0	tests/test_auto_continuity.py
+353	0	tests/test_request_lifecycle.py
+152	0	tests/test_terminal_handoff.py
+344	0	tests/test_unsettled_responses.py
+315	0	tests/test_worker_launch_accounting.py
+139	142	ui/app.py
+12	4	ui/qt_auto_run.py
+57	12	ui/qt_turns.py
+2	2	ui/qt_workbench.py
+```
+
+---
+
 ## 2026-12-19 — Worker integrity R5, delivery revision 6
 
 MPO-DEV-202 / ORCH-20261203-006 / MPO-TEST-20261215-001. Jake’s direct handoff authorized the designated ChatGPT coding workspace to address M5–M8. The same-platform Manager placed revision 5 on hold. The complete MPO 1.3 packet validated. The workspace verified clean parent `de79e449d59fe826ac98e095fa9fcb3f8ed32e7b` (tree `f5285f6981f89c070e645856a0cdc1bea3505682`) on `bugfix/2026-12-15-worker-integrity-r5` and default `release-candidate` at `0d83f0b50ed904765c6e582b35889a083fb54261`. Continue build 5.1.0b5 on [PR #112](https://github.com/drop0ne/atticus-mpo/pull/112). PR #111 stays closed.

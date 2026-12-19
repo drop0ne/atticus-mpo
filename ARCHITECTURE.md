@@ -26,6 +26,22 @@ Ordinary native responses use a short same-file critical section for the existin
 
 New Auto saves include a second schema-9 audit record with the receipt row ID and a digest of the measured state. It contains no text or additional charge. Finite paid admission verifies the pair, order and run identity in the current period, including after reopen. A read failure refuses the decision without permanently marking healthy data. A successful explicit clear begins a new period. Historical receipts retain their original checks.
 
+### Launch, cancellation and terminal handoff
+
+A Worker plan fixes inputs. Its spending decision expires at setup. The native registry reserves one execution slot, lets setup finish, then rechecks the current ledger before starting. The plan's headless session also checks its bound controller on direct start. It holds a weak owner reference only until startup. Resume checks again. Native Send, Step and Auto recheck after draft and adapter preparation. A denied start releases its guard. A busy registry refuses setup and allows a later attempt.
+
+Closing a store does not settle a queued measurement. A live, bound run can still retain the original bill in the file ledger. Only the original attempt can match its source digest. Recovery posts usage without granting delivery or retaining source text. An explicit reset after reconciliation retires outstanding execution identities.
+
+Default Tk and opt-in Qt acquire session ownership before reading outgoing history. A peer cannot clear or delete that ordinary session while the request is active. Stop and Close request cancellation and leave the event loop available to collect measured usage. Ordinary cancellation and failure events carry observed counts separately from output eligibility. A preview length is never a cancellation measurement. A terminal state sampled after draining is insufficient proof that the queue was empty at completion.
+
+The legacy ConversationService streams previews while the producer is busy and reserves space for its terminal message. The synchronous provider must return before the service releases the history guard and busy flag. Only then does the service publish one result or error. A consumer can start its next turn immediately. The previous thread has no remaining ownership to release. Genuine concurrent requests remain excluded.
+
+### Recovering a failed usage write
+
+New ordinary and speech estimates post deltas against the current balance. Each update and its content-free `session.record_usage` marker share a transaction. An Auto marker identifies the expected receipt and digest independently of the confirmation pair. The receipt contributes its cost once. The marker detects a missing final pair without charging again. The verified floor includes new ordinary, billing-only and speech amounts, so later activity cannot cover an earlier deficit. Old balances and receipts remain as recorded.
+
+An interrupted commit requires proof of the exact marker in a fresh snapshot. If a measurement remains unresolved, the file ledger blocks finite paid actions for that session across replacement connections. After storage recovers, `SqliteStore.retry_response_usage(session_id)` checks the marker before posting any missing bill. It never calls a provider, restores output, repeats an append or changes an Auto rejection into an acknowledgement. Unpriced or contradictory evidence requires reconciliation or an intentional reset. A transient read refusal alone creates no permanent charge.
+
 The [roadmap](ROADMAP.md) sets the local-first direction. The R4 assessment below describes its original baseline.
 
 ## R4 architecture assessment

@@ -11,8 +11,10 @@ v4.0.0a1 additions:
 from __future__ import annotations
 
 import queue
+import sqlite3
 import threading
-from collections.abc import Sequence
+from collections.abc import Iterator, Sequence
+from contextlib import contextmanager
 from typing import Final
 
 from core.errors import PersistenceError, WorkbenchError
@@ -41,6 +43,7 @@ from persistence.sqlite_store import SqliteStore, TurnUsageReceipt
 from plugins.registry import get_plugin
 from providers.model_catalog import ModelCatalogService
 from providers.registry import create_provider
+from services.bridge_run import validate_paid_budget
 from services.orchestrator import OrchestratorConfig, TurnPolicy
 from services.provider_history import eligible_history
 
@@ -245,19 +248,43 @@ class ConversationService:
             )
         return True
 
+    @contextmanager
+    def hold_request(self) -> Iterator[str]:
+        """Protect a selected history period without locking across a provider call."""
+        with self._lock:
+            sid = self._session_id
+            if sid is None:
+                raise PersistenceError("Select or create a session first.")
+            self._store.hold_manual(sid)
+        try:
+            yield sid
+        finally:
+            self._store.release_manual(sid)
+
+    @contextmanager
+    def ordinary_usage(
+        self, session_id: str, input_tokens: int, output_tokens: int, cost_usd: float,
+    ) -> Iterator[None]:
+        """Serialize a desktop append and its charge in service-to-store order."""
+        with self._lock:
+            if not session_id or session_id != self._session_id:
+                raise PersistenceError("The selected session changed.")
+            try:
+                self._sync_history()
+            except (sqlite3.Error, PersistenceError):
+                self._store.hold_failed_manual(session_id, input_tokens, output_tokens, cost_usd)
+                raise
+            previous = sum(turn.token_count for turn in self._transcript)
+            with self._store.manual_usage(session_id, input_tokens, output_tokens, cost_usd, previous):
+                yield
+
     def commit_manual_response(
         self, session_id: str, provider: ProviderName, text: str,
         input_tokens: int, output_tokens: int, cost_usd: float,
     ) -> None:
-        """Publish one ordinary completion under the usual service-to-store lock order."""
-        with self._lock:
-            if not session_id or session_id != self._session_id:
-                raise PersistenceError("The selected session changed.")
-            self._sync_history()
-            previous = sum(turn.token_count for turn in self._transcript)
-            with self._store.manual_usage(session_id, input_tokens, output_tokens, cost_usd, previous):
-                if text.strip():
-                    self.finalize_stream_turn(provider, text, output_tokens)
+        with self.ordinary_usage(session_id, input_tokens, output_tokens, cost_usd):
+            if text.strip():
+                self.finalize_stream_turn(provider, text, output_tokens)
 
     def commit_auto_draft(self, session_id: str, text: str) -> Turn:
         """Publish the draft only after it is durable in the selected session."""
@@ -409,15 +436,16 @@ class ConversationService:
             if self._busy:
                 log.warning("request_turn called while busy — ignored")
                 return
+            if result_queue.full():
+                raise ValueError("Free a result queue slot before starting a turn.")
             sid = self._session_id
             if sid:
                 self._store.hold_manual(sid)
             started = False
             try:
                 self._sync_history()
-                if (cfg.max_spend_usd is not None and provider != ProviderName.OLLAMA and sid
-                        and self._store.has_unpriced_worker_turns(sid)):
-                    raise ValueError("Cannot evaluate this session's spend limit after unpriced Worker usage.")
+                if cfg.max_spend_usd is not None and provider != ProviderName.OLLAMA and sid:
+                    validate_paid_budget(self._store, sid, cfg.max_spend_usd)
                 self._busy = True
                 self._stop_event.clear()
                 transcript_snapshot = list(eligible_history(self._transcript))
@@ -443,13 +471,13 @@ class ConversationService:
         log.info("Stop event set")
 
     def close(self) -> None:
-        self.stop()
-        if self._worker and self._worker.is_alive():
-            self._worker.join(timeout=3.0)
-            if self._worker.is_alive():
-                log.warning("Worker thread did not exit within timeout")
         with self._lock:
-            self._busy = False
+            self.stop()
+            worker = self._worker
+        if worker and worker is not threading.current_thread() and worker.is_alive():
+            worker.join(timeout=3.0)
+            if worker.is_alive():
+                log.warning("Worker thread did not exit within timeout")
 
     def _run_turn(
         self,
@@ -462,17 +490,7 @@ class ConversationService:
         purpose: str = "normal",
         dispatch_session: str | None = None,
     ) -> None:
-        def _put(msg: WorkerMessage) -> None:
-            try:
-                result_queue.put_nowait(msg)
-            except queue.Full:
-                log.error("result_queue full — dropping message type=%s", msg["type"])
-
-        def _put_stream_chunk(msg: WorkerMessage) -> None:
-            """Stream chunk emitter — suppressed for background turns."""
-            if not background_turn:
-                _put(msg)
-
+        terminal: WorkerMessage | None = None
         try:
             model = cfg.model_for(provider)
             model_option = _MODEL_CATALOG.get_model_option(provider, model)
@@ -496,9 +514,17 @@ class ConversationService:
 
             if cfg.stream:
                 def on_token(chunk: str) -> None:
-                    _put_stream_chunk(StreamChunkMessage(type="stream_chunk", chunk=chunk))
+                    # Keep one space for the terminal on bounded queues.
+                    if background_turn or terminal is not None:
+                        return
+                    if result_queue.maxsize > 0 and result_queue.qsize() >= result_queue.maxsize - 1:
+                        return
+                    result_queue.put_nowait(StreamChunkMessage(type="stream_chunk", chunk=chunk))
 
                 def on_done(full_text: str, token_count: int) -> None:
+                    nonlocal terminal
+                    if terminal is not None:
+                        raise ValueError("Duplicate stream completion.")
                     msg: StreamDoneMessage = StreamDoneMessage(
                         type="stream_done",
                         provider=provider,
@@ -508,7 +534,7 @@ class ConversationService:
                     in_tok = getattr(client, "_last_input_tokens", None)
                     if in_tok is not None:
                         msg["input_token_count"] = in_tok
-                    _put(msg)
+                    terminal = msg
 
                 client.generate_stream(
                     model=model,
@@ -522,6 +548,8 @@ class ConversationService:
                     on_done=on_done,
                     stop_event=self._stop_event,
                 )
+                if terminal is None:
+                    terminal = ErrorMessage(type="error", provider=provider, error="Stream ended without completion.")
             else:
                 text, tokens = client.generate(
                     model=model,
@@ -536,19 +564,22 @@ class ConversationService:
                 in_tok = getattr(client, "_last_input_tokens", None)
                 if in_tok is not None:
                     msg["input_token_count"] = in_tok
-                _put(msg)
+                terminal = msg
 
         except WorkbenchError as exc:
             log.error("Provider error (%s): %s | detail: %s", provider.value, exc.message, exc.detail)
-            _put(ErrorMessage(type="error", provider=provider, error=exc.message))
+            terminal = ErrorMessage(type="error", provider=provider, error=exc.message)
         except Exception as exc:  # pragma: no cover
             log.exception("Unexpected error in provider worker")
-            _put(ErrorMessage(type="error", provider=provider, error=f"Unexpected error: {type(exc).__name__}"))
+            terminal = ErrorMessage(type="error", provider=provider, error=f"Unexpected error: {type(exc).__name__}")
         finally:
             with self._lock:
                 if dispatch_session:
                     self._store.release_manual(dispatch_session)
                 self._busy = False
+        # Publication hands off ownership. A consumer may immediately start
+        # the next turn, even before put_nowait returns. Never clean up after it.
+        result_queue.put_nowait(terminal)
 
     # ─────────────────────────── plugins ──────────────────────────────────
 
