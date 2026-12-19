@@ -12,7 +12,7 @@ from core.measurements import measured_tokens
 from core.session import SessionState, WorkerSession
 from core.types import ProviderName
 from core.worker_delivery import WorkerDelivery
-from services.bridge_run import auto_turn_cost, validate_session_budget
+from services.bridge_run import auto_turn_cost, validate_paid_budget, validate_session_budget
 
 if TYPE_CHECKING:
     from core.results import MissionResult
@@ -111,16 +111,18 @@ class WorkerRun:
         self.worker.request_interrupt()
 
     def _budget_stop(self) -> str:
-        parent = self._store.get_session(self.plan.parent_id)
-        if parent is None:
-            raise PersistenceError("The original worker parent no longer exists.")
-        if self.plan.max_spend_usd is not None:
-            unpriced = (self.plan.provider != ProviderName.OLLAMA
-                        and self._store.has_unpriced_auto_turns(self.plan.parent_id))
-            try:
-                validate_session_budget(parent, self.plan.max_spend_usd, unpriced)
-            except ValueError as exc:
-                return str(exc)
+        limit = self.plan.max_spend_usd
+        try:
+            if limit is not None and self.plan.provider != ProviderName.OLLAMA:
+                validate_paid_budget(self._store, self.plan.parent_id, limit)
+            else:
+                parent = self._store.get_session(self.plan.parent_id)
+                if parent is None:
+                    raise PersistenceError("The original worker parent no longer exists.")
+                if limit is not None:
+                    validate_session_budget(parent, limit, False)
+        except ValueError as exc:
+            return str(exc)
         return ""
 
     def resume(self, instruction: str) -> None:

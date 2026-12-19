@@ -10,7 +10,12 @@ from core.events import OUTPUT_CHUNK, TURN_COMPLETED, TURN_STARTED, SessionEvent
 from core.session import WorkerSession
 from core.types import ProviderName
 from persistence.sqlite_store import AutoTurnReceipt, SqliteStore
-from services.bridge_run import BridgeRunPlan, auto_turn_cost, validate_session_budget
+from services.bridge_run import (
+    BridgeRunPlan,
+    auto_turn_cost,
+    validate_paid_budget,
+    validate_session_budget,
+)
 from services.conversation_service import ConversationService
 from services.transcript_manager import TranscriptManager
 
@@ -46,6 +51,7 @@ class AutoRun:
         self.active: ActiveTurn | None = None
         self.last_chunk = 0
         self.saved = 0
+        self._receipts: list[AutoTurnReceipt] = []
         self.partial_saved = False
 
     def progress(self, message: str) -> str:
@@ -129,14 +135,18 @@ class AutoRun:
             # The response is committed. A failed check must stop continuation
             # with a positive save acknowledgement, never replay the write.
             try:
-                session = self.store.get_session(self.plan.session_id)
-                if session is None:
-                    raise PersistenceError("Session disappeared after storing Auto response.")
-                paid = any(p != ProviderName.OLLAMA for p in self.plan.participants)
-                expected = AutoTurnReceipt(self.worker.session_id, turn.number, turn.provider.value,
-                                           turn.model, in_tokens, out_tokens, cost, complete)
-                unpriced = paid and self.store.has_unpriced_auto_turns(self.plan.session_id, expected=expected)
-                validate_session_budget(session, self.plan.max_spend_usd, cost is None or unpriced)
+                if any(p != ProviderName.OLLAMA for p in self.plan.participants):
+                    self._receipts.append(AutoTurnReceipt(
+                        self.worker.session_id, turn.number, turn.provider.value,
+                        turn.model, in_tokens, out_tokens, cost, complete,
+                    ))
+                    validate_paid_budget(self.store, self.plan.session_id, self.plan.max_spend_usd,
+                                         expected=tuple(self._receipts))
+                else:
+                    session = self.store.get_session(self.plan.session_id)
+                    if session is None:
+                        raise PersistenceError("Session disappeared after storing Auto response.")
+                    validate_session_budget(session, self.plan.max_spend_usd, cost is None)
             except (PersistenceError, sqlite3.Error):
                 stop_reason = "Cannot verify session spending after saving this turn."
             except ValueError as exc:

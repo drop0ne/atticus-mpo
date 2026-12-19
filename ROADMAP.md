@@ -1,6 +1,6 @@
 # ATTICUS Roadmap
 
-Updated: 2026-12-17
+Updated: 2026-12-19
 Reconstruction build: v5.1.0b5
 
 ---
@@ -17,7 +17,7 @@ AI models joining mid-stream: read this file to understand where the project is 
 
 Reliable operation with authoritative local project state is the first practical milestone. An operator should be able to reopen and continue a project independently of any one provider. External processing should be optional and limited to material the operator authorizes. A model listing or a provider name alone cannot establish that execution stays on the device.
 
-1. Replay the R5 revision 4 corrections for SQLite read failures and finite paid continuation. Track the Tcl warning separately. Keep the existing single native execution slot.
+1. Independently replay R5 revision 5 for reset retirement, settlement, exact caps and current-run Auto evidence. Track the Tcl warning separately. Keep the existing single native execution slot.
 2. Qualify ordinary Send and Step persistence under a separate MPO-DEV-206 packet. A failed save must be visible, and recovery must reconcile locally without repeating the request.
 3. Require evidence of local operation, endpoint choice, restart behavior and disclosure boundaries before claiming local-first readiness. Further runtime development and desktop cutover require separate approval.
 
@@ -31,7 +31,7 @@ Native reconstruction proceeds in versioned increments on `release-candidate`. P
 | Bridge Step (MPO-DEV-201) | Native Step uses the configured starter and rotates through eligible participants. Operator acceptance covers initial send, continuation after reload, cancellation and spend rejection. |
 | Versioned native shell (first increment of MPO-DEV-203) | Compare CLI, About and installed build metadata. Verify action availability, Apply, Save, Cancel, failure feedback and restart with an existing session. |
 | Native Bridge Auto (MPO-DEV-201) | Build 5.1.0b2 adds bounded rotation with typed provider history and durable completion. Operator retest covers configured starter/order, Stop, partial output and reload. |
-| Native interactive workers (MPO-DEV-202) | Build 5.1.0b3 adds bounded operator-launched workers. Verify pause, instruction, finish, explicit handoff, privacy after reload, retry, discard and close on Windows. PR #111 merged R4 (5.1.0b4) with technical acceptance withheld. R5 (5.1.0b5) remains on hold pending independent review of the two revision 4 corrections and all earlier acceptance cases. Concurrent worker spend and ownership need separate acceptance. |
+| Native interactive workers (MPO-DEV-202) | Build 5.1.0b3 adds bounded operator-launched workers. Verify pause, instruction, finish, explicit handoff, privacy after reload, retry, discard and close on Windows. PR #111 merged R4 (5.1.0b4) with technical acceptance withheld. R5 (5.1.0b5) remains on hold pending independent review of revision 5 and all earlier acceptance cases. Concurrent worker spend and ownership need separate acceptance. |
 | Persistence integrity (MPO-DEV-206, separate next packet) | The ordinary Send and Step failure was reproduced. Verify visible failure, consistent state, restart and idempotent recovery without another provider request. See the [R4 assessment](ARCHITECTURE.md#r4-architecture-assessment). |
 | Remaining controls | Settings and profiles, prompt packs, cost dashboard, JSONL, diagnostics, attachments and TTS. |
 | Desktop cutover | Run the source and installed launchers on Windows, verify existing profiles and sessions, and run operator-approved live provider checks before changing the default. |

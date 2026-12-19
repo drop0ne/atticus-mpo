@@ -2,14 +2,15 @@
 from __future__ import annotations
 
 import json
-import math
 import sqlite3
 import threading
+from fractions import Fraction
 from pathlib import Path
 from weakref import WeakValueDictionary
 
 from core.errors import PersistenceError
 from core.measurements import measured_tokens, valid_cost
+from core.trace_context import current_trace
 from core.types import ProviderName, Role, Speaker, Turn
 from core.worker_delivery import WorkerDelivery, WorkerIdentity, text_hash
 
@@ -69,6 +70,25 @@ def pending_charges(path: Path) -> PendingCharges:
         return PendingCharges(file_backed=False)
     with _ledger_lock:
         return _ledgers.setdefault(path.resolve(), PendingCharges())
+
+
+def write_reset(db: sqlite3.Connection, timestamp: str, parent: str, runs: set[str]) -> None:
+    """Commit only identities for memory-only runs, never their source or a new charge."""
+    ctx = current_trace()
+    markers: list[tuple[str | None, ...]] = [
+        (timestamp, run, parent, run, ctx.actor, "worker.retire", "worker", run)
+        for run in sorted(runs)
+    ]
+    markers.append((timestamp, ctx.correlation_id, ctx.session_id, ctx.worker_id, ctx.actor,
+                    "session.clear_turns", "session", parent))
+    # The reset boundary controls which receipts count. Unlike best-effort
+    # telemetry it must be present in the very same transaction as the reset.
+    start = db.execute("SELECT COALESCE(MAX(id), 0) FROM audit_log").fetchone()[0]
+    columns = "timestamp_utc, correlation_id, session_id, worker_id, actor, action, target_type, target_id"
+    db.executemany(f"INSERT INTO audit_log ({columns}) VALUES (?,?,?,?,?,?,?,?)", markers)
+    saved = db.execute(f"SELECT {columns} FROM audit_log WHERE id>? ORDER BY id", (start,))
+    if [tuple(row) for row in saved] != markers:
+        raise PersistenceError("Session reset or Worker retirement could not be confirmed.")
 
 
 def _unique(pairs: list[tuple[str, object]]) -> dict[str, object]:
@@ -135,14 +155,14 @@ def usage_rows(db: sqlite3.Connection, parent: str, run: str) -> list[dict[str, 
         "SELECT action, session_id, worker_id, target_id, after_state, "
         "id <= COALESCE((SELECT MAX(id) FROM audit_log WHERE action='session.clear_turns' AND target_id=?),0) "
         "AS retired FROM audit_log WHERE correlation_id=? "
-        "AND action IN ('worker.record_usage','worker.pending_usage') ORDER BY id", (parent, run),
+        "AND action IN ('worker.record_usage','worker.pending_usage','worker.retire') ORDER BY id", (parent, run),
     )
     result: list[dict[str, object]] = []
     for row in rows:
         # A reset starts a spending period, but never transfers a run identity.
         if row["session_id"] != parent:
             raise PersistenceError("The worker run belongs to a different parent session.")
-        if row["retired"]:
+        if row["retired"] or row["action"] == "worker.retire":
             raise PersistenceError("Worker run predates the session reset.")
         if row["action"] == "worker.pending_usage":
             continue  # A pending charge reserves ownership without authorizing delivery.
@@ -306,54 +326,76 @@ def pending_states(
     return pending
 
 
-def has_unpriced_history(
-    db: sqlite3.Connection, parent: str, expected_auto: dict[str, object] | None = None,
-) -> bool:
-    """Compare all current confirmed charges with their total in one SQLite read snapshot."""
-    floor = 0.0
-    total = 0.0
+def verified_history(
+    db: sqlite3.Connection, parent: str, expected_auto: tuple[dict[str, object], ...],
+) -> Fraction | None:
+    """Read the session and current receipts together, including a session with no receipts.
+
+    Only the active Auto run has an independent ordered record of every saved turn.
+    Other legitimate activity can increase the balance above the confirmed floor.
+    """
+    floor = Fraction(0)
+    total: Fraction | None = None
     pending: dict[tuple[str, str], dict[str, object]] = {}
     posted: set[tuple[str, str]] = set()
     auto: set[str] = set()
+    run = expected_auto[0]["run_id"] if expected_auto else None
+    seen = 0
+    # Auto turn identity is global. A duplicate under a different parent
+    # would be invisible in the session's balance query below.
+    if run is not None and db.execute(
+        "SELECT COUNT(*) FROM audit_log WHERE correlation_id=? AND action='bridge_auto.record_turn'", (run,),
+    ).fetchone()[0] != len(expected_auto):
+        return None
     for row in db.execute(
-        "SELECT a.action,a.correlation_id,a.worker_id,a.target_id,a.after_state,s.total_cost_usd "
-        "FROM audit_log a JOIN sessions s ON s.id=a.session_id "
-        "WHERE a.session_id=? AND a.action IN ('worker.record_usage','worker.pending_usage','bridge_auto.record_turn') "
+        "SELECT a.actor,a.action,a.correlation_id,a.worker_id,a.target_type,a.target_id,a.after_state,s.total_cost_usd "
+        "FROM sessions s LEFT JOIN audit_log a ON a.session_id=s.id "
+        "AND a.action IN ('worker.record_usage','worker.pending_usage','bridge_auto.record_turn') "
         "AND a.id>COALESCE((SELECT MAX(id) FROM audit_log WHERE action='session.clear_turns' AND target_id=?),0) "
-        "ORDER BY a.id", (parent, parent),
+        "WHERE s.id=? ORDER BY a.id", (parent, parent),
     ):
-        try:
-            state = _state(row["after_state"])
-            cost = state.get("cost_usd")
-            total = row["total_cost_usd"]
-            if not valid_cost(total) or not isinstance(cost, (float, int)) or not valid_cost(cost):
-                return True
-            if row["action"] != "worker.pending_usage":
-                floor += cost
-            if row["action"] == "bridge_auto.record_turn":
-                validate_usage(state)
-                target = f"{state['run_id']}:{state['turn_number']}"
-                if (target in auto or row["target_id"] != target or row["worker_id"] != state["run_id"]
-                        or row["correlation_id"] != state["run_id"]):
-                    return True
-                auto.add(target)
-                if state == expected_auto:
-                    expected_auto = None
-                continue
-            key = (row["correlation_id"], row["target_id"])
-            if row["worker_id"] != key[0] or key in posted:
-                return True
-            _check_identity(state, *key)
-            if row["action"] == "worker.pending_usage":
-                if state["complete"] or pending.setdefault(key, state) != state:
-                    return True
-            else:
-                if key in pending and pending.pop(key) != state:
-                    return True
-                posted.add(key)
-        except PersistenceError:
-            return True
-    # Other activities can add cost. Allow floating-point roundoff without
-    # an absolute allowance that could hide a small charge at a zero balance.
-    return (expected_auto is not None or bool(pending)
-            or (total < floor and not math.isclose(total, floor, rel_tol=1e-12)))
+        if total is None:
+            if not valid_cost(row["total_cost_usd"]):
+                return None
+            total = Fraction(str(row["total_cost_usd"]))
+        if row["action"] is None:  # LEFT JOIN, no charges in the current period.
+            continue
+        state = _state(row["after_state"])
+        cost = state.get("cost_usd")
+        if not valid_cost(cost):
+            return None
+        if row["action"] != "worker.pending_usage":
+            # Sum the recorded decimal amounts exactly, independent of the
+            # caller's Decimal context and without rounding sub-cent charges.
+            floor += Fraction(str(cost))
+        if row["action"] == "bridge_auto.record_turn":
+            validate_usage(state)
+            target = f"{state['run_id']}:{state['turn_number']}"
+            if (target in auto or row["target_id"] != target or row["worker_id"] != state["run_id"]
+                    or row["correlation_id"] != state["run_id"]):
+                return None
+            auto.add(target)
+            if state["run_id"] == run:
+                if (row["actor"] != "worker" or row["target_type"] != "turn"
+                        or seen >= len(expected_auto) or state != expected_auto[seen]):
+                    return None
+                seen += 1
+            continue
+        key = (row["correlation_id"], row["target_id"])
+        if row["worker_id"] != key[0] or key in posted:
+            return None
+        _check_identity(state, *key)
+        if row["action"] == "worker.pending_usage":
+            if state["complete"] or pending.setdefault(key, state) != state:
+                return None
+        else:
+            if key in pending and pending.pop(key) != state:
+                return None
+            posted.add(key)
+    if total is None or pending or seen != len(expected_auto):
+        return None
+    # Preserve the existing relative reconciliation tolerance (1e-12).
+    # It never discounts either amount when enforcing a spending limit.
+    if total < floor and (floor - total) * 10**12 > floor:
+        return None
+    return max(total, floor)

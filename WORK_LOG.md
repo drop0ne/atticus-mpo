@@ -4,8 +4,70 @@
 
 This file is append-only (new entries at top). It is the project's institutional memory. Every completed sprint, packet, or significant change must be recorded here. See `templates/WORK_LOG_ENTRY_TEMPLATE.md` for the entry format.
 
-Updated: 2026-12-17
+Updated: 2026-12-19
 Baseline: v5.1.0b5
+
+---
+
+## 2026-12-19 — Worker integrity R5, delivery revision 5
+
+MPO-DEV-202 / ORCH-20261203-006 / MPO-TEST-20261215-001. Jake authorized the designated coding workspace to correct M1–M4. The complete MPO 1.3 packet validated. The same-platform Manager withheld acceptance of revision 4. The workspace verified [PR #112](https://github.com/drop0ne/atticus-mpo/pull/112), branch `bugfix/2026-12-15-worker-integrity-r5`, clean parent `15f32447cd7a3fa2768ab0a4b1d8c448b57959cf` and default `release-candidate` at `0d83f0b50ed904765c6e582b35889a083fb54261`. Build 5.1.0b5 continues on the open PR. PR #111 stays closed.
+
+### Reproduction and self-audit
+
+The original diagnostics reproduced all four findings before production edits. The same four permanent test modules then ran against the unchanged 336-file parent with a test-only overlay and against the correction. All examples used isolated profiles, disposable databases and simulated transports.
+
+| Module | Prior failures | Prior passes | Corrected passes |
+|---|---:|---:|---:|
+| test_worker_retirement | 15 | 16 | 31 |
+| test_spending_settlement | 16 | 27 | 43 |
+| test_spending_limits | 18 | 28 | 46 |
+| test_auto_evidence | 17 | 6 | 23 |
+
+1. **M1.** After reset and replacement of all stores, direct reuse and export succeeded in ten of ten memory-only substitutions across two same-name parents. A reset now retires the unresolved run ID atomically. A failed reset retains the transcript and charge guard. Controls cover a fresh execution, another database, retained stores, durable evidence and two retries without reset.
+2. **M2.** All six mid-read settlements admitted a second Worker call. Auto also continued at 0.20 against 0.15. The final paid decision now uses a fresh accounting snapshot. The real peer intervention runs at the new admission point. Two connections exercise both scheduling orders, stale transactions, unfinished cursors and read failures. No lock spans a provider call.
+3. **M3.** A stored 0.06999999999999999 concealed exact receipts of 0.01 and 0.06. All five paid paths and Auto continuation admitted a further call at 0.07. Ten 0.10 charges also permitted an eleventh at 1.00. Exact decimal-value comparisons stop at equality and allow genuine headroom. Tests include sub-cent and zero usage, a single token, prior ordinary charges and a historical low binary balance.
+4. **M4.** Removing or zeroing the first Auto receipt during the second save allowed three calls in all four damaged cases. The correction stops with two acknowledged saves. Clean controls still allow two or three calls according to the cap. The full ordered evidence is checked, including duplicate identities across sessions and mixed provider runs.
+
+### Verification and disposition
+
+Pre-push Linux x64 CPython 3.15.2, SQLite 3.54.1, PySide6 6.12.1 offscreen. All 143 new cases passed. Raw full suite returned 2,471 passed, 32 skipped and 13 missing-display Tk setup errors. The first development run caught a changed spending diagnostic. Restoring the established wording preserved the prior lifecycle test. Ruff and strict mypy passed. The PR records exact-head commands, named Linux exclusions, Windows coverage, replays, installed-wheel checks, job links and limitations.
+
+```bash
+python -m pytest -q -ra tests/test_worker_retirement.py tests/test_spending_settlement.py tests/test_spending_limits.py tests/test_auto_evidence.py
+python -m pytest -q -ra tests/test_worker_read_recovery.py tests/test_auto_spending.py
+python -m pytest -q -ra
+python -m ruff check .
+python -m mypy .
+python -m pip check
+python scripts/check_build_version.py 0d83f0b50ed904765c6e582b35889a083fb54261
+```
+
+Change counts against revision 4 (added, deleted, path).
+
+```text
+5	1	ARCHITECTURE.md
+4	3	KNOWN_ISSUES.md
+3	3	ROADMAP.md
+8	0	core/measurements.py
+75	26	persistence/sqlite_store.py
+90	48	persistence/worker_receipts.py
+16	0	services/bridge_run.py
+3	3	services/conversation_service.py
+6	4	services/cost_service.py
+13	11	services/worker_run.py
+136	0	tests/test_auto_evidence.py
+228	0	tests/test_spending_limits.py
+216	0	tests/test_spending_settlement.py
+206	0	tests/test_worker_retirement.py
+19	9	ui/qt_auto_run.py
+13	11	ui/qt_turns.py
+63	1	WORK_LOG.md
+```
+
+The workspace reviewed the complete PR and the revision delta. Schema 9, embedded framework, headless WorkerSession, single native execution slot, default Tk, optional Qt and source commitments remain in place. The Tcl observation MPO-TEST-20261217-001 remains separate. Keep the local project authoritative and external processing optional. No physical Windows or live-provider acceptance. No merge or release. Independent Manager acceptance and eligible GitHub approval remain pending. MPO-DEV-206 remains separate.
+
+Withhold merge for rollback. A normal revert to revision 4 would reintroduce the defects and would not enforce the new retirement markers. Preserve the database and receipts, stop paid work and reconcile locally without redispatch. No schema rollback is required.
 
 ---
 

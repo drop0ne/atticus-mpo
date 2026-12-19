@@ -1,6 +1,6 @@
 # KNOWN_ISSUES.md — ATTICUS v5.1.0b5
 
-Updated: 2026-12-17
+Updated: 2026-12-19
 Build under verification: v5.1.0b5
 
 ---
@@ -25,7 +25,7 @@ Build under verification: v5.1.0b5
 ## Desktop migration
 
 - Prior native and Tk Worker labels without verifiable source receipts remain in local history. They are excluded from automatic provider input. The legacy Tk Worker window still produces unverified labels. Inspect them locally before deliberately quoting any passage.
-- Failed native completion saves can be retried while the result window remains open. Closing the window loses unsaved staging. When a usage write fails, retry uses measurements only. If SQLite also refuses the pending entry, recovery evidence lasts only for the lifetime of that store. Resolve storage errors before closing the application.
+- Failed native completion saves can be retried while the result window remains open. Closing the window loses unsaved staging. When a usage write fails, retry uses measurements only. If SQLite also refuses the pending entry, the unresolved measurement can survive store replacement for the same file in the running process. Process loss can still destroy it. Resolve storage errors before closing the application.
 
 - Native detached workers share one active provider slot with manual turns and Bridge Auto. Stop and close are cooperative and may wait for a blocked provider request. Worker results stay in memory until handoff. Known usage and explicit handoffs already saved to the parent survive discard.
 
@@ -41,7 +41,8 @@ Build under verification: v5.1.0b5
 ## Under Active Verification
 
 - **MPO-DEV-206 remains open.** A simulated assistant append failure in ordinary Send and Step left a response visible in memory with usage recorded, but only the draft survived reopening. R5 does not change ordinary response persistence.
-- **MPO-DEV-202 R5 awaits independent review.** PR #111 merged R4 before the additional byte framing, pending ownership, spending, measurement and history findings were resolved. The original R5 head lost billing evidence during SQLite read faults and could continue paid Auto turns after a contradictory save. Revision 4 addresses both on PR #112. Unwritten measurements are recoverable only within the same running process.
+- **MPO-DEV-202 R5 awaits independent review.** PR #111 merged R4 before the additional byte framing, pending ownership, spending, measurement and history findings were resolved. The original R5 head lost billing evidence during SQLite read faults and could continue paid Auto turns after a contradictory save. Revision 4 addressed those faults. Independent replay identified four more issues. Revision 5 on PR #112 covers reset retirement, concurrent settlement, exact cap enforcement and earlier receipts in the active Auto run. Leave the merge hold in place pending independent replay.
+- **Spending limits.** A finite paid request can consume more than the remaining allowance. The gate checks incurred estimates before the next dispatch. It has no reservation system. SQLite still stores REAL totals. Existing estimates and missing history are never repriced or repaired. If the current evidence cannot be verified, preserve it and reconcile locally before retrying. An active transaction or a busy or stale SQLite connection can prevent verification.
 - **Tcl lifecycle observation.** A passing Windows status-label test reported interpreter collection outside the creating thread. A synthetic cycle reproduced the warning. The cause in the desktop application remains unconfirmed. Compare teardown modes with warnings visible separately from the accounting review.
 - **Local operation remains a goal.** Check the actual endpoint before sending. A configured Ollama connection can point to another machine.
 - Malformed or contradictory Worker charges and unrepresentable totals block further finite paid use. Recovery never rewrites damaged history. A failed charge can be retried only from trustworthy measurements. Preserve evidence for review if retry fails.

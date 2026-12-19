@@ -121,10 +121,10 @@ class ConversationService:
 
     def clear_transcript(self) -> None:
         with self._lock:
-            self._transcript = []
             sid = self._session_id
-        if sid:
-            self._store.clear_session_turns(sid)
+            if sid:
+                self._store.clear_session_turns(sid)
+            self._transcript = []
         log.info("Transcript cleared for session %s  %s", sid, trace_fields())
 
     def get_transcript(self) -> list[Turn]:

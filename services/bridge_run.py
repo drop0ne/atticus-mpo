@@ -3,6 +3,8 @@ from __future__ import annotations
 
 import math
 from dataclasses import dataclass, replace
+from fractions import Fraction
+from typing import TYPE_CHECKING
 from urllib.parse import urlsplit
 
 from core.measurements import valid_cost
@@ -17,6 +19,9 @@ from services.manual_turn import build_turn_adapter, manual_turn_mission
 from services.orchestrator import TurnPolicy
 from services.provider_history import eligible_history
 from services.session_turn_adapter import ProviderTurnAdapter
+
+if TYPE_CHECKING:
+    from persistence.sqlite_store import AutoTurnReceipt, SqliteStore
 
 MAX_AUTO_TURNS = 50
 
@@ -79,6 +84,17 @@ def validate_session_budget(session: SessionInfo, limit: float, has_unpriced_tur
     if not valid_cost(limit) or not valid_cost(session.total_cost_usd) or has_unpriced_turns:
         raise ValueError("Cannot evaluate this session's spend limit.")
     if session.total_cost_usd >= limit:
+        raise ValueError("This session has reached its estimated spend limit.")
+
+
+def validate_paid_budget(
+    store: SqliteStore, session_id: str, limit: float, *, expected: tuple[AutoTurnReceipt, ...] = (),
+) -> None:
+    """A frozen plan or an earlier metadata read cannot authorize a paid turn."""
+    spent = store.verified_spend(session_id, expected=expected)
+    if spent is None or not valid_cost(limit):
+        raise ValueError("Cannot evaluate this session's spend limit.")
+    if spent >= Fraction(str(limit)):
         raise ValueError("This session has reached its estimated spend limit.")
 
 

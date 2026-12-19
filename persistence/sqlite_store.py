@@ -22,29 +22,34 @@ from __future__ import annotations
 import json
 import sqlite3
 import uuid
+from collections.abc import Iterator
+from contextlib import contextmanager
 from dataclasses import asdict, dataclass
 from datetime import UTC, datetime
+from fractions import Fraction
 from pathlib import Path
 from typing import Final, cast
 
 from core.errors import PersistenceError
 from core.logging_config import get_logger
+from core.measurements import add_cost_usd
 from core.trace_context import trace_fields
 from core.types import Role, SessionInfo, Speaker, StoredMemoryCell, Turn
 from core.worker_delivery import WorkerDelivery, WorkerIdentity
 from persistence.migrations import run_migrations
 from persistence.worker_receipts import (
     check_delivery,
-    has_unpriced_history,
     pending_charges,
     pending_states,
     usage_digest,
     usage_rows,
     validate_totals,
     validate_usage,
+    verified_history,
     verify_turn,
     worker_origins,
     write_receipt,
+    write_reset,
 )
 from services.audit_service import AuditService
 from services.formatting import exportable_turns
@@ -114,6 +119,7 @@ class SqliteStore:
                 timeout=10.0,
             )
             conn.row_factory = sqlite3.Row
+            conn.create_function("add_cost_usd", 2, add_cost_usd, deterministic=True)
             conn.execute("PRAGMA journal_mode=WAL")
             conn.execute("PRAGMA foreign_keys=ON")
             conn.execute("PRAGMA synchronous=NORMAL")
@@ -302,20 +308,38 @@ class SqliteStore:
         )
 
     def clear_session_turns(self, session_id: str) -> None:
-        with self._db:
-            self._db.execute("DELETE FROM turns WHERE session_id=?", (session_id,))
-            self._db.execute(
-                "UPDATE sessions SET total_tokens=0, total_input_tokens=0, total_output_tokens=0,"
-                " total_cost_usd=0.0, total_tts_cost_usd=0.0, total_tts_input_tokens=0,"
-                " updated_at=? WHERE id=?", (_now(), session_id)
-            )
-        self._pending.clear(session_id)
+        # Serialize with posting and settlement. Only forgive the memory ledger
+        # after the reset and every retired identity have committed together.
+        with self._pending.lock:
+            runs = {run for parent, run, _ in self._unsaved if parent == session_id}
+            if self._db.in_transaction:
+                raise PersistenceError("Cannot reset within another transaction.")
+            try:
+                with self._db as db:
+                    db.execute("BEGIN IMMEDIATE")
+                    db.execute("DELETE FROM turns WHERE session_id=?", (session_id,))
+                    updated = db.execute(
+                        "UPDATE sessions SET total_tokens=0, total_input_tokens=0, total_output_tokens=0,"
+                        " total_cost_usd=0.0, total_tts_cost_usd=0.0, total_tts_input_tokens=0,"
+                        " updated_at=? WHERE id=?", (_now(), session_id),
+                    )
+                    # The Tk delete path clears the view after deleting the parent.
+                    if updated.rowcount != 1 and db.execute(
+                        "SELECT 1 FROM sessions WHERE id=?", (session_id,),
+                    ).fetchone():
+                        raise PersistenceError("The session reset did not update its parent.")
+                    write_reset(db, _now(), session_id, runs)
+                    if db.execute(
+                        "SELECT 1 FROM turns WHERE session_id=? UNION ALL "
+                        "SELECT 1 FROM sessions WHERE id=? AND (total_tokens!=0 OR total_input_tokens!=0 "
+                        "OR total_output_tokens!=0 OR total_cost_usd!=0 OR total_tts_cost_usd!=0 "
+                        "OR total_tts_input_tokens!=0) LIMIT 1", (session_id, session_id),
+                    ).fetchone():
+                        raise PersistenceError("Session history or totals could not be cleared.")
+            except sqlite3.Error as exc:
+                raise PersistenceError("Could not clear session history.", detail=str(exc)) from exc
+            self._pending.clear(session_id)
         log.info("Cleared turns for session %s  %s", session_id, trace_fields())
-        self.audit.record(
-            action="session.clear_turns",
-            target_type="session",
-            target_id=session_id,
-        )
 
     # ─────────────────────────── turns ───────────────────────────────────────
 
@@ -407,13 +431,31 @@ class SqliteStore:
             "(SELECT SUM(token_count) FROM turns WHERE session_id=sessions.id),0)+?, "
             "total_output_tokens=COALESCE(NULLIF(total_output_tokens,0), "
             "(SELECT SUM(token_count) FROM turns WHERE session_id=sessions.id),0)+?, "
-            "total_input_tokens=total_input_tokens+?, total_cost_usd=total_cost_usd+?, "
+            "total_input_tokens=total_input_tokens+?, total_cost_usd=add_cost_usd(total_cost_usd,?), "
             "updated_at=? WHERE id=? RETURNING total_tokens,total_input_tokens,total_output_tokens,total_cost_usd",
             (receipt.output_tokens or 0, receipt.output_tokens or 0, receipt.input_tokens or 0,
              receipt.cost_usd or 0.0, _now(), session_id),
         )
         row: sqlite3.Row | None = updated.fetchone()
         return row
+
+    @contextmanager
+    def _accounting_snapshot(self) -> Iterator[sqlite3.Connection]:
+        """Refuse explicit transactions and stale implicit WAL snapshots.
+
+        An unfinished cursor can pin older data even when in_transaction is
+        false. IMMEDIATE catches that case before a bind or spending decision.
+        The caller releases both locks before dispatch or acknowledgement.
+        """
+        db = self._db
+        if db.in_transaction:
+            raise PersistenceError("Cannot verify accounting within another transaction.")
+        try:
+            with db:
+                db.execute("BEGIN IMMEDIATE")
+                yield db
+        except sqlite3.Error as exc:
+            raise PersistenceError("Cannot verify current accounting.", detail=str(exc)) from exc
 
     def bind_worker_execution(self, owner: WorkerIdentity) -> None:
         """Register the frozen plan before dispatch, without retaining the Worker."""
@@ -423,11 +465,12 @@ class SqliteStore:
                 raise PersistenceError("Worker execution already owned or awaiting recovery.")
             # A newly constructed plan must not displace an earlier run, even
             # if a subsequent read outage would temporarily hide its receipts.
-            if self._db.execute(
-                "SELECT 1 FROM audit_log WHERE correlation_id=? "
-                "AND action IN ('worker.record_usage','worker.pending_usage') LIMIT 1", (owner.run_id,),
-            ).fetchone():
-                raise PersistenceError("Worker execution already has durable accounting evidence.")
+            with self._accounting_snapshot() as db:
+                if db.execute(
+                    "SELECT 1 FROM audit_log WHERE correlation_id=? "
+                    "AND action IN ('worker.record_usage','worker.pending_usage','worker.retire') LIMIT 1", (owner.run_id,),
+                ).fetchone():
+                    raise PersistenceError("Worker execution already has durable accounting evidence.")
             self._pending.executions[owner.run_id] = owner
 
     def record_worker_usage(
@@ -593,14 +636,20 @@ class SqliteStore:
         return self.has_unpriced_auto_turns(session_id)
 
     def has_unpriced_auto_turns(self, session_id: str, *, expected: AutoTurnReceipt | None = None) -> bool:
-        # All paid paths draw from one balance, including posted Auto charges.
+        return self.verified_spend(session_id, expected=(expected,) if expected else ()) is None
+
+    def verified_spend(
+        self, session_id: str, *, expected: tuple[AutoTurnReceipt, ...] = (),
+    ) -> Fraction | None:
+        """One decision point for pending memory, confirmed charges and stored balance."""
         with self._pending.lock:
             try:
-                return (any(k[0] == session_id for k in self._unsaved)
-                        or has_unpriced_history(self._db, session_id, asdict(expected) if expected else None))
-            except sqlite3.Error:
-                # Denied or interrupted receipt reads cannot clear a spending guard.
-                return True
+                if any(k[0] == session_id for k in self._unsaved):
+                    return None
+                with self._accounting_snapshot() as db:
+                    return verified_history(db, session_id, tuple(asdict(item) for item in expected))
+            except PersistenceError:
+                return None
 
     def load_turns(self, session_id: str, limit: int = MAX_TURNS_IN_MEMORY) -> list[Turn]:
         """

@@ -8,12 +8,13 @@ from PySide6.QtCore import QObject, QTimer, Signal, Slot
 
 from core.errors import PersistenceError
 from core.events import COMPLETED, ERROR_RAISED, OUTPUT_CHUNK, STATUS_CHANGED, TURN_COMPLETED
+from core.measurements import add_cost_usd
 from core.memory_cells import get_registry
 from core.session import SessionState, WorkerSession
 from core.trace_context import bind_trace
 from core.types import ProgramSettings, ProviderName, SessionInfo
 from persistence.sqlite_store import SqliteStore
-from services.bridge_run import plan_bridge_auto, validate_session_budget
+from services.bridge_run import plan_bridge_auto, validate_paid_budget
 from services.command_dispatch import dispatch, is_command
 from services.conversation_service import ConversationService
 from services.cost_service import estimate_turn_cost
@@ -90,10 +91,9 @@ class ManualTurns(QObject):
             return
         seed = self._transcript.get_committed_typed_turns()
         with bind_trace(session_id=sid, actor="operator"):
-            plan = plan_bridge_auto(
-                config, info, seed, text,
-                has_unpriced_turns=config.max_spend_usd is not None and self._store.has_unpriced_auto_turns(sid),
-            )
+            plan = plan_bridge_auto(config, info, seed, text)
+            if plan.max_spend_usd is not None and any(p != ProviderName.OLLAMA for p in plan.participants):
+                validate_paid_budget(self._store, sid, plan.max_spend_usd)
             if text:
                 seed = (*seed, self._svc.commit_auto_draft(sid, text))
             try:
@@ -184,9 +184,7 @@ class ManualTurns(QObject):
         if not model.strip():
             raise ValueError(f"Select a {provider.value} model in Settings first.")
         if config.max_spend_usd is not None and provider != ProviderName.OLLAMA:
-            validate_session_budget(
-                session, config.max_spend_usd, self._store.has_unpriced_worker_turns(session.id),
-            )
+            validate_paid_budget(self._store, session.id, config.max_spend_usd)
             if estimate_turn_cost(provider.value, model, 1, 1) == 0.0:
                 raise ValueError(f"Cannot check the spend limit: {model} has no pricing estimate.")
 
@@ -279,14 +277,18 @@ class ManualTurns(QObject):
             self._outcome = "Response received."
         if payload.get("complete") is False:
             self._outcome = f"Incomplete response ({payload.get('finish_reason') or 'unknown reason'})."
+        try:
+            balance = add_cost_usd(
+                session.total_cost_usd, estimate_turn_cost(provider.value, model, input_tokens, output_tokens),
+            )
+        except (ValueError, OverflowError) as exc:
+            raise PersistenceError("Invalid session cost.") from exc
         self._store.update_session_usage(
             sid,
             total_tokens=(session.total_tokens or previous_tokens) + output_tokens,
             total_input_tokens=session.total_input_tokens + input_tokens,
             total_output_tokens=(session.total_output_tokens or previous_tokens) + output_tokens,
-            total_cost_usd=session.total_cost_usd + estimate_turn_cost(
-                provider.value, model, input_tokens, output_tokens,
-            ),
+            total_cost_usd=balance,
             total_tts_cost_usd=session.total_tts_cost_usd,
             total_tts_input_tokens=session.total_tts_input_tokens,
         )
