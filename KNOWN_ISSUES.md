@@ -1,7 +1,7 @@
-# KNOWN_ISSUES.md — ATTICUS v5.1.0b4
+# KNOWN_ISSUES.md — ATTICUS v5.1.0b5
 
-Updated: 2026-12-15
-Build under verification: v5.1.0b4
+Updated: 2026-12-19
+Build under verification: v5.1.0b5
 
 ---
 
@@ -25,7 +25,7 @@ Build under verification: v5.1.0b4
 ## Desktop migration
 
 - Prior native and Tk Worker labels without verifiable source receipts remain in local history. They are excluded from automatic provider input. The legacy Tk Worker window still produces unverified labels. Inspect them locally before deliberately quoting any passage.
-- Failed native completion saves can be retried while the result window remains open. Closing the window loses unsaved staging. When a usage write fails, retry uses measurements only. If SQLite also refuses the pending entry, recovery evidence lasts only for the lifetime of that store. Resolve storage errors before closing the application.
+- Failed native completion saves can be retried while the result window remains open. Closing the window loses unsaved staging. When a usage write fails, retry uses measurements only. If SQLite also refuses the pending entry, the unresolved measurement can survive store replacement for the same file in the running process. Process loss can still destroy it. Resolve storage errors before closing the application.
 
 - Native detached workers share one active provider slot with manual turns and Bridge Auto. Stop and close are cooperative and may wait for a blocked provider request. Worker results stay in memory until handoff. Known usage and explicit handoffs already saved to the parent survive discard.
 
@@ -40,7 +40,16 @@ Build under verification: v5.1.0b4
 
 ## Under Active Verification
 
-- R4 replaces the R3 candidate for review after PR #110 merged. Malformed or contradictory Worker charges and unrepresentable totals block further finite paid use. Recovery never rewrites damaged history. A failed charge can be retried only from trustworthy measurements. Preserve evidence for review if retry fails.
+- **MPO-DEV-206 remains open.** A simulated assistant append failure in ordinary Send and Step left a response visible in memory with usage recorded, but only the draft survived reopening. R5 does not change ordinary response persistence.
+- **MPO-DEV-202 R5 awaits independent review.** The Manager confirmed M1–M8 and withheld revision 6 acceptance on M9–M14. Revision 7 on PR #112 addresses spending at launch, closed Worker stores, desktop request lifetime, failed usage writes, persistent Auto discrepancies and immediate continuation. Independent replay and eligible GitHub approval remain separate. Only new Operator authorization can lift the merge hold.
+- **Usage recovery.** Keep the controller alive and polling until terminal reconciliation. Close may wait on a blocked transport. Preserve the store and avoid resending after a failed usage write. The local billing-only retry is a store API. It has no dedicated desktop button. A failed Auto save retains its negative acknowledgement. Same-process file ownership cannot guarantee recovery of unwritten counts after process loss, coordinate other processes or reconstruct erased evidence.
+- **Desktop scope.** Tk retains its existing autonomous loop. The initial finite check and event drain do not turn it into the acknowledged Qt Auto scheduler. Provider estimates require actual measurements. A cancelled operation may have no measurable result. No live-provider or physical Windows acceptance is implied.
+- **Reset recovery.** Finish or discard active work and wait for terminal polling before clearing history. If the reset outcome cannot be read, restore database access and reload. Do not issue another clear or resend the request as a recovery step. Local ownership coordinates stores in the same process. It requires the run controller to remain alive through final accounting.
+- **Historical amounts and evidence.** Five of eight synthetic histories produced by revision 4 still differ from the current catalog at exact equality across four routes (20 of 96 decisions). Keep the recorded estimates unchanged pending a separate upgrade decision. New Auto confirmations detect inconsistencies against retained evidence. They cannot reconstruct erased history or establish the integrity of a database that has lost all relevant records.
+- **Spending limits.** A finite paid request can consume more than the remaining allowance. The gate checks incurred estimates before the next dispatch. It has no reservation system. SQLite still stores REAL totals. Existing estimates and missing history are never repriced or repaired. If the current evidence cannot be verified, preserve it and reconcile locally before retrying. An active transaction or a busy or stale SQLite connection can prevent verification.
+- **Tcl lifecycle observation.** A passing Windows status-label test reported interpreter collection outside the creating thread. A synthetic cycle reproduced the warning. The cause in the desktop application remains unconfirmed. Compare teardown modes with warnings visible separately from the accounting review.
+- **Local operation remains a goal.** Check the actual endpoint before sending. A configured Ollama connection can point to another machine.
+- Malformed or contradictory Worker charges and unrepresentable totals block further finite paid use. Recovery never rewrites damaged history. A failed charge can be retried only from trustworthy measurements. Preserve evidence for review if retry fails.
 - R4 limits ordinary exports to eligible content. Visible legacy Tk passages can remain in local exports. Old system labels still need conservative interpretation where receipts are absent. Physical OS clipboard and real provider fidelity remain operator checks.
 
 - **Observability completeness:** Wave 1-3 debug finger expansion covers 24 service/provider/persistence classes. Remaining uncovered: `core/types.py`, `core/session_executor.py`, `providers/base.py`.

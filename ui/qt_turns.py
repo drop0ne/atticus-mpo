@@ -3,17 +3,26 @@
 from __future__ import annotations
 
 import sqlite3
+from collections.abc import Iterator
+from contextlib import contextmanager
 
 from PySide6.QtCore import QObject, QTimer, Signal, Slot
 
 from core.errors import PersistenceError
-from core.events import COMPLETED, ERROR_RAISED, OUTPUT_CHUNK, STATUS_CHANGED, TURN_COMPLETED
+from core.events import (
+    COMPLETED,
+    ERROR_RAISED,
+    OUTPUT_CHUNK,
+    STATUS_CHANGED,
+    TURN_COMPLETED,
+    TURN_STARTED,
+)
 from core.memory_cells import get_registry
 from core.session import SessionState, WorkerSession
 from core.trace_context import bind_trace
 from core.types import ProgramSettings, ProviderName, SessionInfo
 from persistence.sqlite_store import SqliteStore
-from services.bridge_run import plan_bridge_auto, validate_session_budget
+from services.bridge_run import plan_bridge_auto, validate_paid_budget
 from services.command_dispatch import dispatch, is_command
 from services.conversation_service import ConversationService
 from services.cost_service import estimate_turn_cost
@@ -21,6 +30,15 @@ from services.manual_turn import build_turn_adapter, eligible_bridge_providers, 
 from services.orchestrator import TurnPolicy
 from services.transcript_manager import TranscriptManager
 from ui.qt_auto_run import AutoRun
+
+
+def _can_still_report_usage(worker: WorkerSession) -> bool:
+    # Snapshot *before* draining. A terminal transition can race with a poll,
+    # but all measurements are enqueued before that transition.
+    return worker.state in (
+        SessionState.STARTING, SessionState.RUNNING, SessionState.INTERRUPT_REQUESTED,
+        SessionState.PAUSED_FOR_OPERATOR, SessionState.RESUMING, SessionState.COMPLETING,
+    )
 
 
 class ManualTurns(QObject):
@@ -79,6 +97,16 @@ class ManualTurns(QObject):
         finally:
             self._dispatching = False
 
+    @contextmanager
+    def _starting(self, sid: str) -> Iterator[None]:
+        """Protect the selected spend period until startup fails or the run finishes."""
+        self._store.hold_manual(sid)
+        try:
+            yield
+        finally:
+            if self._worker is None:
+                self._store.release_manual(sid)
+
     def _start_auto(self, config: ProgramSettings, text: str) -> None:
         sid = self._svc.session_id
         if sid is None:
@@ -88,25 +116,27 @@ class ManualTurns(QObject):
             raise ValueError("The selected session no longer exists.")
         if self._command(config, text, sid):
             return
-        seed = self._transcript.get_committed_typed_turns()
-        with bind_trace(session_id=sid, actor="operator"):
-            plan = plan_bridge_auto(
-                config, info, seed, text,
-                has_unpriced_turns=config.max_spend_usd is not None and self._store.has_unpriced_auto_turns(sid),
-            )
+        with self._starting(sid), bind_trace(session_id=sid, actor="operator"):
+            seed = self._transcript.get_committed_typed_turns()
+            plan = plan_bridge_auto(config, info, seed, text)
+            limit = plan.max_spend_usd if any(p != ProviderName.OLLAMA for p in plan.participants) else None
+            if limit is not None:
+                validate_paid_budget(self._store, sid, limit)
             if text:
                 seed = (*seed, self._svc.commit_auto_draft(sid, text))
             try:
                 worker = plan.build_worker(seed)
+                if limit is not None:
+                    validate_paid_budget(self._store, sid, limit)
                 worker.start()
             except (RuntimeError, ValueError) as exc:  # Worker configuration and thread startup.
                 self.changed.emit()
                 detail = " Draft already saved." if text else ""
                 self.status.emit(f"Could not start Bridge Auto: {exc}.{detail}")
                 return
-        self._worker = worker
-        self._session_id = sid
-        self._auto = AutoRun(plan, worker, self._svc, self._transcript, self._store, self.status.emit)
+            self._worker = worker
+            self._session_id = sid
+            self._auto = AutoRun(plan, worker, self._svc, self._transcript, self._store, self.status.emit)
         self.busy_changed.emit(True)
         self.changed.emit()
         self.status.emit(self._auto.progress(f"Starting with {plan.participants[0].value}."))
@@ -126,32 +156,34 @@ class ManualTurns(QObject):
         info = self._store.get_session(sid) if sid else None
         if info is None:
             raise ValueError("Select or create a session first.")
-        if not text and (provider is not None or not self._transcript.get_committed_typed_turns()):
-            raise ValueError("Enter a message to begin.")
-
         if self._command(config, text, info.id):
             return
 
-        if provider is None:
-            provider = self.next_bridge_provider(config)
-        self._validate(provider, config, info)
-        if text:
-            self._svc.add_user_turn(text)
-        try:
-            with bind_trace(session_id=sid, actor="operator"):
-                seed = self._transcript.get_committed_typed_turns()
-                chunk, profile = manual_turn_mission(provider, config)
-                adapter = build_turn_adapter(provider, config, seed)
-                worker = WorkerSession(chunk, profile, executor=adapter, seed_turns=seed)
-                worker.start()
-        except Exception as exc:  # DEBT-02: worker initialization and thread startup boundary
-            self.changed.emit()
-            self.status.emit(f"Could not start {provider.value}: {exc}")
-            return
-
-        self._session_id = sid
-        self._worker = worker
-        self._provider = provider
+        with self._starting(info.id):
+            if not text and (provider is not None or not self._transcript.get_committed_typed_turns()):
+                raise ValueError("Enter a message to begin.")
+            if provider is None:
+                provider = self.next_bridge_provider(config)
+            self._validate(provider, config, info)
+            if text:
+                self._svc.add_user_turn(text)
+            try:
+                with bind_trace(session_id=sid, actor="operator"):
+                    seed = self._transcript.get_committed_typed_turns()
+                    chunk, profile = manual_turn_mission(provider, config)
+                    adapter = build_turn_adapter(provider, config, seed)
+                    worker = WorkerSession(chunk, profile, executor=adapter, seed_turns=seed)
+                    # A peer can settle while the draft and adapter are prepared.
+                    if config.max_spend_usd is not None and provider != ProviderName.OLLAMA:
+                        validate_paid_budget(self._store, info.id, config.max_spend_usd)
+                    worker.start()
+            except Exception as exc:  # DEBT-02: worker initialization and thread startup boundary
+                self.changed.emit()
+                self.status.emit(f"Could not start {provider.value}: {exc}")
+                return
+            self._session_id = info.id
+            self._worker = worker
+            self._provider = provider
         self._outcome = "Request finished without a response."
         if config.stream:
             self._transcript.begin_stream(provider)
@@ -184,9 +216,7 @@ class ManualTurns(QObject):
         if not model.strip():
             raise ValueError(f"Select a {provider.value} model in Settings first.")
         if config.max_spend_usd is not None and provider != ProviderName.OLLAMA:
-            validate_session_budget(
-                session, config.max_spend_usd, self._store.has_unpriced_worker_turns(session.id),
-            )
+            validate_paid_budget(self._store, session.id, config.max_spend_usd)
             if estimate_turn_cost(provider.value, model, 1, 1) == 0.0:
                 raise ValueError(f"Cannot check the spend limit: {model} has no pricing estimate.")
 
@@ -204,6 +234,20 @@ class ManualTurns(QObject):
         if self._session_id != self._svc.session_id:
             worker.cancel_and_discard()
             self._transcript.cancel_stream()
+            if _can_still_report_usage(worker):
+                return
+            # Never project a stale reply into the newly selected session.
+            try:
+                for event in worker.drain_events():
+                    if event.session_id != worker.session_id:
+                        continue
+                    if self._auto is not None and event.event_type in (TURN_STARTED, TURN_COMPLETED):
+                        self._auto.consume(event)
+                    elif event.event_type == TURN_COMPLETED:
+                        self._commit_result(event.payload, usage_only=True)
+            except (PersistenceError, sqlite3.Error, ValueError) as exc:
+                self._finish(f"Session changed. Could not save the response: {exc}")
+                return
             self._finish("Session changed during the request. Response discarded.")
             return
 
@@ -259,52 +303,51 @@ class ManualTurns(QObject):
         if dirty:
             self.changed.emit()
 
-    def _commit_result(self, payload: dict[str, object]) -> None:
+    def _commit_result(self, payload: dict[str, object], *, usage_only: bool = False) -> None:
         provider, sid = self._provider, self._session_id
         if provider is None or sid is None:
             return
         # TURN_COMPLETED carries the definitive result even when the provider
         # ignored streaming or normalized text after its last delta.
-        self._transcript.cancel_stream()
-        text = str(payload["text"])
         input_tokens = int(str(payload.get("input_tokens") or 0))
         output_tokens = int(str(payload.get("output_tokens") or 0))
         model = str(payload["model_id"])
-        session = self._store.get_session(sid)
-        if session is None:
-            raise PersistenceError("The active session was removed.")
-        previous_tokens = sum(turn.token_count for turn in self._svc.get_transcript())
+        cost = estimate_turn_cost(provider.value, model, input_tokens, output_tokens)
+        if usage_only:
+            with self._store.manual_usage(sid, input_tokens, output_tokens, cost, None):
+                pass
+            return
+        if payload.get("cancelled") or payload.get("error"):
+            # The discarded terminal is accounting evidence only. Let _finish
+            # retain the already displayed preview exactly once.
+            self._svc.commit_manual_response(sid, provider, "", input_tokens, output_tokens, cost)
+            return
+        self._transcript.cancel_stream()
+        text = str(payload["text"])
+        self._svc.commit_manual_response(sid, provider, text, input_tokens, output_tokens, cost)
         if text.strip():
-            self._svc.finalize_stream_turn(provider, text, output_tokens)
             self._outcome = "Response received."
         if payload.get("complete") is False:
             self._outcome = f"Incomplete response ({payload.get('finish_reason') or 'unknown reason'})."
-        self._store.update_session_usage(
-            sid,
-            total_tokens=(session.total_tokens or previous_tokens) + output_tokens,
-            total_input_tokens=session.total_input_tokens + input_tokens,
-            total_output_tokens=(session.total_output_tokens or previous_tokens) + output_tokens,
-            total_cost_usd=session.total_cost_usd + estimate_turn_cost(
-                provider.value, model, input_tokens, output_tokens,
-            ),
-            total_tts_cost_usd=session.total_tts_cost_usd,
-            total_tts_input_tokens=session.total_tts_input_tokens,
-        )
 
     def _finish(self, message: str) -> None:
         self._timer.stop()
-        if self._auto is not None:
-            try:
-                message = self._auto.finish(message)
-            except (PersistenceError, sqlite3.Error, ValueError) as exc:
-                message += f" Could not save the partial response: {exc}"
-            self._auto = None
-        elif self._transcript.is_streaming:
-            if self._transcript.pending_text.strip():
-                self._transcript.finalize_stream(token_count=0)
-                message += " Partial response retained."
-            else:
-                self._transcript.cancel_stream()
+        try:
+            if self._auto is not None:
+                try:
+                    message = self._auto.finish(message)
+                except (PersistenceError, sqlite3.Error, ValueError) as exc:
+                    message += f" Could not save the partial response: {exc}"
+                self._auto = None
+            elif self._transcript.is_streaming:
+                if self._transcript.pending_text.strip():
+                    self._transcript.finalize_stream(token_count=0)
+                    message += " Partial response retained."
+                else:
+                    self._transcript.cancel_stream()
+        finally:
+            if self._session_id is not None:
+                self._store.release_manual(self._session_id)
         self._worker = None
         self._session_id = None
         self._provider = None
@@ -315,7 +358,9 @@ class ManualTurns(QObject):
     def close(self) -> None:
         if self._worker is not None:
             self._worker.cancel_and_discard()
-            # Process already queued completion and usage before releasing SQLite.
+            # A blocked provider may publish its measurement after Close.
+            # Leave the timer and history guard intact until that terminal drain.
+            pending = _can_still_report_usage(self._worker)
             self._poll()
-            if self.busy:
+            if self.busy and not pending:
                 self._finish("Request stopped while closing.")

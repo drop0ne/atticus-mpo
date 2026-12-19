@@ -322,7 +322,7 @@ class QtWorkbench(QMainWindow):
             )
 
     def closeEvent(self, event: QCloseEvent) -> None:
-        if self.turns.auto_active or self.workers.busy:
+        if self.turns.busy or self.workers.busy:
             # Keep the store and Qt event loop alive to record the last partial
             # or terminal response before closing the selected session.
             event.ignore()
@@ -330,7 +330,7 @@ class QtWorkbench(QMainWindow):
                 self._close_pending = True
                 self.menuBar().setEnabled(False)
                 self.pane.setEnabled(False)
-                if self.turns.auto_active:
+                if self.turns.busy:
                     self.turns.stop()
                 self.workers.request_shutdown()
             return

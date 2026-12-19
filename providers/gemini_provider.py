@@ -26,6 +26,7 @@ else:
 
 from core.errors import ProviderAuthError, ProviderError, ProviderRateLimitError
 from core.logging_config import get_logger
+from core.measurements import measured_tokens
 from core.trace_context import trace_fields
 from core.types import ProviderConfig, Role, Speaker, Turn
 from providers.base import MAX_CONTEXT_TURNS, BaseProvider
@@ -192,12 +193,12 @@ class GeminiBaseProvider(BaseProvider):
         finish_reason: str | None = None
         try:
             for chunk in stream:
-                chunk_usage = getattr(chunk, "usage_metadata", None)
-                if chunk_usage is not None:
-                    if (inputs := getattr(chunk_usage, "prompt_token_count", None)) is not None:
-                        self._last_input_tokens = inputs
-                    if (outputs := getattr(chunk_usage, "candidates_token_count", None)) is not None:
-                        self._last_output_tokens = outputs
+                # Retain each last reliable count, even on a cancellation trailer.
+                usage = getattr(chunk, "usage_metadata", None)
+                if (inputs := measured_tokens(getattr(usage, "prompt_token_count", None))) is not None:
+                    self._last_input_tokens = inputs
+                if (outputs := measured_tokens(getattr(usage, "candidates_token_count", None))) is not None:
+                    self._last_output_tokens = outputs
                 if stop_event.is_set():
                     log.info("Gemini stream cancelled by stop_event")
                     break
@@ -216,7 +217,7 @@ class GeminiBaseProvider(BaseProvider):
 
         full_text = "".join(full).strip()
         token_count = max(1, len(full_text) // 4) if full_text else 0
-        if self._last_output_tokens:
+        if self._last_output_tokens is not None:
             token_count = self._last_output_tokens
         # A trailing usage-only chunk can follow the terminal candidate.
         self._last_finish_reason = finish_reason

@@ -93,10 +93,11 @@ class WorkerWindows(QObject):
     def _open(self, plan: WorkerPlan) -> None:
         worker = plan.build_worker()
         run = WorkerRun(plan, worker, self._workspace.conversation, self._workspace.store)
-        window = WorkerWindow(plan, worker.session_id, self._parent)
-        entry = DetachedWorker(run, window)
+        window = None
         started = False
         try:
+            window = WorkerWindow(plan, worker.session_id, self._parent)
+            entry = DetachedWorker(run, window)
             window.pause_requested.connect(lambda: self._action(entry, run.pause))
             window.resume_requested.connect(lambda text: self._resume(entry, text))
             window.finish_requested.connect(lambda: self._action(entry, run.finish))
@@ -111,7 +112,9 @@ class WorkerWindows(QObject):
             started = True
         finally:
             if not started:
-                window.release()
+                run.abandon_launch()
+                if window is not None:
+                    window.release()
         self._timer.start()
         self.status.emit(f"Worker started for parent {plan.parent_name} ({plan.parent_id}).")
 

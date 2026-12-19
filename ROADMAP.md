@@ -1,7 +1,7 @@
 # ATTICUS Roadmap
 
-Updated: 2026-12-15
-Reconstruction build: v5.1.0b4
+Updated: 2026-12-19
+Reconstruction build: v5.1.0b5
 
 ---
 
@@ -13,6 +13,14 @@ AI models joining mid-stream: read this file to understand where the project is 
 
 ---
 
+## Critical priority — local-first operation
+
+Reliable operation with authoritative local project state is the first practical milestone. An operator should be able to reopen and continue a project independently of any one provider. External processing should be optional and limited to material the operator authorizes. A model listing or a provider name alone cannot establish that execution stays on the device.
+
+1. Independently replay R5 revision 7 on PR #112. Check Worker launch and closed-store accounting, Stop and Close on both desktops, failed usage recovery, persistent Auto discrepancies and immediate continuation. Retain M1–M8 and all earlier gates. Track MPO-TEST-20261217-001 and physical Windows acceptance separately. Keep one native execution slot and require separate Operator authorization to lift the merge hold.
+2. Qualify ordinary Send and Step persistence under a separate MPO-DEV-206 packet. A failed save must be visible, and recovery must reconcile locally without repeating the request.
+3. Require evidence of local operation, endpoint choice, restart behavior and disclosure boundaries before claiming local-first readiness. Further runtime development and desktop cutover require separate approval.
+
 ## PySide6 migration
 
 Native reconstruction proceeds in versioned increments on `release-candidate`. PR #107 at v5.0.1 delivered Bridge Step. ORCH-20261203-004 / MPO-DEV-203 establishes the v5.1.0b1 shell, shared actions and persistent settings foundation. Both desktops use the existing provider, worker and SQLite contracts. Tk remains the default desktop during operator testing.
@@ -23,20 +31,14 @@ Native reconstruction proceeds in versioned increments on `release-candidate`. P
 | Bridge Step (MPO-DEV-201) | Native Step uses the configured starter and rotates through eligible participants. Operator acceptance covers initial send, continuation after reload, cancellation and spend rejection. |
 | Versioned native shell (first increment of MPO-DEV-203) | Compare CLI, About and installed build metadata. Verify action availability, Apply, Save, Cancel, failure feedback and restart with an existing session. |
 | Native Bridge Auto (MPO-DEV-201) | Build 5.1.0b2 adds bounded rotation with typed provider history and durable completion. Operator retest covers configured starter/order, Stop, partial output and reload. |
-| Native interactive workers (MPO-DEV-202) | Build 5.1.0b3 adds bounded operator-launched workers. Verify pause, instruction, finish, explicit handoff, privacy after reload, retry, discard and close on Windows. PR #110 merged with technical acceptance withheld. R4 (5.1.0b4) requires independent audit of terminal validity, billing, recovery, passage fidelity, parent binding and ordinary exports. Concurrent worker spend and ownership need separate acceptance. |
-| Persistence integrity (MPO-DEV-206, proposed) | Reproduce ordinary Send and Step write failures and compare transcript, receipt and totals after restart. See the [R4 assessment](ARCHITECTURE.md#r4-architecture-assessment). |
+| Native interactive workers (MPO-DEV-202) | Build 5.1.0b3 adds bounded operator-launched workers. Verify pause, instruction, finish, explicit handoff, privacy after reload, retry, discard and close on Windows. PR #111 merged R4 (5.1.0b4) with technical acceptance withheld. PR #112 remains on hold for independent review of R5 revision 7 (5.1.0b5), earlier acceptance cases and eligible GitHub approval. Keep MPO-DEV-206 separate and next. |
+| Persistence integrity (MPO-DEV-206, separate next packet) | The ordinary Send and Step failure was reproduced. Verify visible failure, consistent state, restart and idempotent recovery without another provider request. See the [R4 assessment](ARCHITECTURE.md#r4-architecture-assessment). |
 | Remaining controls | Settings and profiles, prompt packs, cost dashboard, JSONL, diagnostics, attachments and TTS. |
 | Desktop cutover | Run the source and installed launchers on Windows, verify existing profiles and sessions, and run operator-approved live provider checks before changing the default. |
 
 ## Current Pipeline Phase
 
-**Phase: Versioned native reconstruction following the v5.0.1 recovery baseline**
-
-The staged Recovery Program (Phases 0–7) is complete. All core seam repairs are landed and regression-tested. The application is feature-complete for v5.0.0 scope. Current focus:
-
-- Executing the post-recovery implementation program (governed by packet chain ORCH-20260411-010 through 016)
-- Addressing findings from the April 2026 deep research review (project readiness: 6/10)
-- Preparing for live-provider integration verification (blocks RC)
+The critical path is Worker integrity followed by ordinary response persistence and reliable local operation. Earlier recovery milestones below describe historical work. Physical Windows verification and approved live-provider checks remain separate acceptance gates.
 
 Subsequent program-changing increments advance the application build under [VERSIONING.md](VERSIONING.md).
 

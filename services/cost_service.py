@@ -10,6 +10,8 @@ as output-token usage when granular fields are absent (backward compat).
 
 from __future__ import annotations
 
+from fractions import Fraction
+
 from core.logging_config import get_logger
 from core.trace_context import trace_fields
 from services.loop_engine import TurnMetrics
@@ -159,7 +161,7 @@ def estimate_turn_cost(
                 break
         if rates is None:
             rates = {"input": 0.0, "output": 0.0}
-    return (
-        (input_tokens / 1_000_000.0) * rates["input"]
-        + (output_tokens / 1_000_000.0) * rates["output"]
-    )
+    # Price the whole turn at the decimal catalog rates before converting to
+    # the receipt's float. Dividing a single token first can understate its cost.
+    amount = input_tokens * Fraction(str(rates["input"])) + output_tokens * Fraction(str(rates["output"]))
+    return float(amount / 1_000_000)

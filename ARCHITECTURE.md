@@ -4,9 +4,45 @@
 
 ATTICUS is a governed multi-provider AI orchestrator with two desktop entry paths during the PySide6 migration. The architecture is intentionally layered and flat to keep imports predictable, testing practical, and provider logic separate from UI code.
 
-Application build **v5.1.0b4** · SQLite schema **9** · Embedded framework **ATTICUS v6.4.1-HCII**. The MPO development packet specification remains 1.3.
+Application build **v5.1.0b5** · SQLite schema **9** · Embedded framework **ATTICUS v6.4.1-HCII**. The MPO development packet specification remains 1.3.
 
 ---
+
+## R5 Worker integrity
+
+The local session and its receipts determine Worker ownership and spending. HTTPX byte streams are framed by LF before strict UTF-8 decoding. A failed record cannot authorize a final response. Usage remains independent of output eligibility. A SQLite savepoint preserves the writer lock during failure recovery. The same current-period charge check applies to finite paid dispatch and continuation. The original owner binds the execution before dispatch. An unresolved measurement keeps a billing-only record for its resolved database path until settlement or explicit reset, even across store replacement in the same process. It cannot restore output or survive process loss without durable storage. A reset commits the history boundary and the outstanding run IDs together in the schema-9 audit log. Retirement records contain no response, objective or charge. Only a successful reset releases the unresolved measurement and clears the transcript.
+
+Finite paid Send, Step, Auto and Worker decisions read the shared pending ledger under its file lock and the current balance and receipts in one short SQLite transaction. An existing transaction or stale cursor cannot authorize a call. The check releases both locks before provider execution and GUI acknowledgement. It reserves no future spend. Exact rational arithmetic on the recorded decimal amounts preserves sub-cent charges. The greater of confirmed usage and the stored balance governs admission. Relative tolerance applies only to detecting a contradictory total. New catalog estimates and balance additions convert back to the existing float representation after arithmetic.
+
+Qt Auto keeps an ordered list of immutable usage measurements for the bounded run. Before authorizing another finite paid turn, it compares the entire list with the committed receipts, including global run count, session, actor, target, sequence, provider, model, tokens, cost and completion. A failed comparison stops the run while acknowledging the saved response once. It never resaves or reconstructs a missing receipt.
+
+### Reset and settlement boundaries
+
+The same-process ledger for a resolved database path also coordinates active requests by session ID. A Worker acquires reset protection before admission and releases it after terminal polling reconciles the final events. A pause, a queued completion or a pending cancellation still owns the period. A failed launch releases it. A separate identity binding supports later billing and delivery checks. An old seeded plan must still match eligible history after a reset. Native Send, Step and Auto protect the period through finalization. The legacy service protects history capture through provider completion. No file lock or database transaction spans the request.
+
+The existing clear audit row carries a unique attempt ID. If SQLite interrupts COMMIT, the store checks that exact marker in a fresh transaction. A committed reset advances the shared history generation and retires outstanding identities once. A rollback preserves the old period. If the read also fails, the store blocks history use and accounting until it can resolve the original attempt. Services with an older generation reload the bounded durable transcript before using it, including for local or unlimited requests. Recovery never repeats the deletion.
+
+Ordinary native responses use a short same-file critical section for the existing append and usage update. A Worker settlement cannot count a partially posted turn during legacy token backfill. The database adds the ordinary delta to current committed counters, preserving independent charges and speech usage. Assistant append failure handling remains separate.
+
+New Auto saves include a second schema-9 audit record with the receipt row ID and a digest of the measured state. It contains no text or additional charge. Finite paid admission verifies the pair, order and run identity in the current period, including after reopen. A read failure refuses the decision without permanently marking healthy data. A successful explicit clear begins a new period. Historical receipts retain their original checks.
+
+### Launch, cancellation and terminal handoff
+
+A Worker plan fixes inputs. Its spending decision expires at setup. The native registry reserves one execution slot, lets setup finish, then rechecks the current ledger before starting. The plan's headless session also checks its bound controller on direct start. It holds a weak owner reference only until startup. Resume checks again. Native Send, Step and Auto recheck after draft and adapter preparation. A denied start releases its guard. A busy registry refuses setup and allows a later attempt.
+
+Closing a store does not settle a queued measurement. A live, bound run can still retain the original bill in the file ledger. Only the original attempt can match its source digest. Recovery posts usage without granting delivery or retaining source text. An explicit reset after reconciliation retires outstanding execution identities.
+
+Default Tk and opt-in Qt acquire session ownership before reading outgoing history. A peer cannot clear or delete that ordinary session while the request is active. Stop and Close request cancellation and leave the event loop available to collect measured usage. Ordinary cancellation and failure events carry observed counts separately from output eligibility. A preview length is never a cancellation measurement. A terminal state sampled after draining is insufficient proof that the queue was empty at completion.
+
+The legacy ConversationService streams previews while the producer is busy and reserves space for its terminal message. The synchronous provider must return before the service releases the history guard and busy flag. Only then does the service publish one result or error. A consumer can start its next turn immediately. The previous thread has no remaining ownership to release. Genuine concurrent requests remain excluded.
+
+### Recovering a failed usage write
+
+New ordinary and speech estimates post deltas against the current balance. Each update and its content-free `session.record_usage` marker share a transaction. An Auto marker identifies the expected receipt and digest independently of the confirmation pair. The receipt contributes its cost once. The marker detects a missing final pair without charging again. The verified floor includes new ordinary, billing-only and speech amounts, so later activity cannot cover an earlier deficit. Old balances and receipts remain as recorded.
+
+An interrupted commit requires proof of the exact marker in a fresh snapshot. If a measurement remains unresolved, the file ledger blocks finite paid actions for that session across replacement connections. After storage recovers, `SqliteStore.retry_response_usage(session_id)` checks the marker before posting any missing bill. It never calls a provider, restores output, repeats an append or changes an Auto rejection into an acknowledgement. Unpriced or contradictory evidence requires reconciliation or an intentional reset. A transient read refusal alone creates no permanent charge.
+
+The [roadmap](ROADMAP.md) sets the local-first direction. The R4 assessment below describes its original baseline.
 
 ## R4 architecture assessment
 

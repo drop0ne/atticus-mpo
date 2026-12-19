@@ -257,3 +257,35 @@ jobs:
               $process.Dispose()
             }
           }
+
+      # Separate from the regular suite. Use the same interpreter and probe
+      # against both historical trees and the current PR, with warnings visible.
+      - name: Check out merged R4 for the Tcl comparison
+        if: github.event.pull_request.number == 112
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
+        with:
+          ref: 0d83f0b50ed904765c6e582b35889a083fb54261
+          path: tcl-r4
+          persist-credentials: false
+
+      - name: Check out original R5 for the Tcl comparison
+        if: github.event.pull_request.number == 112
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
+        with:
+          ref: bac1d9e41097705e28262e85142f7e66126d80ee
+          path: tcl-r5
+          persist-credentials: false
+
+      - name: Compare Tk teardown with all warnings visible
+        if: github.event.pull_request.number == 112
+        run: |
+          $repo = Join-Path $env:GITHUB_WORKSPACE 'ATTICUS MPO checkout'
+          $python = Join-Path $repo '.venv\Scripts\python.exe'
+          $probe = Join-Path $repo 'tests\worker_tcl_probe.py'
+          foreach ($folder in @('tcl-r4', 'tcl-r5', 'ATTICUS MPO checkout')) {
+            $tree = Join-Path $env:GITHUB_WORKSPACE $folder
+            git -C $tree rev-parse HEAD
+            if ($LASTEXITCODE -ne 0) { throw "Missing revision for $folder" }
+            & $python -I -B -W always $probe $tree
+            if ($LASTEXITCODE -ne 0) { throw "Tcl probe failed for $folder" }
+          }

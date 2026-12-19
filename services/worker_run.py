@@ -2,6 +2,7 @@
 from __future__ import annotations
 
 import sqlite3
+import weakref
 from dataclasses import dataclass, replace
 from time import monotonic
 from typing import TYPE_CHECKING
@@ -12,7 +13,8 @@ from core.measurements import measured_tokens
 from core.session import SessionState, WorkerSession
 from core.types import ProviderName
 from core.worker_delivery import WorkerDelivery
-from services.bridge_run import auto_turn_cost, validate_session_budget
+from services.bridge_run import auto_turn_cost, validate_paid_budget, validate_session_budget
+from services.provider_history import eligible_history
 
 if TYPE_CHECKING:
     from core.results import MissionResult
@@ -49,13 +51,40 @@ class WorkerSnapshot:
     can_retry: bool = False
 
 
+class OperatorSession(WorkerSession):
+    """Check a bound plan even when a headless caller starts it directly.
+
+    The check runs on the caller's thread. The worker thread never needs a
+    reference to a store, the registry or a desktop controller.
+    """
+
+    _owner: weakref.ReferenceType[WorkerRun] | None = None
+
+    def bind_launch(self, owner: WorkerRun) -> None:
+        self._owner = weakref.ref(owner)
+
+    def start(self) -> None:
+        owner = self._owner() if self._owner is not None else None
+        if self._owner is not None and owner is None:
+            raise ValueError("Worker launch owner is no longer available.")
+        try:
+            if owner is not None and self.state == SessionState.CREATED and not self._cancel.is_set():
+                owner.check_dispatch()
+            self._owner = None
+            super().start()
+        except BaseException:
+            if owner is not None:
+                owner.abandon_launch()
+            raise
+
+
 class WorkerRun:
     """Poll only on the SQLite owner thread. The worker never owns the store."""
 
     def __init__(self, plan: WorkerPlan, worker: WorkerSession,
                  service: ConversationService, store: SqliteStore) -> None:
         self._identity = plan.bind(worker)
-        if not service.owns_store(store) or store.get_session(plan.parent_id) is None:
+        if not service.owns_store(store):
             raise PersistenceError("The original Worker parent or store is unavailable.")
         self._plan = plan
         self._worker = worker
@@ -74,9 +103,31 @@ class WorkerRun:
         self._discard = False
         self._success = False
 
-        reason = self._budget_stop()
-        if reason:
-            raise ValueError(reason)
+        # Refuse a reset from admission through the final poll, including
+        # pauses. Registration holds neither a transaction nor a lock open.
+        store.hold_worker(self._identity)
+        try:
+            if store.get_session(plan.parent_id) is None:
+                raise PersistenceError("The original Worker parent or store is unavailable.")
+            seed = worker.seed_turns
+            if seed and store.has_previous_reset(plan.parent_id):
+                # A launch dialog or caller can retain an older frozen plan.
+                # Permit filtered context in order, without reusing a turn.
+                current = iter(eligible_history(store.load_turns(plan.parent_id)))
+                if not all(turn in current for turn in seed):
+                    raise PersistenceError("Worker context is stale after reset. Prepare a fresh plan.")
+            self.check_dispatch()
+            # Keep the source binding separate from the live reset guard.
+            store.bind_worker_execution(self._identity)
+            if isinstance(worker, OperatorSession):
+                worker.bind_launch(self)
+        except BaseException:
+            try:
+                if worker.state == SessionState.CREATED:
+                    worker.cancel_and_discard()
+            finally:
+                store.release_worker(self._identity)
+            raise
 
     @property
     def plan(self) -> WorkerPlan:
@@ -108,24 +159,32 @@ class WorkerRun:
         self.worker.request_interrupt()
 
     def _budget_stop(self) -> str:
-        parent = self._store.get_session(self.plan.parent_id)
-        if parent is None:
-            raise PersistenceError("The original worker parent no longer exists.")
-        if self.plan.max_spend_usd is not None:
-            unpriced = (self.plan.provider != ProviderName.OLLAMA
-                        and self._store.has_unpriced_auto_turns(self.plan.parent_id))
-            try:
-                validate_session_budget(parent, self.plan.max_spend_usd, unpriced)
-            except ValueError as exc:
-                return str(exc)
+        limit = self.plan.max_spend_usd
+        try:
+            if limit is not None and self.plan.provider != ProviderName.OLLAMA:
+                validate_paid_budget(self._store, self.plan.parent_id, limit)
+            else:
+                parent = self._store.get_session(self.plan.parent_id)
+                if parent is None:
+                    raise PersistenceError("The original worker parent no longer exists.")
+                if limit is not None:
+                    validate_session_budget(parent, limit, False)
+        except ValueError as exc:
+            return str(exc)
         return ""
+
+    def check_dispatch(self) -> None:
+        """A prepared plan holds the period open, never a spending allowance."""
+        if self._ended is not None:
+            raise ValueError("This Worker has already ended.")
+        reason = self._budget_stop()
+        if reason:
+            raise ValueError(reason)
 
     def resume(self, instruction: str) -> None:
         if not self.snapshot().can_resume or not instruction.strip():
             raise ValueError("Enter an instruction while the worker is paused.")
-        reason = self._budget_stop()
-        if reason:
-            raise ValueError(reason)
+        self.check_dispatch()
         self.worker.send_instruction(instruction.strip())
         self._instructions.append(instruction.strip())
 
@@ -136,8 +195,21 @@ class WorkerRun:
 
     def discard(self) -> None:
         if self._ended is None and not self._discard:
-            self._discard = True
+            if self.worker.state == SessionState.CREATED:
+                self.abandon_launch()
+            else:
+                self._discard = True
+                self.worker.cancel_and_discard()
+
+    def abandon_launch(self) -> None:
+        """Clean up setup or thread-start failure when no polling loop will run."""
+        if self._ended is None and self.worker.state in (SessionState.CREATED, SessionState.STARTING):
+            # A caller may still hold the underlying session after a failed launch.
             self.worker.cancel_and_discard()
+            self._discard = True
+            self._terminal_state = SessionState.DISCARDED.value
+            self._ended = monotonic()
+            self._store.release_worker(self._identity)
 
     def _handoff(self, delivery: WorkerDelivery) -> bool:
         key, text = delivery.render()
@@ -167,7 +239,10 @@ class WorkerRun:
             # Final status and the event queue are published separately. A final
             # terminal may arrive between the first drain and this result read.
             self._drain()
-            self._reconcile(result)
+            try:
+                self._reconcile(result)
+            finally:
+                self._store.release_worker(self._identity)
 
     def _drain(self) -> None:
         for event in self.worker.drain_events():
@@ -269,7 +344,9 @@ class WorkerRun:
             try:
                 self._store.retry_worker_usage(self._identity.parent_id)
             except (PersistenceError, sqlite3.Error, ValueError):
-                self._error += " Worker usage is unresolved. Paid requests under a finite limit are blocked."
+                # A peer can already have settled the bill while our store
+                # remains unavailable. Report only what this owner verified.
+                self._error += " Could not confirm Worker billing here. Finite paid requests require verified usage."
         if self._discard or result.discarded or not result.success or self._error:
             return
         if self._active or not self._responses or not all(r.complete and r.usage_saved for r in self._responses):

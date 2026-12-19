@@ -28,12 +28,16 @@ class OperatorWorkerRegistry:
         started = False
         try:
             yield
+            # Setup and an earlier busy-slot refusal can both outlive a
+            # settlement. Recheck on the owner thread, after the last callback.
+            run.check_dispatch()
             run.worker.start()
             started = True
         finally:
             if not started:
                 self._active = None
                 del self._runs[run_id]
+                run.abandon_launch()
 
     def poll(self) -> tuple[WorkerRun, WorkerSnapshot] | None:
         """Drain the active worker once; release its slot only after reconciliation."""

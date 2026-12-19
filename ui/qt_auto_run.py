@@ -9,8 +9,13 @@ from core.errors import PersistenceError
 from core.events import OUTPUT_CHUNK, TURN_COMPLETED, TURN_STARTED, SessionEvent
 from core.session import WorkerSession
 from core.types import ProviderName
-from persistence.sqlite_store import SqliteStore
-from services.bridge_run import BridgeRunPlan, auto_turn_cost
+from persistence.sqlite_store import AutoTurnReceipt, SqliteStore
+from services.bridge_run import (
+    BridgeRunPlan,
+    auto_turn_cost,
+    validate_paid_budget,
+    validate_session_budget,
+)
 from services.conversation_service import ConversationService
 from services.transcript_manager import TranscriptManager
 
@@ -46,6 +51,7 @@ class AutoRun:
         self.active: ActiveTurn | None = None
         self.last_chunk = 0
         self.saved = 0
+        self._receipts: list[AutoTurnReceipt] = []
         self.partial_saved = False
 
     def progress(self, message: str) -> str:
@@ -118,21 +124,41 @@ class AutoRun:
         in_tokens = _tokens(payload.get("input_tokens"))
         out_tokens = None if payload.get("output_tokens_known") is False else _tokens(payload.get("output_tokens"))
         cost = auto_turn_cost(turn.provider, turn.model, in_tokens, out_tokens)
+        receipt = AutoTurnReceipt(
+            self.worker.session_id, turn.number, turn.provider.value,
+            turn.model, in_tokens, out_tokens, cost, complete,
+        )
+        if self.service.session_id != self.plan.session_id:
+            # A changed selection cannot acknowledge or display this turn.
+            # Keep its original parent's billing evidence for recovery.
+            self.store.hold_failed_auto(self.plan.session_id, receipt)
+            self.active = None
+            return
         try:
             self._save(turn, text, in_tokens, out_tokens, cost, complete)
         except (PersistenceError, sqlite3.Error) as exc:
+            self.store.hold_failed_auto(self.plan.session_id, receipt)
             self.worker.acknowledge_turn(
                 self.worker.session_id, turn.number, turn.provider.value, saved=False, stop_reason=str(exc),
             )
             raise
         if self.plan.max_spend_usd is not None:
-            session = self.store.get_session(self.plan.session_id)
-            if session is None:
-                raise PersistenceError("Session disappeared after storing Auto response.")
-            if cost is None:
-                stop_reason = "Cannot evaluate session spend after this turn."
-            elif session.total_cost_usd >= self.plan.max_spend_usd:
-                stop_reason = "Session estimated spend limit reached."
+            # The response is committed. A failed check must stop continuation
+            # with a positive save acknowledgement, never replay the write.
+            try:
+                if any(p != ProviderName.OLLAMA for p in self.plan.participants):
+                    self._receipts.append(receipt)
+                    validate_paid_budget(self.store, self.plan.session_id, self.plan.max_spend_usd,
+                                         expected=tuple(self._receipts))
+                else:
+                    session = self.store.get_session(self.plan.session_id)
+                    if session is None:
+                        raise PersistenceError("Session disappeared after storing Auto response.")
+                    validate_session_budget(session, self.plan.max_spend_usd, cost is None)
+            except (PersistenceError, sqlite3.Error):
+                stop_reason = "Cannot verify session spending after saving this turn."
+            except ValueError as exc:
+                stop_reason = str(exc)
         self.worker.acknowledge_turn(
             self.worker.session_id, turn.number, turn.provider.value, saved=True, stop_reason=stop_reason,
         )

@@ -272,6 +272,14 @@ class ProviderTurnAdapter:
                     complete=result.success and reason in {"stop", "end_turn", "stop_sequence"},
                     metrics={**result.metrics, "output_tokens_known": measured is not None},
                 )
+            else:
+                # A late Stop may win after this return. Keep observed usage
+                # distinct from preview lengths and display token estimates.
+                result = replace(result, metrics={
+                    **result.metrics,
+                    "measured_input": measured_tokens(getattr(client, "_last_input_tokens", None)),
+                    "measured_output": measured_tokens(getattr(client, "_last_output_tokens", None)),
+                })
             return result
 
         except Exception as exc:  # DEBT-02: provider turn execution boundary
@@ -279,12 +287,14 @@ class ProviderTurnAdapter:
                 "ProviderTurnAdapter failed (%s/%s): %s  %s",
                 self._provider_name.value, self._model_id, exc, trace_fields(),
             )
-            measured = measured_tokens(client._last_output_tokens) if client is not None and typed else None
-            inputs = measured_tokens(getattr(client, "_last_input_tokens", None)) if typed else None
+            measured = measured_tokens(getattr(client, "_last_output_tokens", None))
+            inputs = measured_tokens(getattr(client, "_last_input_tokens", None))
             return SessionTurnResult(
                 success=False, complete=False, input_tokens=inputs, output_tokens=measured or 0,
                 error=f"{type(exc).__name__}: {exc}",
-                metrics={"output_tokens_known": measured is not None} if typed else {},
+                metrics={"output_tokens_known": measured is not None} if typed else {
+                    "measured_input": inputs, "measured_output": measured,
+                },
                 provider=self._provider_name.value,
                 model_id=self._model_id,
             )
@@ -355,7 +365,9 @@ class ProviderTurnAdapter:
                 model_id=self._model_id,
             )
 
-        done_fired = done_event.is_set() if typed else done_event.wait(timeout=300.0)
+        # generate_stream is synchronous. After it returns no producer
+        # remains to send a missing callback, including on cooperative Stop.
+        done_fired = done_event.is_set()
 
         # B4 Hotfix (P2): Log raw finish state for diagnostics
         input_tok = getattr(client, "_last_input_tokens", None)

@@ -600,8 +600,21 @@ class WorkerSession:
                 stop_event=self._cancel,
             )
 
-            # ── Post-turn cancel / cancellation fallback ─────────
-            if self._cancel.is_set() or result.cancelled:
+            # Ordinary sends publish measured usage before terminal state.
+            # A discarded response must never become eligible history.
+            cancelled = self._cancel.is_set() or result.cancelled
+            if cancelled or not result.success:
+                observed_input = measured_tokens(result.metrics.get("measured_input"))
+                observed_output = measured_tokens(result.metrics.get("measured_output"))
+                if observed_input is not None or observed_output is not None:
+                    self._emit(TURN_COMPLETED, {
+                        "text": "", "complete": False, "cancelled": cancelled,
+                        "error": "" if cancelled else result.error or "Provider turn failed",
+                        "provider": result.provider, "model_id": result.model_id,
+                        "input_tokens": observed_input, "output_tokens": observed_output,
+                        "turn_number": turn_count + 1, "finish_reason": result.finish_reason,
+                    })
+            if cancelled:
                 self._handle_cancel()
                 return
 
